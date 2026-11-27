@@ -115,6 +115,7 @@ pub(super) struct EnemySelectContext {
     pub has_more_actions: bool,
     pub skill_points: u8,
     pub has_active_edict: bool,
+    pub any_ally_has_dot: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -172,6 +173,28 @@ pub(super) enum EnemyPassiveKind {
         threshold: u8,
         moon_rage_speed_bp: u32,
     },
+    StoveHeating {
+        heat_threshold: u8,
+        overload_threshold: u8,
+        self_damage_max_hp_bp: u32,
+        teammate_damage_max_hp_bp: u32,
+        self_defense_down_bp: u32,
+        charge_delay_bp: u16,
+    },
+    ChainLockCounter {
+        max_targets: u8,
+        break_delay_bp: u16,
+    },
+    DotChargeMonitor,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct EnemyDotSpec {
+    pub element: Element,
+    pub scale: EnemyDotScale,
+    pub base_chance_bp: u32,
+    pub turns: u32,
+    pub max_stacks: u8,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -440,6 +463,59 @@ pub(super) enum EnemySkillAction {
         main_sp_hit_milli: u32,
         adjacent_sp_hit_milli: u32,
     },
+    StoveIgnite,
+    AllAttackExitEnhanced {
+        element: Element,
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+        on_hit: Option<EnemyOnHit>,
+        restore_extra_action: bool,
+    },
+    KitchenMishap {
+        self_damage_max_hp_bp: u32,
+        teammate_damage_max_hp_bp: u32,
+        self_defense_down_bp: u32,
+    },
+    LockRandomTargetForSplit,
+    SplitDamageMultiLocked {
+        element: Element,
+        total_multiplier_bp: u32,
+        sp_hit_milli: u32,
+    },
+    InflictRandomDot {
+        single_target: bool,
+        dot_a: EnemyDotSpec,
+        dot_b: EnemyDotSpec,
+        apply_both: bool,
+        enter_dot_charge: bool,
+    },
+    DetonateAndClearAllAllyDots {
+        ratio_bp: u16,
+    },
+    SingleAttackGainStack {
+        element: Element,
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+        stack_gain: u8,
+        max_stacks: u8,
+    },
+    AllAttackGainStack {
+        element: Element,
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+        stack_gain: u8,
+        max_stacks: u8,
+    },
+    SelfGainStack {
+        stack_gain: u8,
+        max_stacks: u8,
+    },
+    StackScaledBounceAttack {
+        element: Element,
+        base_hits: u8,
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -457,6 +533,10 @@ pub(super) enum EliteAiKind {
     GuardianShadow,
     TheAscended,
     HowlingCasket,
+    BeyondOvercooked,
+    PastConfinedAndCaged,
+    PresentInebriatedInRevelry,
+    ShellOfFadedRage,
 }
 
 #[derive(Clone, Debug)]
@@ -1008,6 +1088,138 @@ fn select_elite_skill(
                 }
             }
         }
+        // 3003010 惊梦剧团的十七分熟: 1:Skill01 -> 2:Skill02 -> 3:Skill02 -> 4:Skill01; 6:Skill05(Mishap)->1, 7:Skill06(Ignite)->8, 8:Skill04(AoE)->1
+        EliteAiKind::BeyondOvercooked => match state.ai_flag {
+            1 => {
+                state.ai_flag = 2;
+                Some(0) // Skill01 大力颠勺
+            }
+            2 => {
+                state.ai_flag = 3;
+                Some(1) // Skill02 旋风翻锅
+            }
+            3 => {
+                state.ai_flag = 4;
+                Some(1) // Skill02 旋风翻锅
+            }
+            4 => {
+                state.ai_flag = 1;
+                Some(0) // Skill01 大力颠勺
+            }
+            5 => {
+                state.ai_flag = 7;
+                Some(1) // Skill02 旋风翻锅
+            }
+            6 => {
+                state.ai_flag = 1;
+                Some(4) // Skill05 厨房事故
+            }
+            7 => {
+                state.ai_flag = 8;
+                Some(2) // Skill06 点燃炉灶
+            }
+            8 => {
+                state.ai_flag = 1;
+                Some(3) // Skill04 烈焰爆炒
+            }
+            _ => {
+                state.ai_flag = 2;
+                Some(0)
+            }
+        },
+        // 3003030 「身陷樊笼的往昔」: 1:Skill01 -> 2:Skill03 -> 3:Skill03 -> 4:(OneMore? Skill03: Skill04->5) -> 5:Skill05 -> 6:Skill01->1; 7(break):Skill03->6
+        EliteAiKind::PastConfinedAndCaged => match state.ai_flag {
+            1 => {
+                state.ai_flag = 2;
+                Some(0) // Skill01 鞭伤除净恶
+            }
+            2 => {
+                state.ai_flag = 3;
+                Some(1) // Skill03 责打入人心
+            }
+            3 => {
+                state.ai_flag = 4;
+                Some(1) // Skill03 责打入人心
+            }
+            4 => {
+                if ctx.has_more_actions {
+                    Some(1) // Skill03 while OneMore still active
+                } else {
+                    state.ai_flag = 5;
+                    Some(2) // Skill04 使者带锁链
+                }
+            }
+            5 => {
+                state.ai_flag = 6;
+                Some(3) // Skill05 笼中传福音
+            }
+            6 => {
+                state.ai_flag = 1;
+                Some(0) // Skill01 鞭伤除净恶
+            }
+            7 => {
+                state.ai_flag = 6;
+                Some(1) // Skill03 recovery after break
+            }
+            _ => {
+                state.ai_flag = 2;
+                Some(0)
+            }
+        },
+        // 3003050 「醉于盛会的此刻」: 1:Skill02 -> 2:(OneMore? Skill02 : any_dot? Skill04->3 : Skill01->1) -> 3:Skill05->4 -> 4:Skill01->1; 7:Skill02->6 -> 6:Skill01->1
+        EliteAiKind::PresentInebriatedInRevelry => match state.ai_flag {
+            1 => {
+                state.ai_flag = 2;
+                Some(1) // Skill02 为你摆设筵席
+            }
+            2 => {
+                if ctx.has_more_actions {
+                    Some(1) // Skill02 while OneMore still active
+                } else if ctx.any_ally_has_dot {
+                    state.ai_flag = 3;
+                    Some(2) // Skill04 使你福杯满溢
+                } else {
+                    state.ai_flag = 1;
+                    Some(0) // Skill01 为你倾流宝血
+                }
+            }
+            3 => {
+                state.ai_flag = 4;
+                Some(3) // Skill05 为你洗去一切罪
+            }
+            4 | 6 => {
+                state.ai_flag = 1;
+                Some(0) // Skill01 为你倾流宝血
+            }
+            7 => {
+                state.ai_flag = 6;
+                Some(1) // Skill02 recovery after break or cleanse
+            }
+            _ => {
+                state.ai_flag = 2;
+                Some(1)
+            }
+        },
+        // 3013010 忆域迷因「狂怒褪去之壳」: Action 1 (OneMore): 1:Skill01->2, 2:Skill06->3, 3:Skill04->1; Action 2 (!OneMore): Skill07
+        EliteAiKind::ShellOfFadedRage => {
+            if !ctx.has_more_actions {
+                return Some(3); // Skill07 痛恶如刺剔骨
+            }
+            match state.ai_flag {
+                1 => {
+                    state.ai_flag = 2;
+                    Some(0) // Skill01 怀恨礼 (+1 无明火)
+                }
+                2 => {
+                    state.ai_flag = 3;
+                    Some(1) // Skill06 宿怨如浪翻涌 (+1 无明火)
+                }
+                _ => {
+                    state.ai_flag = 1;
+                    Some(2) // Skill04 怒叱如雷轰鸣 (+3 无明火)
+                }
+            }
+        }
     }
 }
 
@@ -1112,12 +1324,12 @@ fn catalog() -> Result<&'static EnemyCatalog, BattleError> {
         .map_err(|error| BattleError::InvalidInput(format!("enemy catalog: {error}")))
 }
 
-/// Verified 4.7.0 enemies (16 pure zero-passive `sequence_only` units + Batch 1–3 of 13
-/// representative Space Station / Jarilo-VI / Xianzhou Luofu Elites + Batch 4 of 7 Xianzhou /
-/// Penacony passive-hook regular units) whose AI state machines, skill multipliers, hit splits,
-/// passive hooks, and secondary effects have been verified against `ConfigAI`, `ConfigCharacter`,
-/// and `ConfigAbility`.
-const VERIFIED_OFFICIAL_ENEMIES: [&str; 36] = [
+/// Verified 4.7.0 enemies (16 pure zero-passive `sequence_only` units + Batches 1–3 & 5 of 17
+/// representative Space Station / Jarilo-VI / Xianzhou Luofu / Penacony Elites + Batch 4 of 7
+/// Xianzhou / Penacony passive-hook regular units) whose AI state machines, skill multipliers,
+/// hit splits, passive hooks, and secondary effects have been verified against `ConfigAI`,
+/// `ConfigCharacter`, and `ConfigAbility`.
+const VERIFIED_OFFICIAL_ENEMIES: [&str; 40] = [
     "8001010", // 炎华造物
     "8001020", // 霜晶造物
     "1002040", // 银鬃近卫
@@ -1154,6 +1366,10 @@ const VERIFIED_OFFICIAL_ENEMIES: [&str; 36] = [
     "8003030", // 守护者之影
     "2023030", // 承露天人
     "2033010", // 咆哮灵柩
+    "3003010", // 惊梦剧团的十七分熟
+    "3003030", // 「身陷樊笼的往昔」
+    "3003050", // 「醉于盛会的此刻」
+    "3013010", // 忆域迷因「狂怒褪去之壳」
 ];
 
 pub fn supports_official_enemy(enemy_id: &str) -> bool {
@@ -2491,6 +2707,274 @@ fn build_verified_elite_kit(raw: &RawEnemy) -> Result<Option<EliteKitSpec>, Batt
                 skills,
             }))
         }
+        // 3003010 惊梦剧团的十七分熟: 2 actions/turn (1 in Fury), Stove Heating (6 hits/DoTs -> Ignite; +6 hits/DoTs -> Kitchen Mishap 30% self / 5% teammate MaxHP + permanent -50% DEF; else 620% Fire AoE), 50% Slow 20% 2t on attacks
+        "3003010" => {
+            let s1 = find_skill("300301001")?; // 大力颠勺 params=[3.2], spHit=10
+            let s2 = find_skill("300301002")?; // 旋风翻锅 params=[2.8, 2.2], spHit=10
+            let s6 = find_skill("300301003")?; // 点燃炉灶 params=[1]
+            let s4 = find_skill("300301004")?; // 烈焰爆炒 params=[6.2], spHit=20
+            let s5 = find_skill("300301005")?; // 厨房事故 params=[6, 0.3, 0.05, 0.5]
+            let s3 = find_skill("300301006")?; // 火炼佳肴 params=[6]
+            let sp = find_skill("300301007")?; // 猛火炉灶 params=[0, 0.5, 0.2, 2]
+            let slow_on_hit = EnemyOnHit::Debuff {
+                kind: EnemyDebuffKind::Slow,
+                base_chance_bp: param_bp(sp, 1)?,
+                magnitude_bp: param_bp(sp, 2)?,
+                turns: param_turns(sp, 3)?,
+            };
+            let heat_threshold = u8::try_from(param_turns(s3, 0)?).unwrap_or(6);
+            let overload_threshold = u8::try_from(param_turns(s5, 0)?).unwrap_or(6);
+            let self_damage_max_hp_bp = param_bp(s5, 1)?;
+            let teammate_damage_max_hp_bp = param_bp(s5, 2)?;
+            let self_defense_down_bp = param_bp(s5, 3)?;
+            let charge_delay_bp = param_u16_bp(s6, 0)?;
+            let skills = vec![
+                EnemySkillPlan {
+                    id: s1.id.clone(),
+                    action: EnemySkillAction::SingleAttack {
+                        element: Element::Fire,
+                        multiplier_bp: param_bp(s1, 0)?,
+                        sp_hit_milli: sp_milli(s1)?,
+                        on_hit: Some(slow_on_hit),
+                    },
+                },
+                EnemySkillPlan {
+                    id: s2.id.clone(),
+                    action: EnemySkillAction::BlastAttack {
+                        element: Element::Fire,
+                        main_multiplier_bp: param_bp(s2, 0)?,
+                        adjacent_multiplier_bp: param_bp(s2, 1)?,
+                        sp_hit_milli: sp_milli(s2)?,
+                        adjacent_sp_hit_milli: sp_milli(s2)?,
+                        on_hit: Some(slow_on_hit),
+                    },
+                },
+                EnemySkillPlan {
+                    id: s6.id.clone(),
+                    action: EnemySkillAction::StoveIgnite,
+                },
+                EnemySkillPlan {
+                    id: s4.id.clone(),
+                    action: EnemySkillAction::AllAttackExitEnhanced {
+                        element: Element::Fire,
+                        multiplier_bp: param_bp(s4, 0)?,
+                        sp_hit_milli: sp_milli(s4)?,
+                        on_hit: Some(slow_on_hit),
+                        restore_extra_action: true,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s5.id.clone(),
+                    action: EnemySkillAction::KitchenMishap {
+                        self_damage_max_hp_bp,
+                        teammate_damage_max_hp_bp,
+                        self_defense_down_bp,
+                    },
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::BeyondOvercooked),
+                actions_per_turn: 2,
+                summon_specs: Vec::new(),
+                passive: EnemyPassiveKind::StoveHeating {
+                    heat_threshold,
+                    overload_threshold,
+                    self_damage_max_hp_bp,
+                    teammate_damage_max_hp_bp,
+                    self_defense_down_bp,
+                    charge_delay_bp,
+                },
+                skills,
+            }))
+        }
+        // 3003030 「身陷樊笼的往昔」: 2 actions/turn, Single 360%, Blast 300%/300%, Charge locks 1 random ally (+any unmarked attacker up to 4) -> 1500% split Physical AoE; break interrupts + 50% extra delay
+        "3003030" => {
+            let s1 = find_skill("300303001")?; // 鞭伤除净恶 params=[3.6, 0], spHit=10
+            let s3 = find_skill("300303002")?; // 责打入人心 params=[3, 0], spHit=10
+            let s4 = find_skill("300303003")?; // 使者带锁链 params=[]
+            let s5 = find_skill("300303004")?; // 笼中传福音 params=[15], spHit=15
+            let skills = vec![
+                EnemySkillPlan {
+                    id: s1.id.clone(),
+                    action: EnemySkillAction::SingleAttack {
+                        element: Element::Physical,
+                        multiplier_bp: param_bp(s1, 0)?,
+                        sp_hit_milli: sp_milli(s1)?,
+                        on_hit: None,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s3.id.clone(),
+                    action: EnemySkillAction::BlastAttack {
+                        element: Element::Physical,
+                        main_multiplier_bp: param_bp(s3, 0)?,
+                        adjacent_multiplier_bp: param_bp(s3, 0)?,
+                        sp_hit_milli: sp_milli(s3)?,
+                        adjacent_sp_hit_milli: sp_milli(s3)?,
+                        on_hit: None,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s4.id.clone(),
+                    action: EnemySkillAction::LockRandomTargetForSplit,
+                },
+                EnemySkillPlan {
+                    id: s5.id.clone(),
+                    action: EnemySkillAction::SplitDamageMultiLocked {
+                        element: Element::Physical,
+                        total_multiplier_bp: param_bp(s5, 0)?,
+                        sp_hit_milli: sp_milli(s5)?,
+                    },
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::PastConfinedAndCaged),
+                actions_per_turn: 2,
+                summon_specs: Vec::new(),
+                passive: EnemyPassiveKind::ChainLockCounter {
+                    max_targets: 4,
+                    break_delay_bp: 5_000,
+                },
+                skills,
+            }))
+        }
+        // 3003050 「醉于盛会的此刻」: 2 actions/turn, applies Wind Shear (荒宴醉) & Shock (欢宴罪) (120% ATK, 2t, max 3 stacks), charges then detonates all ally DoTs at 125% and clears them
+        "3003050" => {
+            let s1 = find_skill("300305001")?; // 为你倾流宝血 params=[1, 2, 1.2, 3, 3]
+            let s2 = find_skill("300305002")?; // 为你摆设筵席 params=[1, 2, 1.2]
+            let s4 = find_skill("300305004")?; // 使你福杯满溢 params=[1, 2, 1.2]
+            let s5 = find_skill("300305005")?; // 为你洗去一切罪 params=[1.25]
+            let wind_max_stacks = u8::try_from(param_turns(s1, 3)?).unwrap_or(3);
+            let shock_max_stacks = u8::try_from(param_turns(s1, 4)?).unwrap_or(3);
+            let make_dots =
+                |skill: &RawSkill| -> Result<(EnemyDotSpec, EnemyDotSpec), BattleError> {
+                    let chance = param_bp(skill, 0)?;
+                    let turns = param_turns(skill, 1)?;
+                    let dmg = param_u16_bp(skill, 2)?;
+                    Ok((
+                        EnemyDotSpec {
+                            element: Element::Wind,
+                            scale: EnemyDotScale::Attack(dmg),
+                            base_chance_bp: chance,
+                            turns,
+                            max_stacks: wind_max_stacks,
+                        },
+                        EnemyDotSpec {
+                            element: Element::Thunder,
+                            scale: EnemyDotScale::Attack(dmg),
+                            base_chance_bp: chance,
+                            turns,
+                            max_stacks: shock_max_stacks,
+                        },
+                    ))
+                };
+            let (s1_wind, s1_shock) = make_dots(s1)?;
+            let (s2_wind, s2_shock) = make_dots(s2)?;
+            let (s4_wind, s4_shock) = make_dots(s4)?;
+            let skills = vec![
+                EnemySkillPlan {
+                    id: s1.id.clone(),
+                    action: EnemySkillAction::InflictRandomDot {
+                        single_target: true,
+                        dot_a: s1_wind,
+                        dot_b: s1_shock,
+                        apply_both: false,
+                        enter_dot_charge: false,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s2.id.clone(),
+                    action: EnemySkillAction::InflictRandomDot {
+                        single_target: false,
+                        dot_a: s2_wind,
+                        dot_b: s2_shock,
+                        apply_both: false,
+                        enter_dot_charge: false,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s4.id.clone(),
+                    action: EnemySkillAction::InflictRandomDot {
+                        single_target: false,
+                        dot_a: s4_wind,
+                        dot_b: s4_shock,
+                        apply_both: true,
+                        enter_dot_charge: true,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s5.id.clone(),
+                    action: EnemySkillAction::DetonateAndClearAllAllyDots {
+                        ratio_bp: param_u16_bp(s5, 0)?,
+                    },
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::PresentInebriatedInRevelry),
+                actions_per_turn: 2,
+                summon_specs: Vec::new(),
+                passive: EnemyPassiveKind::DotChargeMonitor,
+                skills,
+            }))
+        }
+        // 3013010 忆域迷因「狂怒褪去之壳」: 2 actions/turn, Safeguard (-60% DMG unbroken, +75% break delay, +50% vuln broken), builds 无明火 stacks (max 5) -> 3+stacks Quantum bounce
+        "3013010" => {
+            let s1 = find_skill("301301001")?; // 怀恨礼 params=[3], spHit=10
+            let s4 = find_skill("301301002")?; // 怒叱如雷轰鸣 params=[]
+            let s6 = find_skill("301301003")?; // 宿怨如浪翻涌 params=[1.8], spHit=10
+            let s7 = find_skill("301301004")?; // 痛恶如刺剔骨 params=[2, 3], spHit=5
+            let sp = find_skill("301301005")?; // 癔症身壳 params=[0.6, 0.75, 0.5]
+            let base_hits = u8::try_from(param_turns(s7, 1)?).unwrap_or(3);
+            let skills = vec![
+                EnemySkillPlan {
+                    id: s1.id.clone(),
+                    action: EnemySkillAction::SingleAttackGainStack {
+                        element: Element::Quantum,
+                        multiplier_bp: param_bp(s1, 0)?,
+                        sp_hit_milli: sp_milli(s1)?,
+                        stack_gain: 1,
+                        max_stacks: 5,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s6.id.clone(),
+                    action: EnemySkillAction::AllAttackGainStack {
+                        element: Element::Quantum,
+                        multiplier_bp: param_bp(s6, 0)?,
+                        sp_hit_milli: sp_milli(s6)?,
+                        stack_gain: 1,
+                        max_stacks: 5,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s4.id.clone(),
+                    action: EnemySkillAction::SelfGainStack {
+                        stack_gain: 3,
+                        max_stacks: 5,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s7.id.clone(),
+                    action: EnemySkillAction::StackScaledBounceAttack {
+                        element: Element::Quantum,
+                        base_hits,
+                        multiplier_bp: param_bp(s7, 0)?,
+                        sp_hit_milli: sp_milli(s7)?,
+                    },
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::ShellOfFadedRage),
+                actions_per_turn: 2,
+                summon_specs: Vec::new(),
+                passive: EnemyPassiveKind::Safeguard {
+                    damage_reduction_bp: param_bp(sp, 0)?,
+                    extra_break_delay_bp: param_u16_bp(sp, 1)?,
+                    broken_vulnerability_bp: param_bp(sp, 2)?,
+                },
+                skills,
+            }))
+        }
         _ => Ok(None),
     }
 }
@@ -2788,6 +3272,7 @@ mod tests {
             has_more_actions: false,
             skill_points: 3,
             has_active_edict: false,
+            any_ally_has_dot: false,
         };
         let mut rng = Rng::new(1);
         let mut state = kit.init_runtime_state();
@@ -2824,6 +3309,7 @@ mod tests {
             has_more_actions: false,
             skill_points: 3,
             has_active_edict: false,
+            any_ally_has_dot: false,
         };
         let mut rng = Rng::new(1);
         let mut state = kit.init_runtime_state();

@@ -1490,6 +1490,7 @@ impl<'a> Battle<'a> {
                     self.tick_skill_dots(actor);
                     self.finish_dot_batch(DotTiming::TurnStart(actor));
                     self.dot_timing = DotTiming::Other;
+                    self.check_enemy_dot_charge_monitors();
                     self.tick_entanglement(actor);
                     if self.units[actor].hp == 0 {
                         self.resolve_wave_or_end();

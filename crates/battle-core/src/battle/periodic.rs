@@ -262,6 +262,27 @@ impl Battle<'_> {
                 .is_some_and(|arcana| arcana.matches_element(self, target, element))
     }
 
+    pub(super) fn has_any_dot(&self, target: usize) -> bool {
+        let unit = &self.units[target];
+        !unit.skill_dots.is_empty()
+            || !unit.break_dots.is_empty()
+            || !unit.shocks.is_empty()
+            || unit.black_swan.arcana.is_some()
+    }
+
+    pub(super) fn clear_all_dots(&mut self, target: usize) {
+        self.units[target].skill_dots.clear();
+        self.units[target].break_dots.clear();
+        while self.clear_shock(target) {}
+        if let Some(arcana) = self.units[target].black_swan.arcana.take() {
+            self.emit(
+                crate::EventKind::StatusExpired(crate::StatusKind::Arcana),
+                Some(arcana.source),
+                Some(target),
+            );
+        }
+    }
+
     pub(super) fn remove_elemental_dots(&mut self, target: usize, element: Element) {
         self.units[target]
             .skill_dots
