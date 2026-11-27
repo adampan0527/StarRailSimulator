@@ -683,6 +683,11 @@ impl<'a> Battle<'a> {
             self.reset_gauge(actor);
         }
         self.notify_active_ability(actor);
+        if self.is_party_unit(actor)
+            && matches!(command.action, Action::Skill | Action::EnhancedSkill)
+        {
+            self.notify_enemies_ally_skill(actor);
+        }
         self.notify_ally_targets(actor, target, ability.target, command.action);
         if !keeps_turn || attacking {
             self.activate_attack_bonuses(actor, command.action);
@@ -1237,8 +1242,10 @@ impl<'a> Battle<'a> {
             .map_or(stats.base_speed_micros + stats.flat_speed_micros, |timer| {
                 timer.speed_micros
             });
-        let speed =
-            initial_speed + stats.base_speed_micros * (bonus_bp + ratio_buff) / 10_000 + flat_buff;
+        let speed = initial_speed
+            + stats.base_speed_micros * (bonus_bp + ratio_buff) / 10_000
+            + flat_buff
+            + self.units[unit].enemy_state.speed_bonus_micros;
         speed
             .saturating_sub(stats.base_speed_micros * slow_bp / 10_000)
             .max(1_000_000)
@@ -1528,7 +1535,11 @@ impl<'a> Battle<'a> {
                 }
                 Kit::OfficialEnemy(enemy) => {
                     let enemy = Arc::clone(enemy);
-                    let mut remaining = enemy.actions_per_turn.max(1);
+                    let mut remaining = if self.units[actor].enemy_state.extra_action_enabled {
+                        enemy.actions_per_turn.max(1)
+                    } else {
+                        1
+                    };
                     while remaining > 0
                         && self.units[actor].hp > 0
                         && self.units[actor].toughness > 0
@@ -1536,10 +1547,18 @@ impl<'a> Battle<'a> {
                         && self.allies().any(|ally| self.units[ally].hp > 0)
                     {
                         remaining -= 1;
-                        let extra = self.resolve_official_enemy(actor, &enemy);
-                        remaining = remaining.saturating_add(extra);
+                        match self.resolve_official_enemy(actor, &enemy, remaining > 0) {
+                            enemy::EnemyTurnFlow::Continue => {}
+                            enemy::EnemyTurnFlow::GrantExtra(extra) => {
+                                remaining = remaining.saturating_add(extra);
+                            }
+                            enemy::EnemyTurnFlow::EndTurn => {
+                                remaining = 0;
+                            }
+                        }
                         acted = true;
                     }
+                    self.expire_official_enemy_buffs(actor);
                 }
                 _ => {}
             }

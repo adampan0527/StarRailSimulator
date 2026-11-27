@@ -173,6 +173,48 @@ fn hook(unit_id: &str, speed_micros: u64, hp: u32) -> OfficialCharacter {
     }
 }
 
+fn march_7th(unit_id: &str, speed_micros: u64, hp: u32) -> OfficialCharacter {
+    OfficialCharacter {
+        unit_id: unit_id.into(),
+        form_id: "march_7th.preservation".into(),
+        combat_type: CombatType {
+            path: CombatPath::Preservation,
+            element: Element::Ice,
+        },
+        energy_capacity: 120,
+        level: 80,
+        stats: OfficialStats {
+            hp,
+            base_hp: hp,
+            attack: 1_200,
+            base_attack: 1_200,
+            defense: 2_000,
+            base_defense: 2_000,
+            base_aggro: 150,
+            base_speed_micros: speed_micros,
+            speed_micros,
+            crit_rate_bp: 0,
+            crit_damage_bp: 5_000,
+            element_damage_bp: [0; Element::COUNT],
+            break_effect_bp: 0,
+            elation_bp: 0,
+            effect_hit_rate_bp: 0,
+            energy_regeneration_bp: 10_000,
+            healing_bp: 0,
+            effect_resistance_bp: 0,
+        },
+        skill_parameters: [
+            ("skill.100101".into(), vec![1.0]),
+            ("skill.100102".into(), vec![0.57, 3.0, 0.3, 760.0, 5.0]),
+            ("skill.100103".into(), vec![1.5, 0.5, 1.0, 0.6]),
+            ("skill.100104".into(), vec![1.0, 2.0]),
+        ]
+        .into(),
+        eidolon: 0,
+        enabled_trace_ids: Vec::new(),
+    }
+}
+
 fn enemy(unit_id: &str, enemy_id: &str, level: u16) -> OfficialEnemy {
     OfficialEnemy {
         unit_id: unit_id.into(),
@@ -197,7 +239,8 @@ fn verifies_supported_and_unsupported_official_enemies_and_level_stats() {
     let supported = [
         "8001010", "8001020", "1002040", "1002050", "1012010", "1012030", "1022010", "1022020",
         "2002030", "2011010", "2011020", "2022060", "8001040", "8001050", "3001010", "3011010",
-        "8003010", "8003020", "8013010", "1003010",
+        "8003010", "8003020", "8013010", "1003010", "1013020", "1023010", "8003050", "2013020",
+        "2023020",
     ];
     for id in supported {
         assert!(supports_official_enemy(id), "{id} should be supported");
@@ -859,4 +902,313 @@ fn silvermane_lieutenant_summons_guards_enters_counter_stance_and_counters_attac
         "attacking Lieutenant in CounterStance must trigger immediate Pierce counter"
     );
     assert!(unit(&battle.snapshot(), "ally.arlan").hp < hp_before);
+}
+
+#[test]
+fn direwolf_chainsaw_triggers_follow_up_when_unshielded_and_stops_when_shielded() {
+    // Unshielded: Direwolf (1013020, Lv80 SPD 190.08) acts twice before slow Arlan (SPD 60).
+    // Turn 1: Skill09 (Disassemble) + Skill07 (Target Lock).
+    // Turn 2: Skill06 (Felling Order, 10 hits) -> unshielded -> immediately chains Skill11 (Dismantle)!
+    let unshielded_plan = PreparedBattle::official_encounter(
+        &[arlan("ally.arlan", 60_000_000, 80_000, 100)],
+        &[vec![enemy("enemy.wolf", "1013020", 80)]],
+        5,
+        3,
+    )
+    .unwrap();
+    let unshielded = Battle::start(&unshielded_plan, LogMode::Detailed);
+    let attacks = unshielded
+        .events()
+        .iter()
+        .filter(|event| event.kind == EventKind::EnemyAttack)
+        .count();
+    assert_eq!(
+        attacks, 3,
+        "unshielded Direwolf across 2 turns must perform Skill09 + Skill06 + Skill11 (3 attacks), got {attacks}"
+    );
+    assert!(unshielded.events().iter().any(|event| {
+        event.kind == EventKind::StatusApplied(StatusKind::TargetLock)
+            && event.target_id.as_deref() == Some("ally.arlan")
+    }));
+    assert!(unshielded.events().iter().any(|event| {
+        event.kind == EventKind::StatusExpired(StatusKind::TargetLock)
+            && event.target_id.as_deref() == Some("ally.arlan")
+    }));
+
+    // Shielded: March 7th (SPD 120) acts between Direwolf Turn 1 (~52.6 AV) and Turn 2 (~105.2 AV),
+    // shielding herself before Skill06 hits. Direwolf must NOT chain Skill11 (only 2 attacks total)!
+    let shielded_plan = PreparedBattle::official_encounter(
+        &[march_7th("ally.march", 120_000_000, 80_000)],
+        &[vec![enemy("enemy.wolf", "1013020", 80)]],
+        5,
+        3,
+    )
+    .unwrap();
+    let mut shielded = Battle::start(&shielded_plan, LogMode::Detailed);
+    // After Turn 1 (~52.6 AV), Direwolf has attacked once (Skill09) and locked March 7th.
+    assert_eq!(
+        shielded
+            .events()
+            .iter()
+            .filter(|event| event.kind == EventKind::EnemyAttack)
+            .count(),
+        1
+    );
+    // March 7th shields herself; Direwolf takes Turn 2 (~105.2 AV) and hits the shield.
+    shielded
+        .apply(&Command {
+            decision_index: 0,
+            actor_id: "ally.march".into(),
+            action: Action::Skill,
+            target_id: Some("ally.march".into()),
+        })
+        .unwrap();
+    let shielded_attacks = shielded
+        .events()
+        .iter()
+        .filter(|event| event.kind == EventKind::EnemyAttack)
+        .count();
+    assert_eq!(
+        shielded_attacks, 2,
+        "shielded target must prevent Direwolf Skill11 follow-up (expected 2 attacks total, got {shielded_attacks})"
+    );
+}
+
+#[test]
+fn searing_prowler_overheats_doubles_speed_detonates_burn_and_break_clears_overheat() {
+    // Searing Prowler (1023010, Lv80 base SPD 132) acts 4 times before ultra-slow Arlan (SPD 30):
+    // Turn 1: Skill06 (Burn), Turn 2: Skill07 (Blast + Melt), Turn 3: Skill01 (Overheat +100 SPD -> 232 SPD),
+    // Turn 4: Skill02 (AoE + Additional Burn detonation!).
+    let plan = PreparedBattle::official_encounter(
+        &[arlan("ally.arlan", 30_000_000, 80_000, 100)],
+        &[vec![enemy("enemy.prowler", "1023010", 80)]],
+        7,
+        3,
+    )
+    .unwrap();
+    let battle = Battle::start(&plan, LogMode::Detailed);
+    let snap = battle.snapshot();
+    let base_speed = official_enemy_stats("1023010", 80).unwrap().speed_micros;
+    assert_eq!(
+        unit(&snap, "enemy.prowler").speed_micros,
+        base_speed + 100_000_000,
+        "Overheat must add +100 SPD to Searing Prowler"
+    );
+    assert!(battle.events().iter().any(|event| {
+        event.kind == EventKind::StatusApplied(StatusKind::EnemyEnhanced)
+            && event.target_id.as_deref() == Some("enemy.prowler")
+    }));
+    assert!(battle.events().iter().any(|event| {
+        matches!(
+            event.kind,
+            EventKind::Damage {
+                kind: DamageKind::Additional,
+                amount,
+                ..
+            } if amount > 0
+        ) && event.source_id.as_deref() == Some("enemy.prowler")
+    }));
+
+    // Verify Weakness Break clears Overheat (+100 SPD) back to base speed.
+    // Searing Prowler has 100 toughness (300 raw), weak to Ice & Thunder.
+    // Use 4 fast Thunder/Ice allies right after Turn 3 Overheat (250 AV) so they break all 100 toughness in one burst!
+    let break_plan = PreparedBattle::official_encounter(
+        &[
+            arlan("ally.a1", 38_000_000, 80_000, 100),
+            serval("ally.s1", 38_000_000, 80_000),
+            herta("ally.h1", 38_000_000, 80_000, 75),
+            march_7th("ally.m1", 38_000_000, 80_000),
+        ],
+        &[vec![enemy("enemy.prowler", "1023010", 80)]],
+        7,
+        3,
+    )
+    .unwrap();
+    let mut break_battle = Battle::start(&break_plan, LogMode::Detailed);
+    assert_eq!(
+        unit(&break_battle.snapshot(), "enemy.prowler").speed_micros,
+        base_speed + 100_000_000
+    );
+    for _ in 0..8 {
+        if unit(&break_battle.snapshot(), "enemy.prowler").toughness == 0 {
+            break;
+        }
+        let cmd = break_battle
+            .legal_actions()
+            .into_iter()
+            .find(|cmd| cmd.action == Action::Ultimate)
+            .or_else(|| {
+                break_battle
+                    .legal_actions()
+                    .into_iter()
+                    .find(|cmd| cmd.action == Action::Skill)
+            })
+            .unwrap_or_else(|| break_battle.legal_actions()[0].clone());
+        break_battle.apply(&cmd).unwrap();
+    }
+    assert_eq!(unit(&break_battle.snapshot(), "enemy.prowler").toughness, 0);
+    assert_eq!(
+        unit(&break_battle.snapshot(), "enemy.prowler").speed_micros,
+        base_speed,
+        "breaking Searing Prowler must strip Overheat +100 SPD"
+    );
+}
+
+#[test]
+fn stormbringer_locks_wind_sheared_allies_and_fires_charged_aoe() {
+    // Stormbringer (8003050, Lv80 SPD 158.4) vs two slow allies (SPD 50):
+    // Turn 1 (~63.1 AV): Skill03 (Blast + Wind Shear) -> Skill04 (locks all Wind Sheared allies, disables OneMore).
+    // Turn 2 (~126.3 AV): Skill05 (hits locked allies for 450% Wind + grants passive ATK buff), restores OneMore.
+    let plan = PreparedBattle::official_encounter(
+        &[
+            arlan("ally.left", 50_000_000, 80_000, 100),
+            herta("ally.right", 50_000_000, 80_000, 100),
+        ],
+        &[vec![enemy("enemy.storm", "8003050", 80)]],
+        19,
+        3,
+    )
+    .unwrap();
+    let battle = Battle::start(&plan, LogMode::Detailed);
+    assert!(battle.events().iter().any(|event| {
+        event.kind == EventKind::StatusApplied(StatusKind::TargetLock)
+            && event.source_id.as_deref() == Some("enemy.storm")
+    }));
+    assert!(battle.events().iter().any(|event| {
+        event.kind == EventKind::StatusExpired(StatusKind::TargetLock)
+            && event.source_id.as_deref() == Some("enemy.storm")
+    }));
+    assert!(battle.events().iter().any(|event| {
+        event.kind == EventKind::StatusApplied(StatusKind::EnemyEnhanced)
+            && event.target_id.as_deref() == Some("enemy.storm")
+    }));
+    assert!(unit(&battle.snapshot(), "ally.left").hp < 80_000);
+    assert!(unit(&battle.snapshot(), "ally.right").hp < 80_000);
+}
+
+#[test]
+fn aurumaton_spectral_envoy_locks_strong_reverberation_and_consumes_it_with_skyfall() {
+    // Aurumaton Spectral Envoy (2013020, Lv80 SPD 158.4) vs slow Arlan (SPD 35):
+    // Turn 1: Skill01 + Skill02 (70% Reverberation).
+    // Turn 2: Skill02 upgrades Reverberation -> StrongReverberation (70% delay) -> arms Skyfall lock!
+    // Next action: Skill04 Skyfall deals heavy 600% Physical (+20 energy) and consumes StrongReverberation.
+    let mut observed_skyfall = false;
+    for seed in 1..=20 {
+        let plan = PreparedBattle::official_encounter(
+            &[arlan("ally.arlan", 35_000_000, 80_000, 100)],
+            &[vec![enemy("enemy.envoy", "2013020", 80)]],
+            seed,
+            3,
+        )
+        .unwrap();
+        let battle = Battle::start(&plan, LogMode::Detailed);
+        let applied_strong = battle.events().iter().any(|event| {
+            event.kind == EventKind::StatusApplied(StatusKind::StrongReverberation)
+                && event.target_id.as_deref() == Some("ally.arlan")
+        });
+        let locked = battle.events().iter().any(|event| {
+            event.kind == EventKind::StatusApplied(StatusKind::TargetLock)
+                && event.source_id.as_deref() == Some("enemy.envoy")
+                && event.target_id.as_deref() == Some("ally.arlan")
+        });
+        let unlocked = battle.events().iter().any(|event| {
+            event.kind == EventKind::StatusExpired(StatusKind::TargetLock)
+                && event.source_id.as_deref() == Some("enemy.envoy")
+                && event.target_id.as_deref() == Some("ally.arlan")
+        });
+        if applied_strong && locked && unlocked {
+            observed_skyfall = true;
+            break;
+        }
+    }
+    assert!(
+        observed_skyfall,
+        "Aurumaton Spectral Envoy must lock on StrongReverberation and execute Skyfall"
+    );
+}
+
+#[test]
+fn malefic_ape_transfers_lock_to_last_ally_using_skill_and_buffs_then_slams() {
+    // Malefic Ape (2023020, Lv80 SPD 190.08 -> Turn 1 at ~52.6 AV, Turn 2 at ~105.2 AV).
+    // Two allies at SPD 120 (~83.3 AV) act right between Ape Turn 1 and Turn 2!
+    let plan = PreparedBattle::official_encounter(
+        &[
+            arlan("ally.arlan", 120_000_000, 80_000, 100),
+            herta("ally.herta", 120_000_000, 80_000, 100),
+        ],
+        &[vec![enemy("enemy.ape", "2023020", 80)]],
+        9,
+        3,
+    )
+    .unwrap();
+    let mut battle = Battle::start(&plan, LogMode::Detailed);
+    // Turn 1: Ape used Skill04 (Fiery Roar) -> locked one ally and ended turn with 0 attacks!
+    assert_eq!(
+        battle
+            .events()
+            .iter()
+            .filter(|event| event.kind == EventKind::EnemyAttack)
+            .count(),
+        0,
+        "Malefic Ape Turn 1 must end after Skill04 lock without attacking"
+    );
+    let initial_locked = battle
+        .events()
+        .iter()
+        .find_map(|event| {
+            (event.kind == EventKind::StatusApplied(StatusKind::TargetLock))
+                .then(|| event.target_id.clone())
+                .flatten()
+        })
+        .expect("Malefic Ape Turn 1 must lock an ally");
+
+    // Have the non-locked ally cast Skill so Gusto transfers TargetLock to them, and the other use Basic!
+    let other_ally = if initial_locked == "ally.arlan" {
+        "ally.herta"
+    } else {
+        "ally.arlan"
+    };
+    for _ in 0..2 {
+        let snap = battle.snapshot();
+        let actor_id = battle.legal_actions()[0].actor_id.clone();
+        let action = if actor_id == other_ally {
+            Action::Skill
+        } else {
+            Action::Basic
+        };
+        let target_id = if action == Action::Skill && actor_id == "ally.herta" {
+            None
+        } else {
+            Some("enemy.ape".into())
+        };
+        battle
+            .apply(&Command {
+                decision_index: snap.decision_index,
+                actor_id,
+                action,
+                target_id,
+            })
+            .unwrap();
+    }
+
+    // Ape Turn 2 (~105.2 AV): Skill03 (+20% DMG buff) + Skill01 Slam on `other_ally`!
+    assert!(battle.events().iter().any(|event| {
+        event.kind == EventKind::StatusApplied(StatusKind::EnemyEnhanced)
+            && event.target_id.as_deref() == Some("enemy.ape")
+    }));
+    let slam_target = battle
+        .events()
+        .iter()
+        .find_map(|event| {
+            (event.kind == EventKind::EnemyAttack
+                && event.source_id.as_deref() == Some("enemy.ape"))
+            .then(|| event.target_id.clone())
+            .flatten()
+        })
+        .expect("Malefic Ape Turn 2 must slam the monitored ally");
+    assert_eq!(
+        slam_target, other_ally,
+        "Malefic Ape must redirect slam to the ally who cast Skill"
+    );
+    assert!(unit(&battle.snapshot(), other_ally).hp < 80_000);
 }

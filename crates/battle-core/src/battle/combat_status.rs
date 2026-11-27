@@ -628,7 +628,44 @@ impl Battle<'_> {
             return false;
         };
         self.remove_debuff(status.source, target, status.kind);
-        self.apply_debuff(source, target, DebuffKind::StrongReverberation, 0, 1)
+        let applied = self.apply_debuff(source, target, DebuffKind::StrongReverberation, 0, 1);
+        if applied {
+            if let Ok(delay_bp) = u16::try_from(status.bp)
+                && delay_bp > 0
+            {
+                self.delay_action(source, target, delay_bp);
+            }
+            self.notify_enemies_strong_reverberation(target);
+        }
+        applied
+    }
+
+    pub(super) fn has_strong_reverberation(&self, target: usize) -> bool {
+        self.units[target]
+            .debuffs
+            .iter()
+            .any(|status| status.kind == DebuffKind::StrongReverberation)
+    }
+
+    pub(super) fn has_reverberation_or_strong(&self, target: usize) -> bool {
+        self.units[target].debuffs.iter().any(|status| {
+            matches!(
+                status.kind,
+                DebuffKind::Reverberation | DebuffKind::StrongReverberation
+            )
+        })
+    }
+
+    pub(super) fn clear_strong_reverberation(&mut self, target: usize) {
+        let sources: Vec<_> = self.units[target]
+            .debuffs
+            .iter()
+            .filter(|status| status.kind == DebuffKind::StrongReverberation)
+            .map(|status| status.source)
+            .collect();
+        for source in sources {
+            self.remove_debuff(source, target, DebuffKind::StrongReverberation);
+        }
     }
 
     pub(super) fn expire_debuffs(&mut self, target: usize) {

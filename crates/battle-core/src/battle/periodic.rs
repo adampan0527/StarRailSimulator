@@ -222,6 +222,15 @@ impl Battle<'_> {
                 .is_some_and(|arcana| arcana.matches_element(self, target, element))
     }
 
+    pub(super) fn remove_elemental_dots(&mut self, target: usize, element: Element) {
+        self.units[target]
+            .skill_dots
+            .retain(|dot| dot.rule.element != element);
+        self.units[target]
+            .break_dots
+            .retain(|dot| dot.element != element);
+    }
+
     pub(super) fn dot_stacks(&self, target: usize, element: Element) -> u8 {
         let unit = &self.units[target];
         let skills = unit

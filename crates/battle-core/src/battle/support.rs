@@ -647,7 +647,7 @@ impl Battle<'_> {
                 personal_bp
                     .saturating_add(buffs.attack_bp)
                     .saturating_add(break_conversion_bp)
-                    .saturating_add(self.units[actor].enemy_state.attack_bonus_bp),
+                    .saturating_add(self.units[actor].enemy_state.total_attack_bonus_bp()),
             ))
             .saturating_add(percentage_of(defense, conversion_bp))
             .saturating_add(flat)
