@@ -1806,6 +1806,7 @@ impl Battle<'_> {
                 }
             }
             self.hit(actor, target, Element::Physical, 10_000, 0);
+            self.on_ally_attacked_by_enemy(target);
             self.finish_enemy_action();
             self.on_enemy_attack_completed(actor);
             let energy_recipient = self.memosprite_owner(target).unwrap_or(target);
@@ -1839,11 +1840,16 @@ impl Battle<'_> {
             .enemies()
             .filter(|&unit| unit != actor && self.units[unit].hp > 0)
             .count();
+        let living_allies = self
+            .party_units()
+            .filter(|&unit| self.can_enemy_target(unit))
+            .count();
         let has_active_edict = self.has_active_edict_from(actor);
         let skill_points = self.skill_points;
         let any_ally_has_dot = self
             .party_units()
             .any(|unit| self.can_enemy_target(unit) && self.has_any_dot(unit));
+        let any_ally_team_locked = self.team_locked_ally().is_some();
         if kit.passive == EnemyPassiveKind::DotChargeMonitor
             && self.units[actor].enemy_state.enhanced_state
             && !any_ally_has_dot
@@ -1854,10 +1860,12 @@ impl Battle<'_> {
             &mut self.units[actor].enemy_state,
             EnemySelectContext {
                 living_teammates,
+                living_allies,
                 has_more_actions,
                 skill_points,
                 has_active_edict,
                 any_ally_has_dot,
+                any_ally_team_locked,
             },
             &mut self.rng,
         ) else {
@@ -3113,6 +3121,144 @@ impl Battle<'_> {
                 }
                 EnemyTurnFlow::Continue
             }
+            EnemySkillAction::BlastAttackGainEnhancedDamage {
+                element,
+                main_multiplier_bp,
+                adjacent_multiplier_bp,
+                sp_hit_milli,
+                adjacent_sp_hit_milli,
+                damage_bonus_bp,
+            } => {
+                if let Some(primary) = self.select_official_enemy_target(actor) {
+                    let targets = self.blast_enemy_targets(
+                        primary,
+                        main_multiplier_bp,
+                        adjacent_multiplier_bp,
+                        sp_hit_milli,
+                        adjacent_sp_hit_milli,
+                    );
+                    self.resolve_official_enemy_multi_hit(actor, primary, &targets, element, None);
+                    if self.units[actor].hp > 0 {
+                        let state = &mut self.units[actor].enemy_state;
+                        state.enhanced_state = true;
+                        state.enhanced_damage_bonus_bp = damage_bonus_bp;
+                        self.emit(
+                            EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                            Some(actor),
+                            Some(actor),
+                        );
+                    }
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::SplitSingleAttack {
+                element,
+                splits_bp,
+                multiplier_bp,
+                sp_hit_milli,
+                clear_enhanced_after,
+                set_overheat_after,
+                on_final_hit,
+            } => {
+                if let Some(target) = self.select_official_enemy_target(actor) {
+                    self.resolve_official_enemy_split_single(
+                        actor,
+                        target,
+                        element,
+                        &splits_bp,
+                        multiplier_bp,
+                        sp_hit_milli,
+                        clear_enhanced_after,
+                        set_overheat_after,
+                        on_final_hit,
+                    );
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::SplitBlastAttack {
+                element,
+                splits_bp,
+                main_multiplier_bp,
+                adjacent_multiplier_bp,
+                sp_hit_milli,
+                adjacent_sp_hit_milli,
+            } => {
+                if let Some(primary) = self.select_official_enemy_target(actor) {
+                    let targets = self.blast_enemy_targets(
+                        primary,
+                        main_multiplier_bp,
+                        adjacent_multiplier_bp,
+                        sp_hit_milli,
+                        adjacent_sp_hit_milli,
+                    );
+                    self.resolve_official_enemy_split_blast(
+                        actor, primary, &targets, element, &splits_bp,
+                    );
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::LockTeamTarget { vulnerability_bp } => {
+                self.notify_active_ability(actor);
+                if let Some(target) = self.select_official_enemy_target(actor) {
+                    self.apply_team_target_lock(actor, target, vulnerability_bp);
+                }
+                self.finish_enemy_action();
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::ClearTeamLockAndSingleAttack {
+                element,
+                multiplier_bp,
+                sp_hit_milli,
+            } => {
+                if let Some(target) = self.select_official_enemy_target(actor) {
+                    self.resolve_official_enemy_single_hit(
+                        actor,
+                        target,
+                        element,
+                        multiplier_bp,
+                        sp_hit_milli,
+                        None,
+                    );
+                    self.clear_team_target_lock_from(actor, Some(target));
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::ClearOverheat => {
+                self.notify_active_ability(actor);
+                self.units[actor].enemy_state.aux_flag = false;
+                self.finish_enemy_action();
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::StingHornAttack {
+                element,
+                hit_count,
+                total_multiplier_bp,
+                total_sp_hit_milli,
+            } => {
+                let taunt = self.allies().find(|&owner| {
+                    self.is_targetable(owner)
+                        && self
+                            .mechanics(owner)
+                            .is_some_and(|rules| rules.taunts_enemy(self, owner, actor))
+                });
+                let entangled = self
+                    .party_units()
+                    .find(|&unit| self.can_enemy_target(unit) && self.has_entanglement(unit));
+                if let Some(target) = taunt
+                    .or(entangled)
+                    .or_else(|| self.select_official_enemy_target(actor))
+                {
+                    self.resolve_official_enemy_sting_horn(
+                        actor,
+                        target,
+                        element,
+                        hit_count,
+                        total_multiplier_bp,
+                        total_sp_hit_milli,
+                    );
+                }
+                EnemyTurnFlow::Continue
+            }
         }
     }
 
@@ -3732,6 +3878,15 @@ impl Battle<'_> {
                 state.ai_flag = 1;
                 // Safeguard break delay & vulnerability are handled in the passive match below.
             }
+            Some(EliteAiKind::ImaginaryWeaver) => {
+                // XP_Minion02_00_Attack (后手) has OnBeingBreak -> RemoveSelfModifier; AIFlag persists.
+                had_enhanced = state.enhanced_state || state.enhanced_damage_bonus_bp > 0;
+                state.enhanced_state = false;
+                state.enhanced_damage_bonus_bp = 0;
+            }
+            Some(EliteAiKind::VoidrangerDistorter | EliteAiKind::VoidrangerEliminator) => {
+                // Neither MMonster_AML_Minion03_00_Target nor MMonster_AML_Minion04_00_Overheat clears on Break.
+            }
             _ => {
                 state.ai_phase = 1;
                 state.ai_flag = 1;
@@ -3989,6 +4144,7 @@ impl Battle<'_> {
     }
 
     fn on_official_enemy_defeated(&mut self, dead_enemy: usize) {
+        self.clear_team_target_lock_from(dead_enemy, None);
         let any_living_moon_rage = self.enemies().any(|enemy| {
             self.units[enemy].hp > 0
                 && matches!(
@@ -4047,6 +4203,46 @@ impl Battle<'_> {
                             DebuffKind::DefenseDown,
                             def_down_bp,
                             def_down_turns,
+                        );
+                    }
+                }
+            }
+            EnemyPassiveKind::DeathrattleStingBurst {
+                element,
+                caster_max_hp_ratio_bp,
+                toughness,
+                vuln_per_stack_bp,
+                vuln_max_stacks,
+                vuln_turns,
+            } => {
+                self.units[dead_enemy].enemy_state.deathrattle_triggered = true;
+                let teammates: Vec<_> = self
+                    .enemies()
+                    .filter(|&unit| unit != dead_enemy && self.is_targetable(unit))
+                    .collect();
+                for mate in teammates {
+                    if self.units[mate].hp == 0 {
+                        continue;
+                    }
+                    self.strike(
+                        dead_enemy,
+                        mate,
+                        DamageKind::Direct,
+                        Hit {
+                            element,
+                            multiplier_bp: caster_max_hp_ratio_bp,
+                            toughness,
+                            origin: None,
+                            scale: DamageScale::MaxHp,
+                        },
+                    );
+                    if self.units[mate].hp > 0 {
+                        self.apply_swarm_vulnerability(
+                            dead_enemy,
+                            mate,
+                            vuln_per_stack_bp,
+                            vuln_max_stacks,
+                            vuln_turns,
                         );
                     }
                 }
@@ -4420,6 +4616,13 @@ impl Battle<'_> {
         {
             return Some(locked);
         }
+        let prefers_team_lock = matches!(
+            &self.plan.units[actor].kit,
+            Kit::OfficialEnemy(kit) if kit.prefers_team_target_lock
+        );
+        if prefers_team_lock && let Some(team_locked) = self.team_locked_ally() {
+            return Some(team_locked);
+        }
         self.random_enemy_target()
     }
 
@@ -4469,6 +4672,7 @@ impl Battle<'_> {
             total_sp = total_sp.saturating_add(per_hit_sp_milli);
             self.apply_enemy_post_hit_effects(actor, target, on_hit);
         }
+        self.on_ally_attacked_by_enemy(target);
         self.finish_enemy_action();
         self.on_enemy_attack_completed(actor);
         let energy_recipient = self.memosprite_owner(target).unwrap_or(target);
@@ -4527,6 +4731,7 @@ impl Battle<'_> {
                 scale: DamageScale::Attack,
             },
         );
+        self.on_ally_attacked_by_enemy(target);
         self.apply_enemy_post_hit_effects(actor, target, on_hit);
         self.finish_enemy_action();
         self.on_enemy_attack_completed(actor);
@@ -4613,6 +4818,7 @@ impl Battle<'_> {
                     scale: DamageScale::Attack,
                 },
             );
+            self.on_ally_attacked_by_enemy(target);
             self.apply_enemy_post_hit_effects(actor, target, on_hit);
         }
         if let Some((debuff, max_targets_gt2, max_targets_le2)) = random_debuff {
@@ -4751,6 +4957,9 @@ impl Battle<'_> {
             );
             self.apply_enemy_post_hit_effects(actor, target, on_hit);
         }
+        for &(target, _, _) in &hit_records {
+            self.on_ally_attacked_by_enemy(target);
+        }
         self.finish_enemy_action();
         self.on_enemy_attack_completed(actor);
         for (target, was_shielded, total_sp) in hit_records {
@@ -4836,6 +5045,9 @@ impl Battle<'_> {
                 },
             );
             self.apply_enemy_post_hit_effects(actor, target, on_hit);
+        }
+        for &(target, _, _) in &hit_records {
+            self.on_ally_attacked_by_enemy(target);
         }
         self.finish_enemy_action();
         for (target, was_shielded, total_sp) in hit_records {
@@ -5010,7 +5222,312 @@ impl Battle<'_> {
                     self.apply_terrified(actor, target);
                 }
             }
+            EnemyOnHit::DetonateMark {
+                base_chance_bp,
+                multiplier_bp,
+                charges,
+                turns,
+            } => {
+                if self.roll_status(actor, target, base_chance_bp, false) {
+                    self.apply_detonate_mark(actor, target, multiplier_bp, charges, turns);
+                }
+            }
         }
+    }
+
+    fn on_ally_attacked_by_enemy(&mut self, target: usize) {
+        if self.units[target].hp == 0 || !self.is_party_unit(target) {
+            return;
+        }
+        self.stack_entanglement(target);
+        let mut triggers: Vec<(usize, u32)> = Vec::new();
+        let mut expired_sources: Vec<usize> = Vec::new();
+        let mut index = 0;
+        while index < self.units[target].debuffs.len() {
+            let status = &mut self.units[target].debuffs[index];
+            if let DebuffKind::DetonateMark { charges } = &mut status.kind {
+                triggers.push((status.source, status.bp));
+                *charges = charges.saturating_sub(1);
+                if *charges == 0 {
+                    let removed = self.units[target].debuffs.remove(index);
+                    expired_sources.push(removed.source);
+                    continue;
+                }
+            }
+            index += 1;
+        }
+        for (source, multiplier_bp) in triggers {
+            if self.units[target].hp == 0 {
+                break;
+            }
+            self.strike(
+                source,
+                target,
+                DamageKind::Additional,
+                Hit {
+                    element: Element::Imaginary,
+                    multiplier_bp,
+                    toughness: 0,
+                    origin: None,
+                    scale: DamageScale::Attack,
+                },
+            );
+        }
+        for source in expired_sources {
+            self.emit(
+                EventKind::StatusExpired(StatusKind::TargetLock),
+                Some(source),
+                Some(target),
+            );
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn resolve_official_enemy_split_single(
+        &mut self,
+        actor: usize,
+        target: usize,
+        element: Element,
+        splits_bp: &[u16],
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+        clear_enhanced_after: bool,
+        set_overheat_after: bool,
+        on_final_hit: Option<EnemyOnHit>,
+    ) {
+        let was_shielded = self.shield_amount(target) > 0;
+        if let Some(rules) = self.mechanics(target) {
+            rules.on_enemy_targeted(self, target);
+        }
+        self.notify_active_ability(actor);
+        self.begin_attack();
+        self.emit(EventKind::EnemyAttack, Some(actor), Some(target));
+        self.enemy_action = Some(actor);
+        for owner in self.allies() {
+            if self.units[owner].hp > 0
+                && let Some(mechanics) = self.mechanics(owner)
+            {
+                mechanics.before_enemy_attack_seen(self, owner, target);
+            }
+        }
+        let mut total_sp = 0_u32;
+        for &split in splits_bp {
+            if self.units[target].hp == 0 {
+                break;
+            }
+            let hit_mult = u32::try_from(u64::from(multiplier_bp) * u64::from(split) / 10_000)
+                .unwrap_or(u32::MAX);
+            let hit_sp = u32::try_from(u64::from(sp_hit_milli) * u64::from(split) / 10_000)
+                .unwrap_or(u32::MAX);
+            self.strike(
+                actor,
+                target,
+                DamageKind::Direct,
+                Hit {
+                    element,
+                    multiplier_bp: hit_mult,
+                    toughness: 0,
+                    origin: None,
+                    scale: DamageScale::Attack,
+                },
+            );
+            total_sp = total_sp.saturating_add(hit_sp);
+        }
+        self.on_ally_attacked_by_enemy(target);
+        self.apply_enemy_post_hit_effects(actor, target, on_final_hit);
+        if clear_enhanced_after {
+            let state = &mut self.units[actor].enemy_state;
+            let had_enhanced = state.enhanced_state || state.enhanced_damage_bonus_bp > 0;
+            state.enhanced_state = false;
+            state.enhanced_damage_bonus_bp = 0;
+            if had_enhanced {
+                self.emit(
+                    EventKind::StatusExpired(StatusKind::EnemyEnhanced),
+                    Some(actor),
+                    Some(actor),
+                );
+            }
+        }
+        if set_overheat_after {
+            self.units[actor].enemy_state.aux_flag = true;
+        }
+        self.finish_enemy_action();
+        self.on_enemy_attack_completed(actor);
+        let energy_recipient = self.memosprite_owner(target).unwrap_or(target);
+        if self.units[energy_recipient].hp > 0 && total_sp > 0 {
+            self.gain_energy(actor, energy_recipient, total_sp);
+        }
+        if self.units[target].hp > 0
+            && let Some(mechanics) = self.mechanics(target)
+        {
+            mechanics.after_enemy_attack(self, target);
+        }
+        for owner in self.allies() {
+            if self.units[owner].hp > 0
+                && let Some(mechanics) = self.mechanics(owner)
+            {
+                mechanics.after_enemy_attack_seen(self, owner, actor, target, was_shielded);
+            }
+        }
+        self.resolve_follow_ups();
+        self.notify_enemies_enemy_attacked();
+    }
+
+    fn resolve_official_enemy_split_blast(
+        &mut self,
+        actor: usize,
+        primary: usize,
+        targets: &[(usize, u32, u32)],
+        element: Element,
+        splits_bp: &[u16],
+    ) {
+        let mut records: Vec<(usize, bool, u32)> = targets
+            .iter()
+            .map(|&(target, _, _)| (target, self.shield_amount(target) > 0, 0_u32))
+            .collect();
+        for &(target, _, _) in targets {
+            if let Some(rules) = self.mechanics(target) {
+                rules.on_enemy_targeted(self, target);
+            }
+        }
+        self.notify_active_ability(actor);
+        self.begin_attack();
+        self.emit(EventKind::EnemyAttack, Some(actor), Some(primary));
+        self.enemy_action = Some(actor);
+        for &(target, _, _) in targets {
+            for owner in self.allies() {
+                if self.units[owner].hp > 0
+                    && let Some(mechanics) = self.mechanics(owner)
+                {
+                    mechanics.before_enemy_attack_seen(self, owner, target);
+                }
+            }
+        }
+        for &split in splits_bp {
+            for (slot, &(target, multiplier_bp, sp_hit_milli)) in targets.iter().enumerate() {
+                if self.units[target].hp == 0 {
+                    continue;
+                }
+                let hit_mult = u32::try_from(u64::from(multiplier_bp) * u64::from(split) / 10_000)
+                    .unwrap_or(u32::MAX);
+                let hit_sp = u32::try_from(u64::from(sp_hit_milli) * u64::from(split) / 10_000)
+                    .unwrap_or(u32::MAX);
+                self.strike(
+                    actor,
+                    target,
+                    DamageKind::Direct,
+                    Hit {
+                        element,
+                        multiplier_bp: hit_mult,
+                        toughness: 0,
+                        origin: None,
+                        scale: DamageScale::Attack,
+                    },
+                );
+                records[slot].2 = records[slot].2.saturating_add(hit_sp);
+            }
+        }
+        for &(target, _, _) in targets {
+            self.on_ally_attacked_by_enemy(target);
+            self.apply_enemy_post_hit_effects(actor, target, None);
+        }
+        self.finish_enemy_action();
+        self.on_enemy_attack_completed(actor);
+        for (target, was_shielded, total_sp) in records {
+            let energy_recipient = self.memosprite_owner(target).unwrap_or(target);
+            if self.units[energy_recipient].hp > 0 && total_sp > 0 {
+                self.gain_energy(actor, energy_recipient, total_sp);
+            }
+            if self.units[target].hp > 0
+                && let Some(mechanics) = self.mechanics(target)
+            {
+                mechanics.after_enemy_attack(self, target);
+            }
+            for owner in self.allies() {
+                if self.units[owner].hp > 0
+                    && let Some(mechanics) = self.mechanics(owner)
+                {
+                    mechanics.after_enemy_attack_seen(self, owner, actor, target, was_shielded);
+                }
+            }
+        }
+        self.resolve_follow_ups();
+        self.notify_enemies_enemy_attacked();
+    }
+
+    fn resolve_official_enemy_sting_horn(
+        &mut self,
+        actor: usize,
+        target: usize,
+        element: Element,
+        hit_count: u8,
+        total_multiplier_bp: u32,
+        total_sp_hit_milli: u32,
+    ) {
+        let was_shielded = self.shield_amount(target) > 0;
+        if let Some(rules) = self.mechanics(target) {
+            rules.on_enemy_targeted(self, target);
+        }
+        self.notify_active_ability(actor);
+        self.begin_attack();
+        self.emit(EventKind::EnemyAttack, Some(actor), Some(target));
+        self.enemy_action = Some(actor);
+        for owner in self.allies() {
+            if self.units[owner].hp > 0
+                && let Some(mechanics) = self.mechanics(owner)
+            {
+                mechanics.before_enemy_attack_seen(self, owner, target);
+            }
+        }
+        let hits = u32::from(hit_count.max(1));
+        let per_hit_mult = total_multiplier_bp / hits;
+        let per_hit_sp = total_sp_hit_milli / hits;
+        let mut total_sp = 0_u32;
+        for step in 0..hit_count.max(1) {
+            if self.units[target].hp == 0 {
+                break;
+            }
+            self.strike(
+                actor,
+                target,
+                DamageKind::Direct,
+                Hit {
+                    element,
+                    multiplier_bp: per_hit_mult,
+                    toughness: 0,
+                    origin: None,
+                    scale: DamageScale::Attack,
+                },
+            );
+            total_sp = total_sp.saturating_add(per_hit_sp);
+            if step == 0 && self.units[target].hp > 0 {
+                // Monster_SW_Minion01_02_Skill01_Phase02 TriggerModifierCustomEvent(4, 6):
+                // adds 1 extra Entanglement stack on top of the normal attack stack.
+                self.stack_entanglement(target);
+            }
+        }
+        self.on_ally_attacked_by_enemy(target);
+        self.apply_enemy_post_hit_effects(actor, target, None);
+        self.finish_enemy_action();
+        self.on_enemy_attack_completed(actor);
+        let energy_recipient = self.memosprite_owner(target).unwrap_or(target);
+        if self.units[energy_recipient].hp > 0 && total_sp > 0 {
+            self.gain_energy(actor, energy_recipient, total_sp);
+        }
+        if self.units[target].hp > 0
+            && let Some(mechanics) = self.mechanics(target)
+        {
+            mechanics.after_enemy_attack(self, target);
+        }
+        for owner in self.allies() {
+            if self.units[owner].hp > 0
+                && let Some(mechanics) = self.mechanics(owner)
+            {
+                mechanics.after_enemy_attack_seen(self, owner, actor, target, was_shielded);
+            }
+        }
+        self.resolve_follow_ups();
+        self.notify_enemies_enemy_attacked();
     }
 
     pub(super) fn enemy_targeting_weight(&self, unit: usize) -> u64 {
@@ -5065,7 +5582,7 @@ impl Battle<'_> {
         })
     }
 
-    fn can_enemy_target(&self, unit: usize) -> bool {
+    pub(super) fn can_enemy_target(&self, unit: usize) -> bool {
         self.is_targetable(unit)
             && !self
                 .memosprite_owner(unit)
@@ -5168,6 +5685,10 @@ impl Battle<'_> {
             .map_or(0, |status| status.magnitude);
         let mut vulnerability = legacy_vulnerability
             .saturating_add(sum(DebuffKind::Vulnerability))
+            .saturating_add(sum(DebuffKind::TeamTargetLock))
+            .saturating_add(sum_matching(&|kind| {
+                matches!(kind, DebuffKind::SwarmVulnerability { .. })
+            }))
             .saturating_add(sum(DebuffKind::SeamStitch))
             .saturating_add(sum(DebuffKind::WoesWhisper));
         for status in state
