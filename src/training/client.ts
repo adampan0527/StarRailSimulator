@@ -115,7 +115,13 @@ type Status =
   | 'faces_of_elation'
   | 'emanator_of_elation'
   | 'deep_learning'
-  | 'ripples';
+  | 'ripples'
+  | 'barrier'
+  | 'reverberation'
+  | 'strong_reverberation'
+  | 'counter_stance'
+  | 'target_lock'
+  | 'enemy_enhanced';
 type EventKind =
   | {
       event:
@@ -327,6 +333,27 @@ export function describeError(error: unknown) {
   switch (errorCode(error)) {
     case 'replay_not_found':
       return '找不到这场战斗的记录。';
+    case 'session_not_found':
+      return '当前战斗会话已失效，请重新开战。';
+    case 'unsupported_encounter':
+      return '当前编队包含尚未接入战斗规则的成员。';
+    case 'invalid_team':
+      return '找不到所选己方编队，请刷新后重试。';
+    case 'enemy_formation_missing':
+    case 'invalid_enemy_formation':
+      return '所选敌方编队不存在或没有上阵敌人。';
+    case 'stale_decision':
+      return '当前回合状态已更新，请按最新指令重新操作。';
+    case 'insufficient_skill_points':
+      return '战技点不足，无法施放该招式。';
+    case 'insufficient_energy':
+      return '能量或充能不足，无法施放终结技。';
+    case 'illegal_timing':
+      return '当前时机无法执行该操作。';
+    case 'invalid_target':
+      return '所选目标无效，请重新选择。';
+    case 'battle_ended':
+      return '战斗已经结束。';
     case 'incompatible_version':
       return '当前版本无法读取这份存档或重算回放。';
     case 'storage_failed':

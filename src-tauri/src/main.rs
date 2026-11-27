@@ -11,6 +11,7 @@ mod desktop_relic_export;
 mod desktop_status;
 mod desktop_workbench;
 mod enemy_formations;
+mod official_simulation;
 mod workbench;
 #[cfg(test)]
 mod workbench_tests;
@@ -18,7 +19,9 @@ mod workbench_tests;
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
-    let builder = tauri::Builder::default().manage(desktop_characters::CharacterState::default());
+    let builder = tauri::Builder::default()
+        .manage(desktop_characters::CharacterState::default())
+        .manage(official_simulation::OfficialSimulationState::default());
     #[cfg(windows)]
     let builder = builder.manage(archiver_launcher::ArchiverLauncher::default());
     let app = builder
@@ -50,6 +53,10 @@ fn main() -> ExitCode {
             desktop_characters::light_cone_delete,
             desktop_workbench::battle_history,
             desktop_workbench::battle_replay,
+            official_simulation::official_battle_check,
+            official_simulation::official_battle_start,
+            official_simulation::official_battle_command,
+            official_simulation::official_battle_undo,
             enemy_formations::enemy_formations,
             enemy_formations::enemy_formation_save,
         ])

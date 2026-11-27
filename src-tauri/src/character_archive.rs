@@ -120,6 +120,12 @@ pub struct CharacterProfile {
 
 pub struct CharacterArchive(Archive);
 
+pub struct ResolvedOfficialTeam {
+    pub characters: Vec<star_rail_battle_core::OfficialCharacter>,
+    pub unsupported_characters: Vec<String>,
+    pub names: Vec<crate::workbench::Name>,
+}
+
 #[derive(Serialize)]
 pub struct TeamDprReadiness {
     pub scenario: DprScenario,
@@ -172,28 +178,45 @@ impl CharacterArchive {
     }
 
     pub fn dpr_readiness(&self, team_id: &str) -> Result<TeamDprReadiness, Error> {
-        let team = self.0.freeze_team(team_id)?;
-        let catalog = self.0.catalog();
-        let mut characters = Vec::with_capacity(team.members.len());
-        let mut unsupported_characters = Vec::new();
-        for member in &team.members {
-            match catalog.dpr_character(member)? {
-                Some(character) => characters.push(character),
-                None => unsupported_characters
-                    .push(catalog.character(&member.character_form_id)?.name.clone()),
-            }
-        }
+        let resolved = self.official_team(team_id)?;
         let scenario = STANDARD_DPR_SCENARIO;
-        let result = if unsupported_characters.is_empty() {
-            let plan = PreparedBattle::official_dpr(&characters, 42, 3)?;
+        let result = if resolved.unsupported_characters.is_empty() {
+            let plan = PreparedBattle::official_dpr(&resolved.characters, 42, 3)?;
             Some(calculate_dpr(&plan, &scenario.toughness, scenario.cycles)?)
         } else {
             None
         };
         Ok(TeamDprReadiness {
             scenario,
-            unsupported_characters,
+            unsupported_characters: resolved.unsupported_characters,
             result,
+        })
+    }
+
+    pub fn official_team(&self, team_id: &str) -> Result<ResolvedOfficialTeam, Error> {
+        let team = self.0.freeze_team(team_id)?;
+        let catalog = self.0.catalog();
+        let mut characters = Vec::with_capacity(team.members.len());
+        let mut unsupported_characters = Vec::new();
+        let mut names = Vec::with_capacity(team.members.len());
+        for member in &team.members {
+            let entry = catalog.character(&member.character_form_id)?;
+            match catalog.dpr_character(member)? {
+                Some(character) => {
+                    names.push(crate::workbench::Name {
+                        id: character.unit_id.clone(),
+                        name: entry.name.clone(),
+                        character_id: Some(member.character_form_id.clone()),
+                    });
+                    characters.push(character);
+                }
+                None => unsupported_characters.push(entry.name.clone()),
+            }
+        }
+        Ok(ResolvedOfficialTeam {
+            characters,
+            unsupported_characters,
+            names,
         })
     }
 

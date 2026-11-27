@@ -1,9 +1,14 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { Catalog } from '../characters/client';
 import { enemies } from '../team/enemyCatalog';
 import type { EnemyFormation } from '../team/enemyFormationClient';
 import type { FormationSide } from '../team/TeamWorkspace';
+import { BattlePanel } from './Battle';
+import { describeError } from './client';
+import type { Command } from './client';
+import { officialBattle } from './officialClient';
+import type { EncounterReadiness, OfficialBattleView } from './officialClient';
 
 const tabs = [
   { id: 'match', name: '选队' },
@@ -84,6 +89,15 @@ function MatchSelection({
 }) {
   const [allyId, setAllyId] = useState('');
   const [enemyId, setEnemyId] = useState('');
+  const [seedText, setSeedText] = useState('42');
+  const [readiness, setReadiness] = useState<EncounterReadiness>();
+  const [checking, setChecking] = useState(false);
+  const [checkIssue, setCheckIssue] = useState('');
+  const [battle, setBattle] = useState<OfficialBattleView>();
+  const [busy, setBusy] = useState(false);
+  const [actionError, setActionError] = useState('');
+  const checkRequest = useRef(0);
+
   const ally = catalog?.teams.find((team) => team.id === allyId);
   const enemy = formations?.find(
     (formation) => String(formation.id) === enemyId,
@@ -110,6 +124,92 @@ function MatchSelection({
         ]
       : [],
   );
+
+  useEffect(() => {
+    const request = ++checkRequest.current;
+    setReadiness(undefined);
+    setCheckIssue('');
+    if (!ally || !enemy) {
+      setChecking(false);
+      return;
+    }
+    setChecking(true);
+    void officialBattle
+      .check(ally.id, enemy.id)
+      .then((result) => {
+        if (request === checkRequest.current) setReadiness(result);
+      })
+      .catch((error) => {
+        if (request === checkRequest.current)
+          setCheckIssue(describeError(error));
+      })
+      .finally(() => {
+        if (request === checkRequest.current) setChecking(false);
+      });
+  }, [ally, enemy]);
+
+  const parsedSeed = parseSeed(seedText);
+
+  async function startBattle() {
+    if (!ally || !enemy || parsedSeed === null) return;
+    setBusy(true);
+    setActionError('');
+    try {
+      const started = await officialBattle.start(ally.id, enemy.id, parsedSeed);
+      setBattle(started);
+    } catch (error) {
+      setActionError(describeError(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function submitCommand(command: Command) {
+    if (!battle) return;
+    setBusy(true);
+    setActionError('');
+    try {
+      setBattle(await officialBattle.command(battle.id, command));
+    } catch (error) {
+      setActionError(describeError(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function undoCommand() {
+    if (!battle) return;
+    setBusy(true);
+    setActionError('');
+    try {
+      setBattle(await officialBattle.undo(battle.id));
+    } catch (error) {
+      setActionError(describeError(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (battle) {
+    return (
+      <BattlePanel
+        battle={battle}
+        title="正式服战斗模拟"
+        seed={battle.seed}
+        legalActions={battle.legal_actions}
+        busy={busy}
+        actionError={actionError}
+        canUndo={battle.can_undo}
+        onCommand={(command) => void submitCommand(command)}
+        onUndo={() => void undoCommand()}
+        onReset={() => {
+          setBattle(undefined);
+          setActionError('');
+        }}
+      />
+    );
+  }
+
   return (
     <section className="panel" aria-labelledby="match-title">
       <h3 id="match-title">选择对阵双方</h3>
@@ -193,9 +293,70 @@ function MatchSelection({
             ))}
         </div>
       </div>
-      <p className="muted">
-        正式敌方行动规则待接入，目前可选择和查看双方编队。
-      </p>
+
+      {!ally || !enemy ? (
+        <p className="muted">
+          请选择一套己方编队和一套敌方编队以校验并开始模拟战斗。
+        </p>
+      ) : checking ? (
+        <p role="status">正在校验双方战斗规则支持状态…</p>
+      ) : checkIssue ? (
+        <p role="alert">{checkIssue}</p>
+      ) : readiness && !readiness.ready ? (
+        <div role="status">
+          {readiness.empty_ally_team && (
+            <p className="muted">所选己方编队没有上阵角色。</p>
+          )}
+          {readiness.empty_enemy_formation && (
+            <p className="muted">所选敌方编队没有上阵敌人。</p>
+          )}
+          {readiness.unsupported_allies.length > 0 && (
+            <p role="alert">
+              暂未接入战斗规则的己方角色：
+              {readiness.unsupported_allies.join('、')}。
+            </p>
+          )}
+          {readiness.unsupported_enemies.length > 0 && (
+            <p role="alert">
+              暂未接入行动逻辑的敌方单位：
+              {readiness.unsupported_enemies.join('、')}。
+            </p>
+          )}
+        </div>
+      ) : readiness?.ready ? (
+        <div className="simulation-launch">
+          <label className="simulation-seed">
+            随机种子
+            <input
+              type="text"
+              inputMode="numeric"
+              value={seedText}
+              disabled={busy}
+              onChange={(event) => setSeedText(event.target.value)}
+            />
+          </label>
+          <button
+            type="button"
+            disabled={busy || parsedSeed === null}
+            onClick={() => void startBattle()}
+          >
+            {busy ? '正在开战…' : '开始战斗'}
+          </button>
+          {parsedSeed === null && (
+            <p role="alert">随机种子须为 0 到 4294967295 之间的整数。</p>
+          )}
+          {actionError && <p role="alert">{actionError}</p>}
+        </div>
+      ) : null}
     </section>
   );
+}
+
+function parseSeed(text: string): number | null {
+  const trimmed = text.trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  const value = Number(trimmed);
+  return Number.isSafeInteger(value) && value >= 0 && value <= 0xffffffff
+    ? value
+    : null;
 }

@@ -8,18 +8,18 @@ const CATALOG: &str = include_str!("../../src/team/enemy-preview.json");
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Slot {
-    enemy_id: String,
-    level: u8,
+pub(crate) struct Slot {
+    pub(crate) enemy_id: String,
+    pub(crate) level: u8,
 }
 
 type Slots = [Option<Slot>; 5];
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub(crate) struct EnemyFormation {
-    id: u32,
-    name: String,
-    slots: Slots,
+    pub(crate) id: u32,
+    pub(crate) name: String,
+    pub(crate) slots: Slots,
 }
 
 #[derive(Deserialize)]
@@ -161,6 +161,49 @@ async fn with_store<T: Send + 'static>(
     })
     .await
     .map_err(|_| unavailable())?
+}
+
+pub(crate) fn load_formation(
+    app_local_data_dir: &Path,
+    id: u32,
+) -> Result<Option<EnemyFormation>, &'static str> {
+    let db =
+        connect(&app_local_data_dir.join("enemy-formations.sqlite")).map_err(
+            |error| match error {
+                Error::Version(_) => "incompatible_version",
+                _ => "storage_failed",
+            },
+        )?;
+    let formations = list(&db).map_err(|_| "storage_failed")?;
+    Ok(formations.into_iter().find(|item| item.id == id))
+}
+
+pub(crate) fn enemy_display_name(enemy_id: &str) -> String {
+    #[derive(Deserialize)]
+    struct Entry {
+        id: String,
+        name: String,
+    }
+    #[derive(Deserialize)]
+    struct Preview {
+        enemies: Vec<Entry>,
+    }
+    static NAMES: std::sync::OnceLock<std::collections::BTreeMap<String, String>> =
+        std::sync::OnceLock::new();
+    let map = NAMES.get_or_init(|| {
+        serde_json::from_str::<Preview>(CATALOG)
+            .map(|preview| {
+                preview
+                    .enemies
+                    .into_iter()
+                    .map(|entry| (entry.id, entry.name))
+                    .collect()
+            })
+            .unwrap_or_default()
+    });
+    map.get(enemy_id)
+        .cloned()
+        .unwrap_or_else(|| format!("敌人 {enemy_id}"))
 }
 
 #[tauri::command]

@@ -19,7 +19,7 @@ pub struct CharacterState(Mutex<Option<AccountArchives>>);
 
 #[derive(Serialize)]
 pub struct CommandError {
-    code: &'static str,
+    pub(crate) code: &'static str,
 }
 
 impl From<Error> for CommandError {
@@ -90,6 +90,27 @@ impl From<Error> for CommandError {
         };
         Self { code }
     }
+}
+
+pub(crate) fn with_active_archive_blocking<T>(
+    app: &AppHandle,
+    scope: Option<&str>,
+    operation: impl FnOnce(&mut CharacterArchive) -> Result<T, Error>,
+) -> Result<T, CommandError> {
+    let unavailable = || CommandError {
+        code: "storage_failed",
+    };
+    let state = app.state::<CharacterState>();
+    let mut loaded = state.0.lock().map_err(|_| unavailable())?;
+    let archives = match loaded.as_mut() {
+        Some(archives) => archives,
+        None => {
+            let path = app.path().app_local_data_dir().map_err(|_| unavailable())?;
+            loaded.insert(AccountArchives::open(&path.join("characters"))?)
+        }
+    };
+    archives.check_scope(scope)?;
+    Ok(operation(archives.active_archive()?)?)
 }
 
 async fn with_state<T: Send + 'static>(

@@ -92,6 +92,12 @@ const statusNames = {
   emanator_of_elation: '「欢愉」令使',
   deep_learning: '深度学习',
   ripples: '往昔的涟漪',
+  barrier: '屏障',
+  reverberation: '震荡',
+  strong_reverberation: '强烈震荡',
+  counter_stance: '反击姿态',
+  target_lock: '锁定目标',
+  enemy_enhanced: '强化状态',
 };
 const number = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 6 });
 
