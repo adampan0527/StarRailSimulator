@@ -90,6 +90,7 @@ enum TurnSlot {
     Unit(usize),
     Summon(usize),
     Countdown(usize),
+    EnemyCountdown,
     Aha,
 }
 
@@ -290,6 +291,9 @@ pub struct Battle<'a> {
     resolving_follow_up: bool,
     observes_enemy_debuffs: bool,
     enemy_debuff_targets: Option<Vec<usize>>,
+    enemy_bloodlust_stacks: u8,
+    enemy_moon_rage_active: bool,
+    enemy_moon_rage_countdown: Option<SummonTurn>,
 }
 
 impl<'a> Battle<'a> {
@@ -498,6 +502,9 @@ impl<'a> Battle<'a> {
                 matches!(&unit.kit, Kit::Official(kit) if kit.mechanics.observes_enemy_debuffs())
             }),
             enemy_debuff_targets: None,
+            enemy_bloodlust_stacks: 0,
+            enemy_moon_rage_active: false,
+            enemy_moon_rage_countdown: None,
         };
         battle.emit(EventKind::WaveStarted, None, None);
         battle.setup_aha();
@@ -781,7 +788,9 @@ impl<'a> Battle<'a> {
                             })
                             .map(|status| status.bp)
                             .fold(
-                                state.magnitude(StatusKind::Vulnerability),
+                                state
+                                    .magnitude(StatusKind::Vulnerability)
+                                    .saturating_add(state.enemy_state.incoming_vulnerability_bp),
                                 u32::saturating_add,
                             ),
                         speed_micros: self.speed_micros(unit),
@@ -829,6 +838,10 @@ impl<'a> Battle<'a> {
                     TurnSlot::Countdown(owner) => {
                         let countdown = self.units[owner].countdown?;
                         format!("summon:{}:{}", self.plan.units[owner].id, countdown.name)
+                    }
+                    TurnSlot::EnemyCountdown => {
+                        let countdown = self.enemy_moon_rage_countdown?;
+                        format!("countdown:{}", countdown.name)
                     }
                 };
                 Some(ActionOrderEntry {
@@ -1243,7 +1256,11 @@ impl<'a> Battle<'a> {
                 timer.speed_micros
             });
         let speed = initial_speed
-            + stats.base_speed_micros * (bonus_bp + ratio_buff) / 10_000
+            + stats.base_speed_micros
+                * (bonus_bp
+                    + ratio_buff
+                    + u64::from(self.units[unit].enemy_state.speed_ratio_bonus_bp))
+                / 10_000
             + flat_buff
             + self.units[unit].enemy_state.speed_bonus_micros;
         speed
@@ -1319,12 +1336,23 @@ impl<'a> Battle<'a> {
                 TurnSlot::Countdown(owner),
             ))
         });
+        let enemy_countdown = self.enemy_moon_rage_countdown.map(|countdown| {
+            (
+                countdown.gauge_quanta.div_ceil(countdown.speed_micros),
+                !countdown.advanced_to_front,
+                TurnSlot::EnemyCountdown,
+            )
+        });
         let aha = self
             .aha
             .as_ref()
             .zip(self.aha_speed_micros())
             .map(|(aha, speed)| (aha.gauge_quanta.div_ceil(speed), true, TurnSlot::Aha));
-        units.chain(summons).chain(countdowns).chain(aha)
+        units
+            .chain(summons)
+            .chain(countdowns)
+            .chain(enemy_countdown)
+            .chain(aha)
     }
 
     fn advance_to_decision(&mut self) {
@@ -1362,6 +1390,11 @@ impl<'a> Battle<'a> {
             {
                 aha.gauge_quanta = aha.gauge_quanta.saturating_sub(delta * speed);
             }
+            if let Some(countdown) = &mut self.enemy_moon_rage_countdown {
+                countdown.gauge_quanta = countdown
+                    .gauge_quanta
+                    .saturating_sub(delta * countdown.speed_micros);
+            }
             for unit in self.allies().chain(self.enemies()) {
                 if self.available_for_ordinary_turn(unit) && self.territory_owner != Some(unit) {
                     let consumed = delta * self.speed_micros(unit);
@@ -1397,6 +1430,11 @@ impl<'a> Battle<'a> {
                     if let Some(mechanics) = self.mechanics(owner) {
                         mechanics.on_countdown_turn(self, owner);
                     }
+                    self.resolve_wave_or_end();
+                    continue;
+                }
+                TurnSlot::EnemyCountdown => {
+                    self.end_enemy_moon_rage();
                     self.resolve_wave_or_end();
                     continue;
                 }
@@ -1513,6 +1551,7 @@ impl<'a> Battle<'a> {
                     return false;
                 }
                 self.set_toughness(actor, actor, kit.max_toughness());
+                self.on_enemy_toughness_recovered(actor);
             }
             self.reset_gauge(actor);
             if sublimation_blocks_action {
@@ -1618,12 +1657,25 @@ impl<'a> Battle<'a> {
                 return;
             }
             self.wave_index += 1;
+            self.enemy_bloodlust_stacks = 0;
+            self.enemy_moon_rage_active = false;
+            self.enemy_moon_rage_countdown = None;
             self.emit(EventKind::WaveStarted, None, None);
             self.notify_wave_start();
         }
     }
 
     fn notify_wave_start(&mut self) {
+        let enemies: Vec<_> = self.enemies().collect();
+        for enemy in enemies {
+            if self.units[enemy].hp > 0 && self.units[enemy].enemy_state.damage_reduction_bp > 0 {
+                self.emit(
+                    EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                    Some(enemy),
+                    Some(enemy),
+                );
+            }
+        }
         for owner in self.allies() {
             if self.units[owner].hp > 0
                 && let Some(mechanics) = self.mechanics(owner)

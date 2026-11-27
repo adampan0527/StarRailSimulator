@@ -41,6 +41,10 @@ pub(super) enum DotScale {
         hp_bp: u16,
         attack_cap_bp: u16,
     },
+    TargetHpCasterHpCapped {
+        hp_bp: u16,
+        caster_hp_cap_multiplier: u16,
+    },
 }
 
 #[derive(Clone, Copy)]
@@ -133,6 +137,42 @@ impl Battle<'_> {
         dot: SkillDot,
     ) -> bool {
         self.roll_skill_dot(source, target, chance_bp, dot, true)
+    }
+
+    pub(super) fn inflict_skill_dot_stacks(
+        &mut self,
+        source: usize,
+        target: usize,
+        dot: SkillDot,
+        stacks: u8,
+    ) -> bool {
+        if self.hp(target).0 == 0
+            || dot.turns == 0
+            || dot.max_stacks == 0
+            || stacks == 0
+            || self.target_dot_immune(target, dot.element)
+            || self.resists_debuff(target)
+        {
+            return false;
+        }
+        let existing = self.units[target].skill_dots.iter_mut().find(|current| {
+            current.source == source && current.rule.element == dot.element && !current.separate
+        });
+        if let Some(current) = existing {
+            current.stacks = current.stacks.saturating_add(stacks).min(dot.max_stacks);
+            current.rule = dot;
+            current.shares_vulnerability = false;
+        } else {
+            self.units[target].skill_dots.push(ActiveSkillDot {
+                source,
+                rule: dot,
+                stacks: stacks.min(dot.max_stacks),
+                shares_vulnerability: false,
+                separate: false,
+            });
+        }
+        self.record_enemy_debuff(target);
+        true
     }
 
     fn inflict_skill_dot(

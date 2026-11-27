@@ -43,6 +43,9 @@ pub(super) struct EnemyRuntimeState {
     pub ai_flag: u8,
     pub attack_bonus_bp: u32,
     pub speed_bonus_micros: u64,
+    pub speed_ratio_bonus_bp: u32,
+    pub damage_reduction_bp: u32,
+    pub incoming_vulnerability_bp: u32,
     pub temp_attack_stacks: u8,
     pub temp_attack_per_stack_bp: u32,
     pub temp_attack_expires_after_turn: u32,
@@ -52,6 +55,9 @@ pub(super) struct EnemyRuntimeState {
     pub counter_stance: bool,
     pub counter_attack: Option<EnemyCounterSpec>,
     pub enhanced_state: bool,
+    pub moon_rage: bool,
+    pub deathrattle_triggered: bool,
+    pub last_hit_attack_index: u32,
     pub extra_action_enabled: bool,
     pub aux_counter: u8,
     pub aux_flag: bool,
@@ -120,6 +126,35 @@ pub(super) enum EnemyPassiveKind {
     },
     EnvoySoulLock,
     MaleficApeGustoMonitor,
+    DeathrattleExplodeAllTeammates {
+        element: Element,
+        caster_max_hp_ratio_bp: u32,
+        toughness: u16,
+        def_down_chance_bp: u32,
+        def_down_bp: u32,
+        def_down_turns: u32,
+    },
+    DeathrattleAdvanceAdjacent,
+    MoonRage {
+        threshold: u8,
+        speed_bonus_bp: u32,
+        after_attack_heal_max_hp_bp: u32,
+    },
+    SoulGladRevelry {
+        max_stacks: u8,
+        explode_caster_max_hp_ratio_bp: u32,
+        explode_toughness: u16,
+        speed_up_bp: u32,
+        speed_up_turns: u32,
+        bleed_target_max_hp_bp: u16,
+        bleed_caster_hp_cap_multiplier: u16,
+        bleed_turns: u32,
+    },
+    Safeguard {
+        damage_reduction_bp: u32,
+        extra_break_delay_bp: u16,
+        broken_vulnerability_bp: u32,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -135,12 +170,14 @@ pub(super) enum EnemyDebuffKind {
     Slow,
     Weaken,
     EffectResistanceDown,
+    Vulnerability,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum EnemyDotScale {
     Attack(u16),
     TargetMaxHp(u16),
+    TargetMaxHpCapped { hp_bp: u16, attack_cap_bp: u16 },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -323,6 +360,27 @@ pub(super) enum EnemySkillAction {
         enter_weak_after: bool,
     },
     ClearWeakState,
+    AllAttackRandomDebuff {
+        element: Element,
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+        debuff: EnemyOnHit,
+        max_targets_gt2: usize,
+        max_targets_le2: usize,
+    },
+    BlastAttackMoonRageDot {
+        element: Element,
+        main_multiplier_bp: u32,
+        adjacent_multiplier_bp: u32,
+        sp_hit_milli: u32,
+        moon_rage_on_hit: EnemyOnHit,
+    },
+    SingleAttackScaledByAuxStacks {
+        element: Element,
+        base_multiplier_bp: u32,
+        per_stack_multiplier_bp: u32,
+        sp_hit_milli: u32,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -395,6 +453,13 @@ impl OfficialEnemyKit {
         } else {
             1
         };
+        let initial_damage_reduction_bp = match self.passive {
+            EnemyPassiveKind::Safeguard {
+                damage_reduction_bp,
+                ..
+            } => damage_reduction_bp,
+            _ => 0,
+        };
         EnemyRuntimeState {
             sequence_cursor: 0,
             locked_target: None,
@@ -405,6 +470,9 @@ impl OfficialEnemyKit {
             ai_flag: 1,
             attack_bonus_bp: 0,
             speed_bonus_micros: 0,
+            speed_ratio_bonus_bp: 0,
+            damage_reduction_bp: initial_damage_reduction_bp,
+            incoming_vulnerability_bp: 0,
             temp_attack_stacks: 0,
             temp_attack_per_stack_bp: 0,
             temp_attack_expires_after_turn: 0,
@@ -414,6 +482,9 @@ impl OfficialEnemyKit {
             counter_stance: false,
             counter_attack: None,
             enhanced_state: false,
+            moon_rage: false,
+            deathrattle_triggered: false,
+            last_hit_attack_index: 0,
             extra_action_enabled: self.actions_per_turn >= 2,
             aux_counter: 0,
             aux_flag: false,
@@ -815,10 +886,11 @@ fn catalog() -> Result<&'static EnemyCatalog, BattleError> {
 }
 
 /// Verified 4.7.0 enemies (16 pure zero-passive `sequence_only` units + Batch 1 & 2 of 9
-/// representative Space Station / Jarilo-VI / Xianzhou Luofu Elites) whose AI state machines,
-/// skill multipliers, hit splits, and secondary effects have been verified against `ConfigAI`
+/// representative Space Station / Jarilo-VI / Xianzhou Luofu Elites + Batch 4 of 7 Xianzhou /
+/// Penacony passive-hook regular units) whose AI state machines, skill multipliers, hit splits,
+/// passive hooks, and secondary effects have been verified against `ConfigAI`, `ConfigCharacter`,
 /// and `ConfigAbility`.
-const VERIFIED_OFFICIAL_ENEMIES: [&str; 25] = [
+const VERIFIED_OFFICIAL_ENEMIES: [&str; 32] = [
     "8001010", // 炎华造物
     "8001020", // 霜晶造物
     "1002040", // 银鬃近卫
@@ -844,6 +916,13 @@ const VERIFIED_OFFICIAL_ENEMIES: [&str; 25] = [
     "8003050", // 兴风者
     "2013020", // 金人勾魂使
     "2023020", // 丰饶灵兽•长右
+    "2012010", // 入魔机巧•灯昼龙鱼
+    "2022040", // 丰饶灵兽•娄金
+    "2032010", // 玄爪狼卒
+    "2032020", // 蚀月狼卒
+    "3002030", // 惊梦剧团的气泡锂犬
+    "3012020", // 忆域迷因「我心支离破碎」
+    "2002010", // 云骑巡防士卒
 ];
 
 pub fn supports_official_enemy(enemy_id: &str) -> bool {
@@ -1672,6 +1751,225 @@ fn build_verified_elite_kit(raw: &RawEnemy) -> Result<Option<EliteKitSpec>, Batt
                 actions_per_turn: 2,
                 summon_specs: Vec::new(),
                 passive: EnemyPassiveKind::MaleficApeGustoMonitor,
+                skills,
+            }))
+        }
+        // 2012010 入魔机巧•灯昼龙鱼: AoE Fire 150% (SP 5) + random 2(>2 alive)/1(<=2) targets 80% DEF Down 30% 2t;
+        // Deathrattle Candle Flame: Fire 40% Caster Max HP + 10 Toughness + 100% DEF Down 30% 2t to all enemy teammates.
+        "2012010" => {
+            let s1 = find_skill("201201001")?; // 宵明 params=[1.5, 0.8, 0.3, 2], spHit=5
+            let sp = find_skill("201201002")?; // 烛花 params=[0.4, 1, 0.3, 2, 30]
+            let stance_raw = sp.params.get(4).copied().ok_or_else(|| {
+                BattleError::InvalidInput(format!(
+                    "enemy {} skill {} missing param[4]",
+                    raw.id, sp.id
+                ))
+            })?;
+            let toughness = u16::try_from(scaled_u32(stance_raw / 3.0, "toughness", &raw.id)?)
+                .map_err(|_| {
+                    BattleError::InvalidInput(format!("enemy {} toughness overflow", raw.id))
+                })?;
+            let skills = vec![EnemySkillPlan {
+                id: s1.id.clone(),
+                action: EnemySkillAction::AllAttackRandomDebuff {
+                    element: Element::Fire,
+                    multiplier_bp: param_bp(s1, 0)?,
+                    sp_hit_milli: sp_milli(s1)?,
+                    debuff: EnemyOnHit::Debuff {
+                        kind: EnemyDebuffKind::DefenseDown,
+                        base_chance_bp: param_bp(s1, 1)?,
+                        magnitude_bp: param_bp(s1, 2)?,
+                        turns: param_turns(s1, 3)?,
+                    },
+                    max_targets_gt2: 2,
+                    max_targets_le2: 1,
+                },
+            }];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Sequence(vec![0]),
+                actions_per_turn: 1,
+                summon_specs: Vec::new(),
+                passive: EnemyPassiveKind::DeathrattleExplodeAllTeammates {
+                    element: Element::Fire,
+                    caster_max_hp_ratio_bp: param_bp(sp, 0)?,
+                    toughness,
+                    def_down_chance_bp: param_bp(sp, 1)?,
+                    def_down_bp: param_bp(sp, 2)?,
+                    def_down_turns: param_turns(sp, 3)?,
+                },
+                skills,
+            }))
+        }
+        // 2022040 丰饶灵兽•娄金: Wind Single 250% (SP 10); Deathrattle Howl advances adjacent enemy teammates by 100%.
+        "2022040" => {
+            let s1 = find_skill("202204001")?; // 角牴 params=[2.5], spHit=10
+            let _sp = find_skill("202204002")?; // 嗥吠 params=[]
+            let skills = vec![EnemySkillPlan {
+                id: s1.id.clone(),
+                action: EnemySkillAction::SingleAttack {
+                    element: Element::Wind,
+                    multiplier_bp: param_bp(s1, 0)?,
+                    sp_hit_milli: sp_milli(s1)?,
+                    on_hit: None,
+                },
+            }];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Sequence(vec![0]),
+                actions_per_turn: 1,
+                summon_specs: Vec::new(),
+                passive: EnemyPassiveKind::DeathrattleAdvanceAdjacent,
+                skills,
+            }))
+        }
+        // 2032010 玄爪狼卒: Physical Blast 180%/180% (SP 10); Moon Rage (+30% SPD after 6 enemy attacks, 70 SPD countdown)
+        // empowers Blast with 100% Bleed (30% Target Max HP capped at 500% ATK, 2t). Break dispels Moon Rage.
+        "2032010" => {
+            let s1 = find_skill("203201001")?; // 厮杀 params=[1.8], spHit=10
+            let s2 = find_skill("203201002")?; // 狼吞 params=[0.3, 1, 2, 6, 0.3, 3]
+            let threshold = u8::try_from(param_turns(s2, 3)?).unwrap_or(6);
+            let mult = param_bp(s1, 0)?;
+            let skills = vec![EnemySkillPlan {
+                id: s1.id.clone(),
+                action: EnemySkillAction::BlastAttackMoonRageDot {
+                    element: Element::Physical,
+                    main_multiplier_bp: mult,
+                    adjacent_multiplier_bp: mult,
+                    sp_hit_milli: sp_milli(s1)?,
+                    moon_rage_on_hit: EnemyOnHit::Dot {
+                        element: Element::Physical,
+                        scale: EnemyDotScale::TargetMaxHpCapped {
+                            hp_bp: param_u16_bp(s2, 4)?,
+                            attack_cap_bp: 50_000,
+                        },
+                        base_chance_bp: param_bp(s2, 1)?,
+                        turns: param_turns(s2, 2)?,
+                    },
+                },
+            }];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Sequence(vec![0]),
+                actions_per_turn: 1,
+                summon_specs: Vec::new(),
+                passive: EnemyPassiveKind::MoonRage {
+                    threshold,
+                    speed_bonus_bp: param_bp(s2, 0)?,
+                    after_attack_heal_max_hp_bp: 0,
+                },
+                skills,
+            }))
+        }
+        // 2032020 蚀月狼卒: Physical Single 280% (SP 10); Moon Rage (+30% SPD after 6 enemy attacks, 70 SPD countdown)
+        // heals self for 40% Max HP after attacking. Break dispels Moon Rage.
+        "2032020" => {
+            let s1 = find_skill("203202001")?; // 啃噬 params=[2.8], spHit=10
+            let s2 = find_skill("203202002")?; // 狼吞 params=[0.3, 0.4, 6, 3]
+            let threshold = u8::try_from(param_turns(s2, 2)?).unwrap_or(6);
+            let skills = vec![EnemySkillPlan {
+                id: s1.id.clone(),
+                action: EnemySkillAction::SingleAttack {
+                    element: Element::Physical,
+                    multiplier_bp: param_bp(s1, 0)?,
+                    sp_hit_milli: sp_milli(s1)?,
+                    on_hit: None,
+                },
+            }];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Sequence(vec![0]),
+                actions_per_turn: 1,
+                summon_specs: Vec::new(),
+                passive: EnemyPassiveKind::MoonRage {
+                    threshold,
+                    speed_bonus_bp: param_bp(s2, 0)?,
+                    after_attack_heal_max_hp_bp: param_bp(s2, 1)?,
+                },
+                skills,
+            }))
+        }
+        // 3002030 惊梦剧团的气泡锂犬: Physical Single (250% + 30% * SoulGlad stacks, SP 10);
+        // Passive gains 1 stack (max 4) when attacked or taking DoT;
+        // Deathrattle Splash of Sweetness hits adjacent enemy teammates for 1% Caster Max HP + 10 Toughness,
+        // +30% SPD (2t), and `stacks` stacks of Bleed (2.5% Target Max HP/stack, capped at 100x Caster Max HP, 2t).
+        "3002030" => {
+            let s1 = find_skill("300203001")?; // 邀饮 params=[2.5, 0.3], spHit=10
+            let s2 = find_skill("300203002")?; // 泼洒甜蜜 params=[2, 0.3, 2, 0.025, 100, 0.01]
+            let sp = find_skill("300203003")?; // 酣畅 params=[4]
+            let max_stacks = u8::try_from(param_turns(sp, 0)?).unwrap_or(4);
+            let bleed_cap_mult = u16::try_from(param_turns(s2, 4)?).unwrap_or(100);
+            let skills = vec![EnemySkillPlan {
+                id: s1.id.clone(),
+                action: EnemySkillAction::SingleAttackScaledByAuxStacks {
+                    element: Element::Physical,
+                    base_multiplier_bp: param_bp(s1, 0)?,
+                    per_stack_multiplier_bp: param_bp(s1, 1)?,
+                    sp_hit_milli: sp_milli(s1)?,
+                },
+            }];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Sequence(vec![0]),
+                actions_per_turn: 1,
+                summon_specs: Vec::new(),
+                passive: EnemyPassiveKind::SoulGladRevelry {
+                    max_stacks,
+                    explode_caster_max_hp_ratio_bp: param_bp(s2, 5)?,
+                    explode_toughness: 10, // StanceValue 30 / 3
+                    speed_up_bp: param_bp(s2, 1)?,
+                    speed_up_turns: param_turns(s2, 0)?,
+                    bleed_target_max_hp_bp: param_u16_bp(s2, 3)?,
+                    bleed_caster_hp_cap_multiplier: bleed_cap_mult,
+                    bleed_turns: param_turns(s2, 2)?,
+                },
+                skills,
+            }))
+        }
+        // 3012020 忆域迷因「我心支离破碎」: Physical Single 300% (SP 10);
+        // Passive Safeguard: -60% DMG taken while unbroken; on Break: extra +75% action delay & +50% Vulnerability until recovery.
+        "3012020" => {
+            let s1 = find_skill("301202001")?; // 排异 params=[3], spHit=10
+            let sp = find_skill("301202002")?; // 刚愎盾甲 params=[0.6, 0.75, 0.5]
+            let skills = vec![EnemySkillPlan {
+                id: s1.id.clone(),
+                action: EnemySkillAction::SingleAttack {
+                    element: Element::Physical,
+                    multiplier_bp: param_bp(s1, 0)?,
+                    sp_hit_milli: sp_milli(s1)?,
+                    on_hit: None,
+                },
+            }];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Sequence(vec![0]),
+                actions_per_turn: 1,
+                summon_specs: Vec::new(),
+                passive: EnemyPassiveKind::Safeguard {
+                    damage_reduction_bp: param_bp(sp, 0)?,
+                    extra_break_delay_bp: param_u16_bp(sp, 1)?,
+                    broken_vulnerability_bp: param_bp(sp, 2)?,
+                },
+                skills,
+            }))
+        }
+        // 2002010 云骑巡防士卒: Wind Single 250% (SP 15) + 100% Vulnerability 25% (2t);
+        // PassiveSkill01 is standard Monster_Common_PassiveSkill_StanceBreak_Action.
+        "2002010" => {
+            let s1 = find_skill("200201001")?; // 云刃 params=[2.5, 1, 2, 0.25], spHit=15
+            let skills = vec![EnemySkillPlan {
+                id: s1.id.clone(),
+                action: EnemySkillAction::SingleAttack {
+                    element: Element::Wind,
+                    multiplier_bp: param_bp(s1, 0)?,
+                    sp_hit_milli: sp_milli(s1)?,
+                    on_hit: Some(EnemyOnHit::Debuff {
+                        kind: EnemyDebuffKind::Vulnerability,
+                        base_chance_bp: param_bp(s1, 1)?,
+                        magnitude_bp: param_bp(s1, 3)?,
+                        turns: param_turns(s1, 2)?,
+                    }),
+                },
+            }];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Sequence(vec![0]),
+                actions_per_turn: 1,
+                summon_specs: Vec::new(),
+                passive: EnemyPassiveKind::None,
                 skills,
             }))
         }
