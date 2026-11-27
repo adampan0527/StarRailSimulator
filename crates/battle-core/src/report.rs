@@ -82,10 +82,14 @@ pub enum StatusKind {
     CounterStance,
     TargetLock,
     EnemyEnhanced,
+    Edict,
+    PranaSiphon,
+    Terrified,
+    Fear,
 }
 
 impl StatusKind {
-    pub(crate) const COUNT: usize = Self::EnemyEnhanced.index() + 1;
+    pub(crate) const COUNT: usize = Self::Fear.index() + 1;
     pub(crate) const ALL: [Self; 3] = [Self::Shield, Self::Vulnerability, Self::SpeedUp];
 
     pub(crate) const fn index(self) -> usize {
@@ -152,6 +156,10 @@ impl StatusKind {
             Self::CounterStance => 59,
             Self::TargetLock => 60,
             Self::EnemyEnhanced => 61,
+            Self::Edict => 62,
+            Self::PranaSiphon => 63,
+            Self::Terrified => 64,
+            Self::Fear => 65,
         }
     }
 }

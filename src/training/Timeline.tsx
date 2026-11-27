@@ -98,6 +98,10 @@ const statusNames = {
   counter_stance: '反击姿态',
   target_lock: '锁定目标',
   enemy_enhanced: '强化状态',
+  edict: '禁令',
+  prana_siphon: '噬命',
+  terrified: '恐惧萦绕',
+  fear: '恐惧',
 };
 const number = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 6 });
 

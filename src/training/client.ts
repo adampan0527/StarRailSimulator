@@ -121,7 +121,11 @@ type Status =
   | 'strong_reverberation'
   | 'counter_stance'
   | 'target_lock'
-  | 'enemy_enhanced';
+  | 'enemy_enhanced'
+  | 'edict'
+  | 'prana_siphon'
+  | 'terrified'
+  | 'fear';
 type EventKind =
   | {
       event:

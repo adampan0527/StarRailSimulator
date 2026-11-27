@@ -309,7 +309,13 @@ impl Battle<'_> {
                 };
                 hp.saturating_add(bonus)
             });
-        percentage_of(total, self.max_hp_multiplier_bp(actor))
+        let scaled = percentage_of(total, self.max_hp_multiplier_bp(actor));
+        let siphon_bp = self.prana_siphon_reduction_bp(actor).min(9_000);
+        if siphon_bp > 0 {
+            percentage_of(scaled, 10_000 - siphon_bp).max(1)
+        } else {
+            scaled
+        }
     }
 
     pub(super) fn max_hp_multiplier_bp(&self, actor: usize) -> u32 {
