@@ -102,6 +102,7 @@ const statusNames = {
   prana_siphon: '噬命',
   terrified: '恐惧萦绕',
   fear: '恐惧',
+  alien_dream: '异梦',
 };
 const number = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 6 });
 

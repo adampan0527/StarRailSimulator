@@ -125,7 +125,8 @@ type Status =
   | 'edict'
   | 'prana_siphon'
   | 'terrified'
-  | 'fear';
+  | 'fear'
+  | 'alien_dream';
 type EventKind =
   | {
       event:

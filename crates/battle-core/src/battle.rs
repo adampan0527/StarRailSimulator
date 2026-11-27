@@ -787,6 +787,7 @@ impl<'a> Battle<'a> {
                                     DebuffKind::Vulnerability
                                         | DebuffKind::SeamStitch
                                         | DebuffKind::WoesWhisper
+                                        | DebuffKind::AlienDream { .. }
                                 )
                             })
                             .map(|status| status.bp)
@@ -1500,6 +1501,7 @@ impl<'a> Battle<'a> {
                     if self.thaw(actor)
                         || self.consume_strong_reverberation(actor)
                         || self.process_ally_fear_turn_start(actor)
+                        || self.process_ally_alien_dream_turn_start(actor)
                     {
                         self.finish_turn(actor);
                         self.resolve_wave_or_end();
@@ -1583,6 +1585,7 @@ impl<'a> Battle<'a> {
                 }
                 Kit::OfficialEnemy(enemy) => {
                     let enemy = Arc::clone(enemy);
+                    self.on_official_enemy_allow_action(actor, &enemy);
                     let mut remaining = if self.units[actor].enemy_state.extra_action_enabled {
                         enemy.actions_per_turn.max(1)
                     } else {

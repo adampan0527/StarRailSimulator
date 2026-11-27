@@ -86,10 +86,11 @@ pub enum StatusKind {
     PranaSiphon,
     Terrified,
     Fear,
+    AlienDream,
 }
 
 impl StatusKind {
-    pub(crate) const COUNT: usize = Self::Fear.index() + 1;
+    pub(crate) const COUNT: usize = Self::AlienDream.index() + 1;
     pub(crate) const ALL: [Self; 3] = [Self::Shield, Self::Vulnerability, Self::SpeedUp];
 
     pub(crate) const fn index(self) -> usize {
@@ -160,6 +161,7 @@ impl StatusKind {
             Self::PranaSiphon => 63,
             Self::Terrified => 64,
             Self::Fear => 65,
+            Self::AlienDream => 66,
         }
     }
 }

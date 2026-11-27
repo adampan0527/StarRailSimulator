@@ -60,6 +60,15 @@ pub(super) enum DebuffKind {
     PranaSiphon,
     Terrified,
     Fear,
+    DeepFreeze {
+        stacks: u8,
+        slow_per_stack_bp: u16,
+        ice_res_down_per_stack_bp: u16,
+        max_stacks: u8,
+    },
+    AlienDream {
+        heal_ratio_bp: u16,
+    },
 }
 
 impl DebuffKind {
@@ -70,6 +79,7 @@ impl DebuffKind {
                 | Self::SkillImprisonment
                 | Self::StrongReverberation
                 | Self::Fear
+                | Self::AlienDream { .. }
                 | Self::Sublimation {
                     blocks_action: true
                 }
@@ -83,6 +93,7 @@ impl DebuffKind {
                 | Self::BreakImprisonment
                 | Self::SkillImprisonment
                 | Self::Weightless { .. }
+                | Self::DeepFreeze { .. }
         )
     }
 
@@ -123,6 +134,8 @@ impl DebuffKind {
             Self::PranaSiphon => StatusKind::PranaSiphon,
             Self::Terrified => StatusKind::Terrified,
             Self::Fear => StatusKind::Fear,
+            Self::DeepFreeze { .. } => StatusKind::Slow,
+            Self::AlienDream { .. } => StatusKind::AlienDream,
         }
     }
 
@@ -260,6 +273,17 @@ impl Battle<'_> {
         self.store_debuff(source, target, kind, bp, None);
     }
 
+    pub(super) fn apply_guaranteed_debuff(
+        &mut self,
+        source: usize,
+        target: usize,
+        kind: DebuffKind,
+        bp: u32,
+        turns: u32,
+    ) -> bool {
+        self.store_debuff(source, target, kind, bp, Some(turns))
+    }
+
     pub(super) fn implant_weakness(
         &mut self,
         source: usize,
@@ -307,6 +331,8 @@ impl Battle<'_> {
                             DebuffKind::ImplantedWeakness(_)
                         ) | (DebuffKind::Wilt { .. }, DebuffKind::Wilt { .. })
                             | (DebuffKind::Edict(_), DebuffKind::Edict(_))
+                            | (DebuffKind::DeepFreeze { .. }, DebuffKind::DeepFreeze { .. })
+                            | (DebuffKind::AlienDream { .. }, DebuffKind::AlienDream { .. })
                     ))
         }) {
             *current = updated;
@@ -512,11 +538,10 @@ impl Battle<'_> {
 
     pub(super) fn cleanse_one(&mut self, actor: usize, target: usize) -> bool {
         let state = &mut self.units[target];
-        let expired = if let Some(index) = state
-            .debuffs
-            .iter()
-            .position(|status| status.expires_after_turn.is_some())
-        {
+        let expired = if let Some(index) = state.debuffs.iter().position(|status| {
+            status.expires_after_turn.is_some()
+                || matches!(status.kind, DebuffKind::DeepFreeze { .. })
+        }) {
             let status = state.debuffs.remove(index);
             Some((status.kind.status(), status.source))
         } else {
@@ -693,6 +718,107 @@ impl Battle<'_> {
             .debuffs
             .iter()
             .any(|status| status.source == source && status.kind == DebuffKind::SkillImprisonment)
+    }
+
+    pub(super) fn has_any_imprisonment(&self, target: usize) -> bool {
+        self.units[target].debuffs.iter().any(|status| {
+            matches!(
+                status.kind,
+                DebuffKind::SkillImprisonment | DebuffKind::BreakImprisonment
+            )
+        })
+    }
+
+    pub(super) fn apply_deep_freeze(
+        &mut self,
+        source: usize,
+        target: usize,
+        slow_per_stack_bp: u16,
+        ice_res_down_per_stack_bp: u16,
+        max_stacks: u8,
+    ) -> bool {
+        if self.units[target].hp == 0 || self.resists_debuff(target) {
+            return false;
+        }
+        let existing_stacks = self.units[target]
+            .debuffs
+            .iter()
+            .find_map(|status| match status.kind {
+                DebuffKind::DeepFreeze { stacks, .. } if status.source == source => Some(stacks),
+                _ => None,
+            })
+            .unwrap_or(0);
+        let next_stacks = existing_stacks.saturating_add(1).min(max_stacks.max(1));
+        self.store_debuff(
+            source,
+            target,
+            DebuffKind::DeepFreeze {
+                stacks: next_stacks,
+                slow_per_stack_bp,
+                ice_res_down_per_stack_bp,
+                max_stacks,
+            },
+            u32::from(next_stacks).saturating_mul(u32::from(slow_per_stack_bp)),
+            None,
+        )
+    }
+
+    pub(super) fn apply_alien_dream(
+        &mut self,
+        source: usize,
+        target: usize,
+        vuln_bp: u32,
+        heal_ratio_bp: u16,
+        turns: u32,
+    ) -> bool {
+        self.apply_debuff(
+            source,
+            target,
+            DebuffKind::AlienDream { heal_ratio_bp },
+            vuln_bp,
+            turns,
+        )
+    }
+
+    pub(super) fn has_alien_dream(&self, target: usize) -> bool {
+        self.units[target]
+            .debuffs
+            .iter()
+            .any(|status| matches!(status.kind, DebuffKind::AlienDream { .. }))
+    }
+
+    pub(super) fn wake_alien_dream(&mut self, target: usize) {
+        let matching: Vec<_> = self.units[target]
+            .debuffs
+            .iter()
+            .filter(|status| matches!(status.kind, DebuffKind::AlienDream { .. }))
+            .map(|status| (status.source, status.kind))
+            .collect();
+        for (source, kind) in matching {
+            self.remove_debuff(source, target, kind);
+        }
+    }
+
+    pub(super) fn process_ally_alien_dream_turn_start(&mut self, target: usize) -> bool {
+        let Some(heal_ratio_bp) = self.units[target]
+            .debuffs
+            .iter()
+            .find_map(|status| match status.kind {
+                DebuffKind::AlienDream { heal_ratio_bp } => Some(heal_ratio_bp),
+                _ => None,
+            })
+        else {
+            return false;
+        };
+        if heal_ratio_bp > 0 && self.units[target].hp > 0 {
+            let heal = super::support::percentage_of(
+                self.effective_max_hp(target),
+                u32::from(heal_ratio_bp),
+            );
+            self.heal_unit(target, target, heal);
+        }
+        self.reset_gauge(target);
+        true
     }
 
     pub(super) fn apply_edict(
