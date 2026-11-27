@@ -1262,7 +1262,7 @@ impl<'a> Battle<'a> {
             + stats.base_speed_micros
                 * (bonus_bp
                     + ratio_buff
-                    + u64::from(self.units[unit].enemy_state.speed_ratio_bonus_bp))
+                    + u64::from(self.units[unit].enemy_state.total_speed_ratio_bonus_bp()))
                 / 10_000
             + flat_buff
             + self.units[unit].enemy_state.speed_bonus_micros;
@@ -1676,13 +1676,28 @@ impl<'a> Battle<'a> {
 
     fn notify_wave_start(&mut self) {
         let enemies: Vec<_> = self.enemies().collect();
-        for enemy in enemies {
-            if self.units[enemy].hp > 0 && self.units[enemy].enemy_state.damage_reduction_bp > 0 {
+        for enemy in &enemies {
+            let enemy = *enemy;
+            if self.units[enemy].hp > 0
+                && (self.units[enemy].enemy_state.damage_reduction_bp > 0
+                    || !self.units[enemy].enemy_state.dispellable_buffs.is_empty())
+            {
                 self.emit(
                     EventKind::StatusApplied(StatusKind::EnemyEnhanced),
                     Some(enemy),
                     Some(enemy),
                 );
+            }
+        }
+        for enemy in enemies {
+            if self.units[enemy].hp > 0
+                && matches!(
+                    &self.plan.units[enemy].kit,
+                    Kit::OfficialEnemy(kit)
+                        if matches!(kit.passive, enemy::EnemyPassiveKind::SupportingFire { .. })
+                )
+            {
+                self.link_supporting_fire(enemy);
             }
         }
         for owner in self.allies() {

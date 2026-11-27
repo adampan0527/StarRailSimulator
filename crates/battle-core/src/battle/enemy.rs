@@ -35,6 +35,24 @@ pub struct OfficialEnemyStats {
     pub initial_delay_ratio_bp: u32,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum EnemyBuffKind {
+    VagrantInspire {
+        attack_bp: u32,
+        expires_after_turn: u32,
+    },
+    MaskFocusAttack {
+        source: usize,
+        attack_bp: u32,
+        expires_after_turn: u32,
+    },
+    Rebirth,
+    RebirthAccelerate {
+        speed_ratio_bp: u32,
+    },
+    ValkyrieWrath,
+}
+
 #[derive(Clone, Default)]
 pub(super) struct EnemyRuntimeState {
     pub sequence_cursor: usize,
@@ -56,11 +74,14 @@ pub(super) struct EnemyRuntimeState {
     pub temp_damage_stacks: u8,
     pub temp_damage_per_stack_bp: u32,
     pub temp_damage_expires_after_turn: u32,
+    pub dispellable_buffs: Vec<EnemyBuffKind>,
+    pub supported_by: Vec<usize>,
     pub counter_stance: bool,
     pub counter_attack: Option<EnemyCounterSpec>,
     pub enhanced_state: bool,
     pub moon_rage: bool,
     pub deathrattle_triggered: bool,
+    pub revived_in_current_hit: bool,
     pub last_hit_attack_index: u32,
     pub extra_action_enabled: bool,
     pub aux_counter: u8,
@@ -70,9 +91,48 @@ pub(super) struct EnemyRuntimeState {
 
 impl EnemyRuntimeState {
     pub fn total_attack_bonus_bp(&self) -> u32 {
-        self.attack_bonus_bp.saturating_add(
-            u32::from(self.temp_attack_stacks).saturating_mul(self.temp_attack_per_stack_bp),
-        )
+        let buff_bonus = self.dispellable_buffs.iter().fold(0_u32, |acc, buff| {
+            let add = match *buff {
+                EnemyBuffKind::VagrantInspire { attack_bp, .. }
+                | EnemyBuffKind::MaskFocusAttack { attack_bp, .. } => attack_bp,
+                _ => 0,
+            };
+            acc.saturating_add(add)
+        });
+        self.attack_bonus_bp
+            .saturating_add(
+                u32::from(self.temp_attack_stacks).saturating_mul(self.temp_attack_per_stack_bp),
+            )
+            .saturating_add(buff_bonus)
+    }
+
+    pub fn total_speed_ratio_bonus_bp(&self) -> u32 {
+        let buff_bonus = self.dispellable_buffs.iter().fold(0_u32, |acc, buff| {
+            let add = match *buff {
+                EnemyBuffKind::RebirthAccelerate { speed_ratio_bp } => speed_ratio_bp,
+                _ => 0,
+            };
+            acc.saturating_add(add)
+        });
+        self.speed_ratio_bonus_bp.saturating_add(buff_bonus)
+    }
+
+    pub fn has_vagrant_inspire(&self) -> bool {
+        self.dispellable_buffs
+            .iter()
+            .any(|buff| matches!(buff, EnemyBuffKind::VagrantInspire { .. }))
+    }
+
+    pub fn has_rebirth(&self) -> bool {
+        self.dispellable_buffs
+            .iter()
+            .any(|buff| matches!(buff, EnemyBuffKind::Rebirth))
+    }
+
+    pub fn has_valkyrie_wrath(&self) -> bool {
+        self.dispellable_buffs
+            .iter()
+            .any(|buff| matches!(buff, EnemyBuffKind::ValkyrieWrath))
     }
 
     pub fn total_damage_bonus_bp(&self) -> u32 {
@@ -116,6 +176,9 @@ pub(super) struct EnemySelectContext {
     pub skill_points: u8,
     pub has_active_edict: bool,
     pub any_ally_has_dot: bool,
+    pub has_vagrant_inspire_target: bool,
+    pub has_unsupported_teammate: bool,
+    pub has_unmarked_party_target: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -142,6 +205,31 @@ pub(super) enum EnemyPassiveKind {
         def_down_turns: u32,
     },
     DeathrattleAdvanceAdjacent,
+    DeathrattleExplodeAdjacent {
+        element: Element,
+        caster_max_hp_ratio_bp: u32,
+        toughness: u16,
+    },
+    DeathrattleGrantPartyEnergy {
+        energy_milli: u32,
+    },
+    SupportingFire {
+        element: Element,
+        main_multiplier_bp: u32,
+        adjacent_multiplier_bp: u32,
+        sp_hit_milli: u32,
+        adjacent_sp_hit_milli: u32,
+    },
+    MaraRebirth {
+        heal_max_hp_bp: u32,
+        speed_bonus_bp: u32,
+    },
+    DeathrattleDetonateMarked {
+        element: Element,
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+    },
+    MaraWrath,
     MoonRage {
         threshold: u8,
         speed_bonus_bp: u32,
@@ -516,6 +604,30 @@ pub(super) enum EnemySkillAction {
         multiplier_bp: u32,
         sp_hit_milli: u32,
     },
+    InspireTeammate {
+        attack_bonus_bp: u32,
+        turns: u32,
+    },
+    LinkSupportingFire,
+    SelfDestructBlast {
+        element: Element,
+        main_multiplier_bp: u32,
+        adjacent_multiplier_bp: u32,
+        sp_hit_milli: u32,
+        adjacent_sp_hit_milli: u32,
+    },
+    BuffAllEnemiesAttack {
+        attack_bonus_bp: u32,
+        turns: u32,
+    },
+    SplitSingleAttackPostDot {
+        element: Element,
+        hit_multipliers_bp: [u32; 3],
+        hit_sp_milli: [u32; 3],
+        hit_count: u8,
+        post_dot: Option<(EnemyDotSpec, u8)>,
+    },
+    InflictAlchemistMark,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -537,6 +649,12 @@ pub(super) enum EliteAiKind {
     PastConfinedAndCaged,
     PresentInebriatedInRevelry,
     ShellOfFadedRage,
+    Vagrant,
+    SilvermaneCannoneer,
+    MaskOfNoThought,
+    MaraStruckSoldier,
+    InternalAlchemist,
+    MaraStruckWarden,
 }
 
 #[derive(Clone, Debug)]
@@ -582,7 +700,10 @@ pub(super) struct OfficialEnemyKit {
 impl OfficialEnemyKit {
     pub fn init_runtime_state(&self) -> EnemyRuntimeState {
         let skill_cooldowns = match &self.selector {
-            EnemyActionSelector::Sequence(_) | EnemyActionSelector::Elite(_) => Vec::new(),
+            EnemyActionSelector::Sequence(_) => Vec::new(),
+            EnemyActionSelector::Elite(EliteAiKind::Vagrant) => vec![0],
+            EnemyActionSelector::Elite(EliteAiKind::SilvermaneCannoneer) => vec![1],
+            EnemyActionSelector::Elite(_) => Vec::new(),
             EnemyActionSelector::CooldownWeighted(decisions) => decisions
                 .iter()
                 .map(|decision| decision.initial_cd)
@@ -609,6 +730,16 @@ impl OfficialEnemyKit {
             } => direct_damage_reduction_bp,
             _ => 0,
         };
+        let mut dispellable_buffs = Vec::new();
+        match self.passive {
+            EnemyPassiveKind::MaraRebirth { .. } => {
+                dispellable_buffs.push(EnemyBuffKind::Rebirth);
+            }
+            EnemyPassiveKind::MaraWrath => {
+                dispellable_buffs.push(EnemyBuffKind::ValkyrieWrath);
+            }
+            _ => {}
+        }
         EnemyRuntimeState {
             sequence_cursor: 0,
             locked_target: None,
@@ -629,11 +760,14 @@ impl OfficialEnemyKit {
             temp_damage_stacks: 0,
             temp_damage_per_stack_bp: 0,
             temp_damage_expires_after_turn: 0,
+            dispellable_buffs,
+            supported_by: Vec::new(),
             counter_stance: false,
             counter_attack: None,
             enhanced_state: false,
             moon_rage: false,
             deathrattle_triggered: false,
+            revived_in_current_hit: false,
             last_hit_attack_index: 0,
             extra_action_enabled: self.actions_per_turn >= 2,
             aux_counter: 0,
@@ -1220,6 +1354,74 @@ fn select_elite_skill(
                 }
             }
         }
+        // 1002020 流浪者: Skill02 (鼓舞, InitialCD=1 -> 0, CD=2 -> 1) when an eligible non-1002020 unbuffed teammate exists; else Skill01 (铲击)
+        EliteAiKind::Vagrant => {
+            let ready = state.skill_cooldowns.first().copied().unwrap_or(0) == 0;
+            if let Some(cd) = state.skill_cooldowns.first_mut() {
+                *cd = cd.saturating_sub(1);
+            }
+            if ready && ctx.has_vagrant_inspire_target {
+                if let Some(cd) = state.skill_cooldowns.first_mut() {
+                    *cd = 1;
+                }
+                Some(1) // Skill02 鼓舞
+            } else {
+                Some(0) // Skill01 铲击
+            }
+        }
+        // 1002030 银鬃炮手: if self is supported -> Skill01 (0.5); else Skill02 (InitialCD=2 -> 1, CD=2 -> 1) when unsupported teammate exists (0.2 > 0.1); else Skill01
+        EliteAiKind::SilvermaneCannoneer => {
+            let ready = state.skill_cooldowns.first().copied().unwrap_or(1) == 0;
+            if let Some(cd) = state.skill_cooldowns.first_mut() {
+                *cd = cd.saturating_sub(1);
+            }
+            if state.supported_by.is_empty() && ready && ctx.has_unsupported_teammate {
+                if let Some(cd) = state.skill_cooldowns.first_mut() {
+                    *cd = 1;
+                }
+                Some(1) // Skill02 掩护支援
+            } else {
+                Some(0) // Skill01 炮击
+            }
+        }
+        // 8001030 无想面具: flag 1 -> (alone ? Skill01 : Skill02) & flag=2; flag 2 -> Skill01 & flag=1
+        EliteAiKind::MaskOfNoThought => {
+            if state.ai_flag == 1 {
+                state.ai_flag = 2;
+                if ctx.living_teammates == 0 {
+                    Some(0) // Skill01 虹彩光束
+                } else {
+                    Some(1) // Skill02 聚焦充能
+                }
+            } else {
+                state.ai_flag = 1;
+                Some(0) // Skill01 虹彩光束
+            }
+        }
+        // 2022010 魔阴身士卒: if has Rebirth -> Skill01 (梢杀), else Skill02 (梢杀)
+        EliteAiKind::MaraStruckSoldier => {
+            if state.has_rebirth() {
+                Some(0)
+            } else {
+                Some(1)
+            }
+        }
+        // 2022020 「药王秘传」内丹士: if AttackCount < 2 && unmarked living party target exists -> Skill01 (种丹); else Skill02 (役雷)
+        EliteAiKind::InternalAlchemist => {
+            if state.aux_counter < 2 && ctx.has_unmarked_party_target {
+                Some(0) // Skill01 种丹
+            } else {
+                Some(1) // Skill02 役雷
+            }
+        }
+        // 2022110 魔阴武弁: if has 嗔恚 -> Skill02 (锯恶•斩), else Skill01 (锯恶•斫)
+        EliteAiKind::MaraStruckWarden => {
+            if state.has_valkyrie_wrath() {
+                Some(1) // Skill02 锯恶•斩
+            } else {
+                Some(0) // Skill01 锯恶•斫
+            }
+        }
     }
 }
 
@@ -1326,10 +1528,10 @@ fn catalog() -> Result<&'static EnemyCatalog, BattleError> {
 
 /// Verified 4.7.0 enemies (16 pure zero-passive `sequence_only` units + Batches 1–3 & 5 of 17
 /// representative Space Station / Jarilo-VI / Xianzhou Luofu / Penacony Elites + Batch 4 of 7
-/// Xianzhou / Penacony passive-hook regular units) whose AI state machines, skill multipliers,
-/// hit splits, passive hooks, and secondary effects have been verified against `ConfigAI`,
-/// `ConfigCharacter`, and `ConfigAbility`.
-const VERIFIED_OFFICIAL_ENEMIES: [&str; 40] = [
+/// Xianzhou / Penacony passive-hook regular units + Batch 7 of 7 Jarilo-VI & Xianzhou Luofu
+/// regular units) whose AI state machines, skill multipliers, hit splits, passive hooks, and
+/// secondary effects have been verified against `ConfigAI`, `ConfigCharacter`, and `ConfigAbility`.
+const VERIFIED_OFFICIAL_ENEMIES: [&str; 47] = [
     "8001010", // 炎华造物
     "8001020", // 霜晶造物
     "1002040", // 银鬃近卫
@@ -1370,6 +1572,13 @@ const VERIFIED_OFFICIAL_ENEMIES: [&str; 40] = [
     "3003030", // 「身陷樊笼的往昔」
     "3003050", // 「醉于盛会的此刻」
     "3013010", // 忆域迷因「狂怒褪去之壳」
+    "1002020", // 流浪者
+    "1002030", // 银鬃炮手
+    "1012020", // 自动机兵•蜘蛛
+    "8001030", // 无想面具
+    "2022010", // 魔阴身士卒
+    "2022020", // 「药王秘传」内丹士
+    "2022110", // 魔阴武弁
 ];
 
 pub fn supports_official_enemy(enemy_id: &str) -> bool {
@@ -2975,6 +3184,279 @@ fn build_verified_elite_kit(raw: &RawEnemy) -> Result<Option<EliteKitSpec>, Batt
                 skills,
             }))
         }
+        // 1002020 流浪者: Skill01 Physical Single 250% (SP 10); Skill02 (CD 2, InitialCD 1) gives non-1002020 unbuffed teammate +30% ATK (2t, dispellable) + 100% Action Advance
+        "1002020" => {
+            let s1 = find_skill("100202001")?; // 铲击 params=[2.5], spHit=10
+            let s2 = find_skill("100202002")?; // 鼓舞 params=[0.3, 0, 2]
+            let skills = vec![
+                EnemySkillPlan {
+                    id: s1.id.clone(),
+                    action: EnemySkillAction::SingleAttack {
+                        element: Element::Physical,
+                        multiplier_bp: param_bp(s1, 0)?,
+                        sp_hit_milli: sp_milli(s1)?,
+                        on_hit: None,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s2.id.clone(),
+                    action: EnemySkillAction::InspireTeammate {
+                        attack_bonus_bp: param_bp(s2, 0)?,
+                        turns: param_turns(s2, 2)?,
+                    },
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::Vagrant),
+                actions_per_turn: 1,
+                summon_specs: Vec::new(),
+                passive: EnemyPassiveKind::None,
+                skills,
+            }))
+        }
+        // 1002030 银鬃炮手: OnEnterBattle & Skill02 (InitialCD 2, CD 2) links an unsupported teammate (prefer non-1002030);
+        // Skill01 Physical Blast 130%/100% (SP 10); SkillP01 Follow-up Physical Blast 220%/150% (SP 12) when supported teammate attacks (cleared on break/death)
+        "1002030" => {
+            let s1 = find_skill("100203001")?; // 炮击 params=[1.3, 1], spHit=10
+            let s2 = find_skill("100203002")?; // 掩护支援 params=[]
+            let sp = find_skill("100203003")?; // 掩护支援(天赋) params=[2.2, 1.5], spHit=12
+            let s1_sp = sp_milli(s1)?;
+            let sp_sp = sp_milli(sp)?;
+            let skills = vec![
+                EnemySkillPlan {
+                    id: s1.id.clone(),
+                    action: EnemySkillAction::BlastAttack {
+                        element: Element::Physical,
+                        main_multiplier_bp: param_bp(s1, 0)?,
+                        adjacent_multiplier_bp: param_bp(s1, 1)?,
+                        sp_hit_milli: s1_sp,
+                        adjacent_sp_hit_milli: s1_sp,
+                        on_hit: None,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s2.id.clone(),
+                    action: EnemySkillAction::LinkSupportingFire,
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::SilvermaneCannoneer),
+                actions_per_turn: 1,
+                summon_specs: Vec::new(),
+                passive: EnemyPassiveKind::SupportingFire {
+                    element: Element::Physical,
+                    main_multiplier_bp: param_bp(sp, 0)?,
+                    adjacent_multiplier_bp: param_bp(sp, 1)?,
+                    sp_hit_milli: sp_sp,
+                    adjacent_sp_hit_milli: sp_sp,
+                },
+                skills,
+            }))
+        }
+        // 1012020 自动机兵•蜘蛛: Sequence Skill01 (Physical Single 200%, SP 15) -> Skill02 (Charge) -> Skill03 (Fire Blast 500%/500%, SP 15 + self-KO without deathrattle);
+        // Deathrattle 毁灭连锁: Fire 120% Caster Max HP + 20 Fire Toughness (60 stance / 3) to adjacent enemies
+        "1012020" => {
+            let s1 = find_skill("101202001")?; // 冲撞 params=[2], spHit=15
+            let s2 = find_skill("101202002")?; // 定时模块 params=[]
+            let s3 = find_skill("101202003")?; // 自爆模块 params=[5], spHit=15
+            let sp = find_skill("101202004")?; // 毁灭连锁 params=[1.2, 60]
+            let stance_raw = sp.params.get(1).copied().ok_or_else(|| {
+                BattleError::InvalidInput(format!(
+                    "enemy {} skill {} missing param[1]",
+                    raw.id, sp.id
+                ))
+            })?;
+            let toughness = u16::try_from(scaled_u32(stance_raw / 3.0, "toughness", &raw.id)?)
+                .map_err(|_| {
+                    BattleError::InvalidInput(format!("enemy {} toughness overflow", raw.id))
+                })?;
+            let s3_mult = param_bp(s3, 0)?;
+            let s3_sp = sp_milli(s3)?;
+            let skills = vec![
+                EnemySkillPlan {
+                    id: s1.id.clone(),
+                    action: EnemySkillAction::SingleAttack {
+                        element: Element::Physical,
+                        multiplier_bp: param_bp(s1, 0)?,
+                        sp_hit_milli: sp_milli(s1)?,
+                        on_hit: None,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s2.id.clone(),
+                    action: EnemySkillAction::ChargeSkill,
+                },
+                EnemySkillPlan {
+                    id: s3.id.clone(),
+                    action: EnemySkillAction::SelfDestructBlast {
+                        element: Element::Fire,
+                        main_multiplier_bp: s3_mult,
+                        adjacent_multiplier_bp: s3_mult,
+                        sp_hit_milli: s3_sp,
+                        adjacent_sp_hit_milli: s3_sp,
+                    },
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Sequence(vec![0, 1, 2]),
+                actions_per_turn: 1,
+                summon_specs: Vec::new(),
+                passive: EnemyPassiveKind::DeathrattleExplodeAdjacent {
+                    element: Element::Fire,
+                    caster_max_hp_ratio_bp: param_bp(sp, 0)?,
+                    toughness,
+                },
+                skills,
+            }))
+        }
+        // 8001030 无想面具: Alternates Skill02 (聚焦充能: AllTeamMember +30% ATK 2t, dispellable; falls back to Skill01 if alone) and Skill01 (Imaginary Single 250%, SP 10);
+        // Deathrattle 能量涌泄: grants 15 Energy to all living party units
+        "8001030" => {
+            let s1 = find_skill("800103001")?; // 虹彩光束 params=[2.5], spHit=10
+            let s2 = find_skill("800103002")?; // 聚焦充能 params=[0.3, 2]
+            let sp = find_skill("800103003")?; // 能量涌泄 params=[15]
+            let energy_raw = sp.params.first().copied().ok_or_else(|| {
+                BattleError::InvalidInput(format!(
+                    "enemy {} skill {} missing param[0]",
+                    raw.id, sp.id
+                ))
+            })?;
+            let energy_milli = scaled_u32(energy_raw * 1_000.0, "energy", &raw.id)?;
+            let skills = vec![
+                EnemySkillPlan {
+                    id: s1.id.clone(),
+                    action: EnemySkillAction::SingleAttack {
+                        element: Element::Imaginary,
+                        multiplier_bp: param_bp(s1, 0)?,
+                        sp_hit_milli: sp_milli(s1)?,
+                        on_hit: None,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s2.id.clone(),
+                    action: EnemySkillAction::BuffAllEnemiesAttack {
+                        attack_bonus_bp: param_bp(s2, 0)?,
+                        turns: param_turns(s2, 1)?,
+                    },
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::MaskOfNoThought),
+                actions_per_turn: 1,
+                summon_specs: Vec::new(),
+                passive: EnemyPassiveKind::DeathrattleGrantPartyEnergy { energy_milli },
+                skills,
+            }))
+        }
+        // 2022010 魔阴身士卒: Skill01/02 Wind 3-hit Single (25%/25%/50% of 200%, SP 3.75/3.75/7.5) + single roll 100% 2 stacks Wind Shear (50% ATK, 3t);
+        // Passive 复起: starts with dispellable Rebirth buff; on lethal hit revives once at 50% Max HP, clears debuffs, resets toughness, gains dispellable +50% SPD
+        "2022010" => {
+            let s1 = find_skill("202201001")?; // 梢杀 params=[2, 2, 3, 0.5, 1], spHit=15
+            let s2 = find_skill("202201003")?; // 梢杀 params=[2, 2, 3, 0.5, 1], spHit=15
+            let sp = find_skill("202201002")?; // 复起 params=[0.5, 0, 0.5]
+            let make_slash = |skill: &RawSkill| -> Result<EnemySkillPlan, BattleError> {
+                let total_mult = param_bp(skill, 0)?;
+                let total_sp = sp_milli(skill)?;
+                let stacks = u8::try_from(param_turns(skill, 1)?).unwrap_or(2);
+                let dot = EnemyDotSpec {
+                    element: Element::Wind,
+                    scale: EnemyDotScale::Attack(param_u16_bp(skill, 3)?),
+                    base_chance_bp: param_bp(skill, 4)?,
+                    turns: param_turns(skill, 2)?,
+                    max_stacks: 5,
+                };
+                Ok(EnemySkillPlan {
+                    id: skill.id.clone(),
+                    action: EnemySkillAction::SplitSingleAttackPostDot {
+                        element: Element::Wind,
+                        hit_multipliers_bp: [total_mult / 4, total_mult / 4, total_mult / 2],
+                        hit_sp_milli: [total_sp / 4, total_sp / 4, total_sp / 2],
+                        hit_count: 3,
+                        post_dot: Some((dot, stacks)),
+                    },
+                })
+            };
+            let skills = vec![make_slash(s1)?, make_slash(s2)?];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::MaraStruckSoldier),
+                actions_per_turn: 1,
+                summon_specs: Vec::new(),
+                passive: EnemyPassiveKind::MaraRebirth {
+                    heal_max_hp_bp: param_bp(sp, 0)?,
+                    speed_bonus_bp: param_bp(sp, 2)?,
+                },
+                skills,
+            }))
+        }
+        // 2022020 「药王秘传」内丹士: Skill01 种丹 (up to 2 casts, marks unmarked party target with cleansable ThunderwoeMark);
+        // Skill02 役雷 (Thunder Single 250%, SP 10); Deathrattle 丹毁: Thunder 450% ATK (SP 15) to all party targets marked by this caster
+        "2022020" => {
+            let s1 = find_skill("202202001")?; // 种丹 params=[]
+            let s2 = find_skill("202202002")?; // 役雷 params=[2.5], spHit=10
+            let sp = find_skill("202202003")?; // 丹毁 params=[4.5], spHit=15
+            let skills = vec![
+                EnemySkillPlan {
+                    id: s1.id.clone(),
+                    action: EnemySkillAction::InflictAlchemistMark,
+                },
+                EnemySkillPlan {
+                    id: s2.id.clone(),
+                    action: EnemySkillAction::SingleAttack {
+                        element: Element::Thunder,
+                        multiplier_bp: param_bp(s2, 0)?,
+                        sp_hit_milli: sp_milli(s2)?,
+                        on_hit: None,
+                    },
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::InternalAlchemist),
+                actions_per_turn: 1,
+                summon_specs: Vec::new(),
+                passive: EnemyPassiveKind::DeathrattleDetonateMarked {
+                    element: Element::Thunder,
+                    multiplier_bp: param_bp(sp, 0)?,
+                    sp_hit_milli: sp_milli(sp)?,
+                },
+                skills,
+            }))
+        }
+        // 2022110 魔阴武弁: Starts with dispellable 嗔恚 (ValkyrieWrath); while active uses Skill02 锯恶•斩 (Wind 2-hit 200%+240%, SP 10+10);
+        // once dispelled uses Skill01 锯恶•斫 (Wind Single 200%, SP 10)
+        "2022110" => {
+            let s1 = find_skill("202211001")?; // 锯恶•斫 params=[2], spHit=10
+            let s2 = find_skill("202211002")?; // 锯恶•斩 params=[2, 2.4], spHit=20
+            let _sp = find_skill("202211003")?; // 嗔恚 params=[]
+            let s2_sp = sp_milli(s2)?;
+            let skills = vec![
+                EnemySkillPlan {
+                    id: s1.id.clone(),
+                    action: EnemySkillAction::SingleAttack {
+                        element: Element::Wind,
+                        multiplier_bp: param_bp(s1, 0)?,
+                        sp_hit_milli: sp_milli(s1)?,
+                        on_hit: None,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s2.id.clone(),
+                    action: EnemySkillAction::SplitSingleAttackPostDot {
+                        element: Element::Wind,
+                        hit_multipliers_bp: [param_bp(s2, 0)?, param_bp(s2, 1)?, 0],
+                        hit_sp_milli: [s2_sp / 2, s2_sp / 2, 0],
+                        hit_count: 2,
+                        post_dot: None,
+                    },
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::MaraStruckWarden),
+                actions_per_turn: 1,
+                summon_specs: Vec::new(),
+                passive: EnemyPassiveKind::MaraWrath,
+                skills,
+            }))
+        }
         _ => Ok(None),
     }
 }
@@ -3273,6 +3755,9 @@ mod tests {
             skill_points: 3,
             has_active_edict: false,
             any_ally_has_dot: false,
+            has_vagrant_inspire_target: false,
+            has_unsupported_teammate: false,
+            has_unmarked_party_target: false,
         };
         let mut rng = Rng::new(1);
         let mut state = kit.init_runtime_state();
@@ -3310,6 +3795,9 @@ mod tests {
             skill_points: 3,
             has_active_edict: false,
             any_ally_has_dot: false,
+            has_vagrant_inspire_target: false,
+            has_unsupported_teammate: false,
+            has_unmarked_party_target: false,
         };
         let mut rng = Rng::new(1);
         let mut state = kit.init_runtime_state();

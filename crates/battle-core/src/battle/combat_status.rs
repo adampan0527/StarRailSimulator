@@ -60,9 +60,14 @@ pub(super) enum DebuffKind {
     PranaSiphon,
     Terrified,
     Fear,
+    ThunderwoeMark,
 }
 
 impl DebuffKind {
+    pub(super) fn is_cleansable_permanent(self) -> bool {
+        matches!(self, Self::ThunderwoeMark)
+    }
+
     fn is_control(self) -> bool {
         matches!(
             self,
@@ -123,6 +128,7 @@ impl DebuffKind {
             Self::PranaSiphon => StatusKind::PranaSiphon,
             Self::Terrified => StatusKind::Terrified,
             Self::Fear => StatusKind::Fear,
+            Self::ThunderwoeMark => StatusKind::TargetLock,
         }
     }
 
@@ -512,11 +518,9 @@ impl Battle<'_> {
 
     pub(super) fn cleanse_one(&mut self, actor: usize, target: usize) -> bool {
         let state = &mut self.units[target];
-        let expired = if let Some(index) = state
-            .debuffs
-            .iter()
-            .position(|status| status.expires_after_turn.is_some())
-        {
+        let expired = if let Some(index) = state.debuffs.iter().position(|status| {
+            status.expires_after_turn.is_some() || status.kind.is_cleansable_permanent()
+        }) {
             let status = state.debuffs.remove(index);
             Some((status.kind.status(), status.source))
         } else {
@@ -603,7 +607,48 @@ impl Battle<'_> {
                 return true;
             }
         }
+        if let Some(buff) = self.units[target].enemy_state.dispellable_buffs.pop() {
+            let expired_kind = match buff {
+                super::enemy::EnemyBuffKind::RebirthAccelerate { .. } => StatusKind::SpeedUp,
+                super::enemy::EnemyBuffKind::VagrantInspire { .. }
+                | super::enemy::EnemyBuffKind::MaskFocusAttack { .. }
+                | super::enemy::EnemyBuffKind::Rebirth
+                | super::enemy::EnemyBuffKind::ValkyrieWrath => StatusKind::EnemyEnhanced,
+            };
+            self.emit(
+                EventKind::StatusExpired(expired_kind),
+                Some(target),
+                Some(target),
+            );
+            self.emit(EventKind::StatusCleared, Some(actor), Some(target));
+            return true;
+        }
         false
+    }
+
+    pub(super) fn has_thunderwoe_mark(&self, target: usize) -> bool {
+        self.units[target]
+            .debuffs
+            .iter()
+            .any(|status| status.kind == DebuffKind::ThunderwoeMark)
+    }
+
+    pub(super) fn has_thunderwoe_mark_from(&self, source: usize, target: usize) -> bool {
+        self.units[target]
+            .debuffs
+            .iter()
+            .any(|status| status.source == source && status.kind == DebuffKind::ThunderwoeMark)
+    }
+
+    pub(super) fn apply_thunderwoe_mark(&mut self, source: usize, target: usize) -> bool {
+        self.store_debuff(source, target, DebuffKind::ThunderwoeMark, 0, None)
+    }
+
+    pub(super) fn clear_thunderwoe_marks_from(&mut self, source: usize) {
+        let targets: Vec<_> = self.party_units().collect();
+        for target in targets {
+            self.remove_debuff(source, target, DebuffKind::ThunderwoeMark);
+        }
     }
 
     pub(super) fn expire_sublimation(&mut self, target: usize) -> bool {
