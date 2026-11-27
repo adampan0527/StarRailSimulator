@@ -229,6 +229,9 @@ struct UnitState {
     pending_penetration: Option<(u32, u32)>,
     active_penetration_bp: u32,
     penetration_ready_after_turn: u32,
+    ipc_performance_points: u8,
+    ipc_performance_point_bp: u32,
+    ipc_performance_points_gained_in_attack: u8,
     enemy_state: enemy::EnemyRuntimeState,
 }
 
@@ -433,6 +436,9 @@ impl<'a> Battle<'a> {
                     pending_penetration: None,
                     active_penetration_bp: 0,
                     penetration_ready_after_turn: 0,
+                    ipc_performance_points: 0,
+                    ipc_performance_point_bp: 0,
+                    ipc_performance_points_gained_in_attack: 0,
                     enemy_state: match &unit.kit {
                         Kit::OfficialEnemy(kit) => kit.init_runtime_state(),
                         _ => enemy::EnemyRuntimeState::default(),
@@ -630,10 +636,11 @@ impl<'a> Battle<'a> {
         };
 
         let mechanics = self.mechanics(actor);
-        if let Some(unit) = mechanics
-            .as_ref()
-            .and_then(|rules| rules.forced_action_target(self, actor, command.action))
-            && target != Some(unit)
+        if let Some(unit) = self.taunted_enemy_source(actor).or_else(|| {
+            mechanics
+                .as_ref()
+                .and_then(|rules| rules.forced_action_target(self, actor, command.action))
+        }) && target != Some(unit)
         {
             return Err(BattleError::InvalidTarget);
         }
@@ -702,6 +709,18 @@ impl<'a> Battle<'a> {
         if let Some(mechanics) = &mechanics {
             mechanics.before_action(self, actor, command.action, target);
         }
+        let consumes_performance_points = attacking
+            && matches!(
+                command.action,
+                Action::Basic
+                    | Action::Skill
+                    | Action::EnhancedSkill
+                    | Action::Ultimate
+                    | Action::EnhancedUltimate
+            );
+        if consumes_performance_points {
+            self.units[actor].ipc_performance_points_gained_in_attack = 0;
+        }
         self.prepare_skill_copy(actor, target, ability);
         target = self.action_target;
         self.notify_ally_action_started(actor, target, ability);
@@ -719,6 +738,9 @@ impl<'a> Battle<'a> {
                 command.action,
                 target.filter(|unit| self.enemies().contains(unit)),
             );
+        }
+        if consumes_performance_points {
+            self.consume_ally_performance_points_after_attack(actor);
         }
         self.finish_debuff_action(actor, parent_debuff_targets);
         self.resolve_follow_ups();
@@ -894,6 +916,9 @@ impl<'a> Battle<'a> {
                 return Err(BattleError::InvalidActor);
             }
         };
+        if self.taunted_enemy_source(actor).is_some() && action != Action::Basic {
+            return Err(BattleError::IllegalTiming);
+        }
         let ultimate_cost_milli = if action.is_ultimate() {
             if self
                 .mechanics(actor)
@@ -958,9 +983,10 @@ impl<'a> Battle<'a> {
         let Ok(CheckedAction { ability, .. }) = self.check_action(actor, action) else {
             return;
         };
-        let forced_target = self
-            .mechanics(actor)
-            .and_then(|rules| rules.forced_action_target(self, actor, action));
+        let forced_target = self.taunted_enemy_source(actor).or_else(|| {
+            self.mechanics(actor)
+                .and_then(|rules| rules.forced_action_target(self, actor, action))
+        });
         let mut add = |target: Option<usize>| {
             actions.push(Command {
                 decision_index: self.decision_index,
@@ -991,6 +1017,7 @@ impl<'a> Battle<'a> {
         if self.ordinary_actor != Some(actor)
             || !self.available_for_ordinary_turn(actor)
             || self.is_crowd_controlled(actor)
+            || self.taunted_enemy_source(actor).is_some()
         {
             return None;
         }
