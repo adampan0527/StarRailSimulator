@@ -523,6 +523,9 @@ impl Battle<'_> {
             );
         }
         self.emit(EventKind::StatusCleared, Some(actor), Some(target));
+        if self.is_party_unit(target) {
+            self.check_enemy_dot_charge_monitors();
+        }
         true
     }
 

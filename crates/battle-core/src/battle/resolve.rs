@@ -11,7 +11,7 @@ use super::{
     Battle, DummyDamage, ExtraToughness, Kit, Status,
     combat_status::DebuffKind,
     enemy::{
-        EliteAiKind, EnemyActionSelector, EnemyDebuffKind, EnemyDotScale, EnemyOnHit,
+        EliteAiKind, EnemyActionSelector, EnemyDebuffKind, EnemyDotScale, EnemyDotSpec, EnemyOnHit,
         EnemyPassiveKind, EnemySelectContext, EnemySkillAction, EnemyTurnFlow, OfficialEnemyKit,
     },
     periodic::{DotEvent, DotScale, DotTiming, SkillDot},
@@ -1759,6 +1759,7 @@ impl Battle<'_> {
                 .filter(|&target| self.enemies().contains(&target))
                 .collect();
             self.trigger_enemy_counter_stances(actor, &attacked_enemies);
+            self.on_enemies_attacked_by_ally(actor, &attacked_enemies);
         }
     }
 
@@ -1823,11 +1824,21 @@ impl Battle<'_> {
             .enemies()
             .filter(|&unit| unit != actor && self.units[unit].hp > 0)
             .count();
+        let any_ally_has_dot = self
+            .party_units()
+            .any(|unit| self.can_enemy_target(unit) && self.has_any_dot(unit));
+        if kit.passive == EnemyPassiveKind::DotChargeMonitor
+            && self.units[actor].enemy_state.enhanced_state
+            && !any_ally_has_dot
+        {
+            self.cancel_enemy_dot_charge(actor);
+        }
         let Some(skill_index) = kit.select_next_skill(
             &mut self.units[actor].enemy_state,
             EnemySelectContext {
                 living_teammates,
                 has_more_actions,
+                any_ally_has_dot,
             },
         ) else {
             return EnemyTurnFlow::Continue;
@@ -2530,6 +2541,362 @@ impl Battle<'_> {
                 self.finish_enemy_action();
                 EnemyTurnFlow::Continue
             }
+            EnemySkillAction::StoveIgnite => {
+                self.notify_active_ability(actor);
+                self.cleanse_crowd_control(actor, actor);
+                let state = &mut self.units[actor].enemy_state;
+                let was_enhanced = state.enhanced_state;
+                state.enhanced_state = true;
+                state.aux_counter = 0;
+                state.extra_action_enabled = false;
+                if !was_enhanced {
+                    self.emit(
+                        EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                        Some(actor),
+                        Some(actor),
+                    );
+                }
+                self.finish_enemy_action();
+                EnemyTurnFlow::EndTurn
+            }
+            EnemySkillAction::AllAttackExitEnhanced {
+                element,
+                multiplier_bp,
+                sp_hit_milli,
+                on_hit,
+                restore_extra_action,
+            } => {
+                let targets: Vec<_> = self
+                    .party_units()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .map(|unit| (unit, multiplier_bp))
+                    .collect();
+                if let Some(&(primary, _)) = targets.first() {
+                    let target_ids: Vec<_> = targets.iter().map(|&(unit, _)| unit).collect();
+                    let dot_hits = self.count_enemy_passive_dot_targets(kit, &target_ids);
+                    self.resolve_official_enemy_multi_hit(
+                        actor,
+                        primary,
+                        &targets,
+                        element,
+                        sp_hit_milli,
+                        on_hit,
+                    );
+                    self.apply_enemy_after_attack_passive(actor, kit, dot_hits);
+                }
+                let state = &mut self.units[actor].enemy_state;
+                let was_enhanced = state.enhanced_state;
+                state.enhanced_state = false;
+                state.aux_counter = 0;
+                if restore_extra_action {
+                    state.extra_action_enabled = true;
+                }
+                if was_enhanced {
+                    self.emit(
+                        EventKind::StatusExpired(StatusKind::EnemyEnhanced),
+                        Some(actor),
+                        Some(actor),
+                    );
+                }
+                EnemyTurnFlow::EndTurn
+            }
+            EnemySkillAction::KitchenMishap {
+                self_damage_max_hp_bp,
+                teammate_damage_max_hp_bp,
+                self_defense_down_bp,
+            } => {
+                self.notify_active_ability(actor);
+                self.trigger_kitchen_mishap(
+                    actor,
+                    self_damage_max_hp_bp,
+                    teammate_damage_max_hp_bp,
+                    self_defense_down_bp,
+                );
+                self.finish_enemy_action();
+                EnemyTurnFlow::EndTurn
+            }
+            EnemySkillAction::LockRandomTargetForSplit => {
+                self.notify_active_ability(actor);
+                let candidates: Vec<_> = self
+                    .party_units()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .collect();
+                if !candidates.is_empty() {
+                    let chosen = candidates[self.random_index(candidates.len())];
+                    let state = &mut self.units[actor].enemy_state;
+                    state.multi_locked_targets = vec![chosen];
+                    let was_enhanced = state.enhanced_state;
+                    state.enhanced_state = true;
+                    self.emit(
+                        EventKind::StatusApplied(StatusKind::TargetLock),
+                        Some(actor),
+                        Some(chosen),
+                    );
+                    if !was_enhanced {
+                        self.emit(
+                            EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                            Some(actor),
+                            Some(actor),
+                        );
+                    }
+                }
+                self.finish_enemy_action();
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::SplitDamageMultiLocked {
+                element,
+                total_multiplier_bp,
+                sp_hit_milli,
+            } => {
+                let locked =
+                    std::mem::take(&mut self.units[actor].enemy_state.multi_locked_targets);
+                let was_enhanced =
+                    std::mem::replace(&mut self.units[actor].enemy_state.enhanced_state, false);
+                let mut living: Vec<_> = locked
+                    .iter()
+                    .copied()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .collect();
+                if living.is_empty() {
+                    let candidates: Vec<_> = self
+                        .party_units()
+                        .filter(|&unit| self.can_enemy_target(unit))
+                        .collect();
+                    if !candidates.is_empty() {
+                        living.push(candidates[self.random_index(candidates.len())]);
+                    }
+                }
+                if let Some(&primary) = living.first() {
+                    let count = u32::try_from(living.len()).unwrap_or(1).max(1);
+                    let per_target_bp = total_multiplier_bp / count;
+                    let targets: Vec<_> = living
+                        .iter()
+                        .copied()
+                        .map(|unit| (unit, per_target_bp))
+                        .collect();
+                    self.resolve_official_enemy_multi_hit(
+                        actor,
+                        primary,
+                        &targets,
+                        element,
+                        sp_hit_milli,
+                        None,
+                    );
+                } else {
+                    self.notify_active_ability(actor);
+                    self.finish_enemy_action();
+                }
+                for unit in locked {
+                    self.emit(
+                        EventKind::StatusExpired(StatusKind::TargetLock),
+                        Some(actor),
+                        Some(unit),
+                    );
+                }
+                if was_enhanced {
+                    self.emit(
+                        EventKind::StatusExpired(StatusKind::EnemyEnhanced),
+                        Some(actor),
+                        Some(actor),
+                    );
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::InflictRandomDot {
+                single_target,
+                dot_a,
+                dot_b,
+                apply_both,
+                enter_dot_charge,
+            } => {
+                self.notify_active_ability(actor);
+                let targets: Vec<_> = if single_target {
+                    self.select_official_enemy_target(actor)
+                        .into_iter()
+                        .collect()
+                } else {
+                    self.party_units()
+                        .filter(|&unit| self.can_enemy_target(unit))
+                        .collect()
+                };
+                for target in targets {
+                    if apply_both {
+                        self.apply_enemy_dot_spec(actor, target, dot_a);
+                        self.apply_enemy_dot_spec(actor, target, dot_b);
+                    } else if self.random_index(2) == 0 {
+                        self.apply_enemy_dot_spec(actor, target, dot_a);
+                    } else {
+                        self.apply_enemy_dot_spec(actor, target, dot_b);
+                    }
+                }
+                if enter_dot_charge {
+                    let marked: Vec<_> = self
+                        .party_units()
+                        .filter(|&unit| self.can_enemy_target(unit) && self.has_any_dot(unit))
+                        .collect();
+                    let state = &mut self.units[actor].enemy_state;
+                    state.multi_locked_targets = marked.clone();
+                    let was_enhanced = state.enhanced_state;
+                    state.enhanced_state = true;
+                    for unit in marked {
+                        self.emit(
+                            EventKind::StatusApplied(StatusKind::TargetLock),
+                            Some(actor),
+                            Some(unit),
+                        );
+                    }
+                    if !was_enhanced {
+                        self.emit(
+                            EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                            Some(actor),
+                            Some(actor),
+                        );
+                    }
+                }
+                self.finish_enemy_action();
+                self.resolve_follow_ups();
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::DetonateAndClearAllAllyDots { ratio_bp } => {
+                self.notify_active_ability(actor);
+                let locked =
+                    std::mem::take(&mut self.units[actor].enemy_state.multi_locked_targets);
+                let was_enhanced =
+                    std::mem::replace(&mut self.units[actor].enemy_state.enhanced_state, false);
+                let dot_targets: Vec<_> = self
+                    .party_units()
+                    .filter(|&unit| self.can_enemy_target(unit) && self.has_any_dot(unit))
+                    .collect();
+                for &unit in &dot_targets {
+                    if self.units[unit].hp > 0 {
+                        self.detonate_all_dots(actor, unit, ratio_bp, Action::Basic);
+                    }
+                }
+                let all_allies: Vec<_> = self
+                    .party_units()
+                    .filter(|&unit| self.units[unit].hp > 0)
+                    .collect();
+                for unit in all_allies {
+                    self.clear_all_dots(unit);
+                }
+                for unit in locked {
+                    self.emit(
+                        EventKind::StatusExpired(StatusKind::TargetLock),
+                        Some(actor),
+                        Some(unit),
+                    );
+                }
+                if was_enhanced {
+                    self.emit(
+                        EventKind::StatusExpired(StatusKind::EnemyEnhanced),
+                        Some(actor),
+                        Some(actor),
+                    );
+                }
+                self.finish_enemy_action();
+                self.resolve_follow_ups();
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::SingleAttackGainStack {
+                element,
+                multiplier_bp,
+                sp_hit_milli,
+                stack_gain,
+                max_stacks,
+            } => {
+                if let Some(target) = self.select_official_enemy_target(actor) {
+                    self.resolve_official_enemy_single_hit(
+                        actor,
+                        target,
+                        element,
+                        multiplier_bp,
+                        sp_hit_milli,
+                        None,
+                    );
+                }
+                if self.units[actor].hp > 0 {
+                    let state = &mut self.units[actor].enemy_state;
+                    state.aux_counter =
+                        state.aux_counter.saturating_add(stack_gain).min(max_stacks);
+                    self.emit(
+                        EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                        Some(actor),
+                        Some(actor),
+                    );
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::AllAttackGainStack {
+                element,
+                multiplier_bp,
+                sp_hit_milli,
+                stack_gain,
+                max_stacks,
+            } => {
+                let targets: Vec<_> = self
+                    .party_units()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .map(|unit| (unit, multiplier_bp))
+                    .collect();
+                if let Some(&(primary, _)) = targets.first() {
+                    self.resolve_official_enemy_multi_hit(
+                        actor,
+                        primary,
+                        &targets,
+                        element,
+                        sp_hit_milli,
+                        None,
+                    );
+                }
+                if self.units[actor].hp > 0 {
+                    let state = &mut self.units[actor].enemy_state;
+                    state.aux_counter =
+                        state.aux_counter.saturating_add(stack_gain).min(max_stacks);
+                    self.emit(
+                        EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                        Some(actor),
+                        Some(actor),
+                    );
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::SelfGainStack {
+                stack_gain,
+                max_stacks,
+            } => {
+                self.notify_active_ability(actor);
+                let state = &mut self.units[actor].enemy_state;
+                state.aux_counter = state.aux_counter.saturating_add(stack_gain).min(max_stacks);
+                self.emit(
+                    EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                    Some(actor),
+                    Some(actor),
+                );
+                self.finish_enemy_action();
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::StackScaledBounceAttack {
+                element,
+                base_hits,
+                multiplier_bp,
+                sp_hit_milli,
+            } => {
+                let total_hits =
+                    base_hits.saturating_add(self.units[actor].enemy_state.aux_counter);
+                if total_hits > 0
+                    && let Some(primary) = self.select_official_enemy_target(actor)
+                {
+                    self.resolve_official_enemy_non_repeating_bounce(
+                        actor,
+                        primary,
+                        element,
+                        total_hits,
+                        multiplier_bp,
+                        sp_hit_milli,
+                    );
+                }
+                EnemyTurnFlow::Continue
+            }
         }
     }
 
@@ -2852,6 +3219,58 @@ impl Battle<'_> {
                     state.aux_flag = false;
                 }
             }
+            Some(EliteAiKind::BeyondOvercooked) => {
+                let overload_threshold = match &self.plan.units[target].kit {
+                    Kit::OfficialEnemy(kit) => match kit.passive {
+                        EnemyPassiveKind::StoveHeating {
+                            overload_threshold, ..
+                        } => overload_threshold,
+                        _ => 6,
+                    },
+                    _ => 6,
+                };
+                if state.enhanced_state && state.aux_counter >= overload_threshold.saturating_sub(1)
+                {
+                    // OnBeingBreak intentionally skips reset when already at 5+ stacks in Fury,
+                    // allowing the breaking 6th hit to trigger Kitchen Mishap immediately after.
+                } else {
+                    had_enhanced = state.enhanced_state;
+                    state.aux_flag = true;
+                    state.aux_counter = 0;
+                    state.enhanced_state = false;
+                    state.extra_action_enabled = true;
+                }
+            }
+            Some(EliteAiKind::PastConfinedAndCaged) => {
+                if state.enhanced_state {
+                    had_enhanced = true;
+                    state.enhanced_state = false;
+                    state.ai_flag = 7;
+                    multi_locked = std::mem::take(&mut state.multi_locked_targets);
+                    if let Kit::OfficialEnemy(kit) = &self.plan.units[target].kit
+                        && let EnemyPassiveKind::ChainLockCounter { break_delay_bp, .. } =
+                            kit.passive
+                    {
+                        extra_break_delay_bp = break_delay_bp;
+                    }
+                }
+            }
+            Some(EliteAiKind::PresentInebriatedInRevelry) => {
+                had_enhanced = state.enhanced_state;
+                state.enhanced_state = false;
+                state.ai_flag = 7;
+                multi_locked = std::mem::take(&mut state.multi_locked_targets);
+            }
+            Some(EliteAiKind::ShellOfFadedRage) => {
+                had_enhanced = state.aux_counter > 0;
+                state.aux_counter = 0;
+                state.ai_flag = 1;
+                if let Kit::OfficialEnemy(kit) = &self.plan.units[target].kit
+                    && let EnemyPassiveKind::Safeguard { break_delay_bp, .. } = kit.passive
+                {
+                    extra_break_delay_bp = break_delay_bp;
+                }
+            }
             _ => {
                 state.ai_phase = 1;
                 state.ai_flag = 1;
@@ -2896,6 +3315,405 @@ impl Battle<'_> {
         if extra_break_delay_bp > 0 {
             self.delay_action(actor, target, extra_break_delay_bp);
         }
+    }
+
+    fn enemy_passive_damage_reduction_bp(&self, target: usize) -> u32 {
+        if self.units[target].toughness == 0 {
+            return 0;
+        }
+        match &self.plan.units[target].kit {
+            Kit::OfficialEnemy(kit) => match kit.passive {
+                EnemyPassiveKind::Safeguard {
+                    damage_reduction_bp,
+                    ..
+                } => damage_reduction_bp,
+                _ => 0,
+            },
+            _ => 0,
+        }
+    }
+
+    pub(super) fn enemy_passive_vulnerability_bp(&self, target: usize) -> u32 {
+        if self.units[target].toughness > 0 {
+            return 0;
+        }
+        match &self.plan.units[target].kit {
+            Kit::OfficialEnemy(kit) => match kit.passive {
+                EnemyPassiveKind::Safeguard {
+                    broken_vulnerability_bp,
+                    ..
+                } => broken_vulnerability_bp,
+                _ => 0,
+            },
+            _ => 0,
+        }
+    }
+
+    pub(super) fn on_enemy_toughness_recovered(&mut self, enemy: usize) {
+        let is_stove = matches!(
+            &self.plan.units[enemy].kit,
+            Kit::OfficialEnemy(kit) if matches!(kit.passive, EnemyPassiveKind::StoveHeating { .. })
+        );
+        if is_stove {
+            let state = &mut self.units[enemy].enemy_state;
+            state.aux_flag = false;
+            state.ai_flag = 1;
+            state.extra_action_enabled = true;
+        }
+    }
+
+    pub(super) fn check_enemy_dot_charge_monitors(&mut self) {
+        let any_ally_has_dot = self
+            .party_units()
+            .any(|unit| self.can_enemy_target(unit) && self.has_any_dot(unit));
+        if any_ally_has_dot {
+            return;
+        }
+        let enemies: Vec<_> = self.enemies().collect();
+        for enemy in enemies {
+            if self.units[enemy].hp == 0 || self.enemy_turn == Some(enemy) {
+                continue;
+            }
+            let is_monitor = matches!(
+                &self.plan.units[enemy].kit,
+                Kit::OfficialEnemy(kit) if kit.passive == EnemyPassiveKind::DotChargeMonitor
+            );
+            if is_monitor && self.units[enemy].enemy_state.enhanced_state {
+                self.cancel_enemy_dot_charge(enemy);
+            }
+        }
+    }
+
+    fn cancel_enemy_dot_charge(&mut self, enemy: usize) {
+        let state = &mut self.units[enemy].enemy_state;
+        state.ai_flag = 7;
+        let was_enhanced = std::mem::replace(&mut state.enhanced_state, false);
+        let locked = std::mem::take(&mut state.multi_locked_targets);
+        for unit in locked {
+            self.emit(
+                EventKind::StatusExpired(StatusKind::TargetLock),
+                Some(enemy),
+                Some(unit),
+            );
+        }
+        if was_enhanced {
+            self.emit(
+                EventKind::StatusExpired(StatusKind::EnemyEnhanced),
+                Some(enemy),
+                Some(enemy),
+            );
+        }
+    }
+
+    fn on_enemies_attacked_by_ally(&mut self, attacker: usize, attacked_enemies: &[usize]) {
+        for &enemy in attacked_enemies {
+            if self.units[enemy].hp == 0 {
+                continue;
+            }
+            let passive = match &self.plan.units[enemy].kit {
+                Kit::OfficialEnemy(kit) => kit.passive,
+                _ => continue,
+            };
+            match passive {
+                EnemyPassiveKind::StoveHeating { .. } => {
+                    self.advance_stove_heating(enemy);
+                }
+                EnemyPassiveKind::ChainLockCounter { max_targets, .. }
+                    if self.units[enemy].enemy_state.enhanced_state
+                        && self.units[enemy].toughness > 0
+                        && self.can_enemy_target(attacker)
+                        && self.units[enemy].enemy_state.multi_locked_targets.len()
+                            < usize::from(max_targets)
+                        && !self.units[enemy]
+                            .enemy_state
+                            .multi_locked_targets
+                            .contains(&attacker) =>
+                {
+                    self.units[enemy]
+                        .enemy_state
+                        .multi_locked_targets
+                        .push(attacker);
+                    self.emit(
+                        EventKind::StatusApplied(StatusKind::TargetLock),
+                        Some(enemy),
+                        Some(attacker),
+                    );
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn on_enemy_dot_hit(&mut self, enemy: usize) {
+        if self.units[enemy].hp == 0 {
+            return;
+        }
+        if matches!(
+            &self.plan.units[enemy].kit,
+            Kit::OfficialEnemy(kit) if matches!(kit.passive, EnemyPassiveKind::StoveHeating { .. })
+        ) {
+            self.advance_stove_heating(enemy);
+        }
+    }
+
+    fn advance_stove_heating(&mut self, enemy: usize) {
+        let Kit::OfficialEnemy(kit) = &self.plan.units[enemy].kit else {
+            return;
+        };
+        let EnemyPassiveKind::StoveHeating {
+            heat_threshold,
+            overload_threshold,
+            self_damage_max_hp_bp,
+            teammate_damage_max_hp_bp,
+            self_defense_down_bp,
+            charge_delay_bp,
+        } = kit.passive
+        else {
+            return;
+        };
+        if self.units[enemy].hp == 0 || self.units[enemy].enemy_state.aux_flag {
+            return;
+        }
+        if !self.units[enemy].enemy_state.enhanced_state {
+            let count = self.units[enemy]
+                .enemy_state
+                .aux_counter
+                .saturating_add(1)
+                .min(heat_threshold);
+            self.units[enemy].enemy_state.aux_counter = count;
+            if count == heat_threshold {
+                self.cleanse_crowd_control(enemy, enemy);
+                if self.enemy_turn == Some(enemy) {
+                    self.units[enemy].enemy_state.ai_flag = 7;
+                } else if self.units[enemy].toughness > 0 && !self.is_crowd_controlled(enemy) {
+                    let state = &mut self.units[enemy].enemy_state;
+                    state.enhanced_state = true;
+                    state.aux_counter = 0;
+                    state.extra_action_enabled = false;
+                    state.ai_flag = 8;
+                    self.emit(
+                        EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                        Some(enemy),
+                        Some(enemy),
+                    );
+                    self.shift_gauge(enemy, enemy, gauge_for(charge_delay_bp), false);
+                }
+            }
+        } else {
+            let ai_flag = self.units[enemy].enemy_state.ai_flag;
+            if matches!(ai_flag, 5 | 7)
+                || self.units[enemy].enemy_state.aux_counter >= overload_threshold
+            {
+                return;
+            }
+            let count = self.units[enemy]
+                .enemy_state
+                .aux_counter
+                .saturating_add(1)
+                .min(overload_threshold);
+            self.units[enemy].enemy_state.aux_counter = count;
+            if count == overload_threshold {
+                self.cleanse_crowd_control(enemy, enemy);
+                if self.enemy_turn == Some(enemy) {
+                    self.units[enemy].enemy_state.ai_flag = 6;
+                } else {
+                    self.trigger_kitchen_mishap(
+                        enemy,
+                        self_damage_max_hp_bp,
+                        teammate_damage_max_hp_bp,
+                        self_defense_down_bp,
+                    );
+                }
+            }
+        }
+    }
+
+    fn trigger_kitchen_mishap(
+        &mut self,
+        enemy: usize,
+        self_damage_max_hp_bp: u32,
+        teammate_damage_max_hp_bp: u32,
+        self_defense_down_bp: u32,
+    ) {
+        self.cleanse_crowd_control(enemy, enemy);
+        let was_enhanced = {
+            let state = &mut self.units[enemy].enemy_state;
+            state.aux_counter = 0;
+            state.ai_flag = 1;
+            state.extra_action_enabled = true;
+            std::mem::replace(&mut state.enhanced_state, false)
+        };
+        if was_enhanced {
+            self.emit(
+                EventKind::StatusExpired(StatusKind::EnemyEnhanced),
+                Some(enemy),
+                Some(enemy),
+            );
+        }
+        let caster_max_hp = self.effective_max_hp(enemy);
+        let teammate_damage = percentage_of(caster_max_hp, teammate_damage_max_hp_bp);
+        let self_damage = percentage_of(caster_max_hp, self_damage_max_hp_bp);
+        let teammates: Vec<_> = self
+            .enemies()
+            .filter(|&unit| unit != enemy && self.units[unit].hp > 0)
+            .collect();
+        for teammate in teammates {
+            if teammate_damage > 0 {
+                self.deal_damage(
+                    enemy,
+                    teammate,
+                    DamageKind::Additional,
+                    teammate_damage,
+                    false,
+                );
+            }
+        }
+        if self_damage > 0 && self.units[enemy].hp > 0 {
+            self.deal_damage(enemy, enemy, DamageKind::Additional, self_damage, false);
+        }
+        if self.units[enemy].hp > 0 {
+            self.apply_permanent_debuff(
+                enemy,
+                enemy,
+                DebuffKind::DefenseDown,
+                self_defense_down_bp,
+            );
+            if self.units[enemy].toughness == 0 {
+                self.units[enemy].enemy_state.aux_flag = true;
+            }
+        }
+    }
+
+    fn apply_enemy_dot_spec(&mut self, actor: usize, target: usize, spec: EnemyDotSpec) {
+        if self.units[target].hp == 0 {
+            return;
+        }
+        let damage = match spec.scale {
+            EnemyDotScale::Attack(bp) => DotScale::Attack(bp),
+            EnemyDotScale::TargetMaxHp(hp_bp) => DotScale::TargetHp {
+                hp_bp,
+                attack_cap_bp: u16::MAX,
+            },
+        };
+        self.apply_skill_dot(
+            actor,
+            target,
+            spec.base_chance_bp,
+            SkillDot {
+                element: spec.element,
+                damage,
+                origin: Action::Basic,
+                turns: spec.turns,
+                max_stacks: spec.max_stacks,
+            },
+        );
+    }
+
+    fn resolve_official_enemy_non_repeating_bounce(
+        &mut self,
+        actor: usize,
+        primary: usize,
+        element: Element,
+        total_hits: u8,
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+    ) {
+        let mut hit_records: Vec<(usize, bool, u32)> = Vec::new();
+        let mut record_hit = |battle: &mut Self, target: usize, sp_milli: u32| {
+            if let Some((_, _, total_sp)) = hit_records
+                .iter_mut()
+                .find(|(recorded, _, _)| *recorded == target)
+            {
+                *total_sp = total_sp.saturating_add(sp_milli);
+            } else {
+                hit_records.push((target, battle.shield_amount(target) > 0, sp_milli));
+            }
+        };
+
+        if let Some(rules) = self.mechanics(primary) {
+            rules.on_enemy_targeted(self, primary);
+        }
+        record_hit(self, primary, sp_hit_milli);
+        self.notify_active_ability(actor);
+        self.begin_attack();
+        self.emit(EventKind::EnemyAttack, Some(actor), Some(primary));
+        self.enemy_action = Some(actor);
+        for owner in self.allies() {
+            if self.units[owner].hp > 0
+                && let Some(mechanics) = self.mechanics(owner)
+            {
+                mechanics.before_enemy_attack_seen(self, owner, primary);
+            }
+        }
+        self.strike(
+            actor,
+            primary,
+            DamageKind::Direct,
+            Hit {
+                element,
+                multiplier_bp,
+                toughness: 0,
+                origin: None,
+                scale: DamageScale::Attack,
+            },
+        );
+        self.apply_enemy_post_hit_effects(actor, primary, None);
+
+        let mut last_target = primary;
+        for _ in 1..total_hits {
+            let living: Vec<_> = self
+                .party_units()
+                .filter(|&unit| self.can_enemy_target(unit))
+                .collect();
+            if living.is_empty() {
+                break;
+            }
+            let candidates: Vec<_> = if living.len() > 1 {
+                living
+                    .iter()
+                    .copied()
+                    .filter(|&unit| unit != last_target)
+                    .collect()
+            } else {
+                living
+            };
+            let target = candidates[self.random_index(candidates.len())];
+            last_target = target;
+            record_hit(self, target, sp_hit_milli);
+            self.strike(
+                actor,
+                target,
+                DamageKind::Direct,
+                Hit {
+                    element,
+                    multiplier_bp,
+                    toughness: 0,
+                    origin: None,
+                    scale: DamageScale::Attack,
+                },
+            );
+            self.apply_enemy_post_hit_effects(actor, target, None);
+        }
+        self.finish_enemy_action();
+        for (target, was_shielded, total_sp) in hit_records {
+            let energy_recipient = self.memosprite_owner(target).unwrap_or(target);
+            if self.units[energy_recipient].hp > 0 && total_sp > 0 {
+                self.gain_energy(actor, energy_recipient, total_sp);
+            }
+            if self.units[target].hp > 0
+                && let Some(mechanics) = self.mechanics(target)
+            {
+                mechanics.after_enemy_attack(self, target);
+            }
+            for owner in self.allies() {
+                if self.units[owner].hp > 0
+                    && let Some(mechanics) = self.mechanics(owner)
+                {
+                    mechanics.after_enemy_attack_seen(self, owner, actor, target, was_shielded);
+                }
+            }
+        }
+        self.resolve_follow_ups();
     }
 
     fn select_official_enemy_target(&mut self, actor: usize) -> Option<usize> {
@@ -3497,6 +4315,7 @@ impl Battle<'_> {
             vulnerability = vulnerability
                 .saturating_add(rules.incoming_vulnerability_bp(self, target, actor, event.kind));
         }
+        vulnerability = vulnerability.saturating_add(self.enemy_passive_vulnerability_bp(target));
         vulnerability = vulnerability.saturating_add(
             state
                 .debuffs
@@ -5040,27 +5859,26 @@ impl Battle<'_> {
                 }
             }
         }
-        if amount > 0
-            && kind == DamageKind::DamageOverTime
-            && offense.enemy.is_some()
-            && let Some(origin) = origin
-        {
-            let dot = DotEvent {
-                source: actor,
-                target,
-                element,
-                from_break,
-                origin,
-                timing: self.dot_timing,
-                is_echo: self.resolving_dot_echoes,
-            };
-            for owner in self.allies() {
-                if self.units[owner].hp > 0
-                    && let Some(mechanics) = self.mechanics(owner)
-                {
-                    mechanics.on_enemy_dot_damage(self, owner, dot);
+        if amount > 0 && kind == DamageKind::DamageOverTime && offense.enemy.is_some() {
+            if let Some(origin) = origin {
+                let dot = DotEvent {
+                    source: actor,
+                    target,
+                    element,
+                    from_break,
+                    origin,
+                    timing: self.dot_timing,
+                    is_echo: self.resolving_dot_echoes,
+                };
+                for owner in self.allies() {
+                    if self.units[owner].hp > 0
+                        && let Some(mechanics) = self.mechanics(owner)
+                    {
+                        mechanics.on_enemy_dot_damage(self, owner, dot);
+                    }
                 }
             }
+            self.on_enemy_dot_hit(target);
         }
         critical
     }
@@ -5125,8 +5943,10 @@ impl Battle<'_> {
             mechanics.incoming_damage_reduction_bp(self, target, actor, kind)
         });
         let invigoration_bp = self.invigoration_damage_reduction_bp(target);
+        let enemy_passive_bp = self.enemy_passive_damage_reduction_bp(target);
         let mut remaining_bp =
             10_000_u32.saturating_sub(personal_bp) * (10_000 - invigoration_bp) / 10_000;
+        remaining_bp = remaining_bp * 10_000_u32.saturating_sub(enemy_passive_bp) / 10_000;
         remaining_bp = remaining_bp
             * 10_000_u32.saturating_sub(self.support_damage_reduction_bp(target))
             / 10_000;

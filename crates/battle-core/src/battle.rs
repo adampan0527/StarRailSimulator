@@ -781,7 +781,9 @@ impl<'a> Battle<'a> {
                             })
                             .map(|status| status.bp)
                             .fold(
-                                state.magnitude(StatusKind::Vulnerability),
+                                state
+                                    .magnitude(StatusKind::Vulnerability)
+                                    .saturating_add(self.enemy_passive_vulnerability_bp(unit)),
                                 u32::saturating_add,
                             ),
                         speed_micros: self.speed_micros(unit),
@@ -1448,6 +1450,7 @@ impl<'a> Battle<'a> {
                     self.tick_skill_dots(actor);
                     self.finish_dot_batch(DotTiming::TurnStart(actor));
                     self.dot_timing = DotTiming::Other;
+                    self.check_enemy_dot_charge_monitors();
                     self.tick_entanglement(actor);
                     if self.units[actor].hp == 0 {
                         self.resolve_wave_or_end();
@@ -1513,6 +1516,7 @@ impl<'a> Battle<'a> {
                     return false;
                 }
                 self.set_toughness(actor, actor, kit.max_toughness());
+                self.on_enemy_toughness_recovered(actor);
             }
             self.reset_gauge(actor);
             if sublimation_blocks_action {
