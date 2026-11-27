@@ -88,6 +88,9 @@ pub(super) struct EnemyRuntimeState {
     pub aux_counter: u8,
     pub aux_flag: bool,
     pub dormant_summon: bool,
+    pub performance_points: u8,
+    pub performance_point_damage_bp: u32,
+    pub performance_point_transferred: bool,
 }
 
 impl EnemyRuntimeState {
@@ -137,9 +140,13 @@ impl EnemyRuntimeState {
     }
 
     pub fn total_damage_bonus_bp(&self) -> u32 {
-        self.enhanced_damage_bonus_bp.saturating_add(
-            u32::from(self.temp_damage_stacks).saturating_mul(self.temp_damage_per_stack_bp),
-        )
+        self.enhanced_damage_bonus_bp
+            .saturating_add(
+                u32::from(self.temp_damage_stacks).saturating_mul(self.temp_damage_per_stack_bp),
+            )
+            .saturating_add(
+                u32::from(self.performance_points).saturating_mul(self.performance_point_damage_bp),
+            )
     }
 
     pub fn add_temp_attack_stack(
@@ -286,6 +293,13 @@ pub(super) enum EnemyPassiveKind {
         vuln_per_stack_bp: u32,
         vuln_max_stacks: u8,
         vuln_turns: u32,
+    },
+    DrainingHit {
+        heal_per_hit_max_hp_bp: u32,
+    },
+    PerformancePoint {
+        damage_per_stack_bp: u32,
+        max_stacks: u8,
     },
 }
 
@@ -687,6 +701,45 @@ pub(super) enum EnemySkillAction {
         total_multiplier_bp: u32,
         total_sp_hit_milli: u32,
     },
+    AllTaunt {
+        base_chance_bp: u32,
+        turns: u32,
+    },
+    GrizzlyOverload {
+        damage_bonus_bp: u32,
+        turns: u32,
+    },
+    GrizzlySummon {
+        count: u8,
+    },
+    SplitAllAttack {
+        element: Element,
+        hit_count: u8,
+        per_hit_split_bp: u16,
+        final_hit_split_bp: u16,
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+        end_turn: bool,
+        clear_enhanced_after: bool,
+    },
+    SplitSingleTailAttack {
+        element: Element,
+        hit_count: u8,
+        per_hit_split_bp: u16,
+        final_hit_split_bp: u16,
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+    },
+    ShapeShifterSummon {
+        self_hp_cost_bp: u32,
+        count: u8,
+    },
+    TeamLeaderSummon {
+        grunt_a_delay_bp: u32,
+        grunt_b_delay_bp: u32,
+        damage_per_stack_bp: u32,
+    },
+    TeamLeaderAppraisal,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -696,10 +749,12 @@ pub(super) enum EliteAiKind {
     VoidrangerTrampler,
     SilvermaneLieutenant,
     AutomatonDirewolf,
+    AutomatonGrizzly,
     SearingProwler,
     Stormbringer,
     AurumatonSpectralEnvoy,
     MaleficApe,
+    DisciplesShapeShifter,
     DecayingShadow,
     GuardianShadow,
     TheAscended,
@@ -708,6 +763,7 @@ pub(super) enum EliteAiKind {
     PastConfinedAndCaged,
     PresentInebriatedInRevelry,
     ShellOfFadedRage,
+    SeniorStaffTeamLeader,
     Vagrant,
     SilvermaneCannoneer,
     MaskOfNoThought,
@@ -837,6 +893,9 @@ impl OfficialEnemyKit {
             aux_counter: 0,
             aux_flag: false,
             dormant_summon: self.starts_dormant,
+            performance_points: 0,
+            performance_point_damage_bp: 0,
+            performance_point_transferred: false,
         }
     }
 
@@ -1007,6 +1066,149 @@ fn select_elite_skill(
             _ => {
                 state.ai_flag = 1;
                 Some(1) // Skill06 穿刺 (clears counter stance)
+            }
+        },
+        // 1013010 自动机兵•灰熊: AIFlag 1:Skill01->2, 2:Skill05(summon)->3, 3:Skill04(Taunt)->4 (disable OneMorePerTurn),
+        // 4:Skill02(Overload, ends turn)->5, 5:Skill03(Annihilation, ends turn)->1 (restore OneMorePerTurn)
+        EliteAiKind::AutomatonGrizzly => match state.ai_flag {
+            1 => {
+                state.ai_flag = 2;
+                state.extra_action_enabled = true;
+                Some(0) // Skill01 破坏指令
+            }
+            2 => {
+                state.ai_flag = 3;
+                state.extra_action_enabled = true;
+                Some(4) // Skill05 爆裂指令
+            }
+            3 => {
+                state.ai_flag = 4;
+                state.extra_action_enabled = false;
+                Some(3) // Skill04 愤怒指令
+            }
+            4 => {
+                state.ai_flag = 5;
+                state.extra_action_enabled = false;
+                Some(1) // Skill02 过载指令
+            }
+            _ => {
+                state.ai_flag = 1;
+                state.extra_action_enabled = true;
+                Some(2) // Skill03 剿灭指令
+            }
+        },
+        // 2023010 「药王秘传」炼形者: Action 1 (OneMore) always Skill01 (震击); Action 2 advances W2_Abomi04_00_AICounter:
+        // 1->2 Skill04(召遣), 2->3 Skill03(劫雷), 3->4 Skill02(霆罚), 4->5 Skill03, 5->6 Skill04, 6->7 Skill02, 7->6 Skill03
+        EliteAiKind::DisciplesShapeShifter => {
+            if ctx.has_more_actions {
+                return Some(0); // Skill01 震击
+            }
+            match state.ai_flag {
+                1 => {
+                    state.ai_flag = 2;
+                    Some(3) // Skill04 召遣
+                }
+                2 => {
+                    state.ai_flag = 3;
+                    Some(2) // Skill03 劫雷
+                }
+                3 => {
+                    state.ai_flag = 4;
+                    Some(1) // Skill02 霆罚
+                }
+                4 => {
+                    state.ai_flag = 5;
+                    Some(2) // Skill03 劫雷
+                }
+                5 => {
+                    state.ai_flag = 6;
+                    Some(3) // Skill04 召遣
+                }
+                6 => {
+                    state.ai_flag = 7;
+                    Some(1) // Skill02 霆罚
+                }
+                _ => {
+                    state.ai_flag = 6;
+                    Some(2) // Skill03 劫雷
+                }
+            }
+        }
+        // 8033010 资深员工•组长: 2 actions/turn. AIFlag 1:S1->2; 2:(OneMore? S1: (teammates<=3? S5:S6)->3);
+        // 3:S4->4; 4:(OneMore? S1: S2->5); 5:S3->6; 6:(OneMore? S1: (teammates<=3? S5:S6)->7);
+        // 7:S4->8; 8:(OneMore? S1: S6->1); break<=5 -> 9:(teammates<=3? S5:S6)->4; break>5 -> 10:S1->6
+        EliteAiKind::SeniorStaffTeamLeader => match state.ai_flag {
+            1 => {
+                state.ai_flag = 2;
+                Some(0) // Skill01 处分
+            }
+            2 => {
+                if ctx.has_more_actions {
+                    Some(0) // Skill01 处分
+                } else {
+                    state.ai_flag = 3;
+                    if ctx.living_teammates <= 3 {
+                        Some(4) // Skill05 团建
+                    } else {
+                        Some(5) // Skill06 降本增效
+                    }
+                }
+            }
+            3 => {
+                state.ai_flag = 4;
+                Some(3) // Skill04 720度考核
+            }
+            4 => {
+                if ctx.has_more_actions {
+                    Some(0) // Skill01 处分
+                } else {
+                    state.ai_flag = 5;
+                    Some(1) // Skill02 培训中…
+                }
+            }
+            5 => {
+                state.ai_flag = 6;
+                Some(2) // Skill03 企业文化冲击
+            }
+            6 => {
+                if ctx.has_more_actions {
+                    Some(0) // Skill01 处分
+                } else {
+                    state.ai_flag = 7;
+                    if ctx.living_teammates <= 3 {
+                        Some(4) // Skill05 团建
+                    } else {
+                        Some(5) // Skill06 降本增效
+                    }
+                }
+            }
+            7 => {
+                state.ai_flag = 8;
+                Some(3) // Skill04 720度考核
+            }
+            8 => {
+                if ctx.has_more_actions {
+                    Some(0) // Skill01 处分
+                } else {
+                    state.ai_flag = 1;
+                    Some(5) // Skill06 降本增效
+                }
+            }
+            9 => {
+                state.ai_flag = 4;
+                if ctx.living_teammates <= 3 {
+                    Some(4) // Skill05 团建
+                } else {
+                    Some(5) // Skill06 降本增效
+                }
+            }
+            10 => {
+                state.ai_flag = 6;
+                Some(0) // Skill01 处分
+            }
+            _ => {
+                state.ai_flag = 2;
+                Some(0)
             }
         },
         // 1013020 自动机兵•齿狼: InsertFlag -> Skill11; else 1:Skill09 -> 2:Skill07(if !OneMore else Skill09) -> 3:Skill06
@@ -1624,10 +1826,11 @@ fn catalog() -> Result<&'static EnemyCatalog, BattleError> {
 /// Verified 4.7.0 enemies (16 pure zero-passive `sequence_only` units + Batches 1–3 & 5 of 17
 /// representative Space Station / Jarilo-VI / Xianzhou Luofu / Penacony Elites + Batch 4 of 7
 /// Xianzhou / Penacony passive-hook regular units + Batch 6 of 7 Space Station「黑塔」regular
-/// units + Batch 7 of 7 Jarilo-VI & Xianzhou Luofu regular units) whose AI state machines, skill
-/// multipliers, hit splits, passive hooks, and secondary effects have been verified against
-/// `ConfigAI`, `ConfigCharacter`, and `ConfigAbility`.
-const VERIFIED_OFFICIAL_ENEMIES: [&str; 54] = [
+/// units + Batch 7 of 7 Jarilo-VI & Xianzhou Luofu regular units + Batch 10 of 5 Jarilo-VI /
+/// Xianzhou Elites & IPC Performance Point team) whose AI state machines, skill multipliers, hit
+/// splits, passive hooks, and secondary effects have been verified against `ConfigAI`,
+/// `ConfigCharacter`, and `ConfigAbility`.
+const VERIFIED_OFFICIAL_ENEMIES: [&str; 59] = [
     "8001010", // 炎华造物
     "8001020", // 霜晶造物
     "1002040", // 银鬃近卫
@@ -1648,10 +1851,12 @@ const VERIFIED_OFFICIAL_ENEMIES: [&str; 54] = [
     "8003020", // 外宇宙之炎
     "8013010", // 虚卒•践踏者
     "1003010", // 银鬃尉官
+    "1013010", // 自动机兵•灰熊
     "1013020", // 自动机兵•齿狼
     "1023010", // 炽燃徘徊者
     "8003050", // 兴风者
     "2013020", // 金人勾魂使
+    "2023010", // 「药王秘传」炼形者
     "2023020", // 丰饶灵兽•长右
     "2012010", // 入魔机巧•灯昼龙鱼
     "2022040", // 丰饶灵兽•娄金
@@ -1682,6 +1887,9 @@ const VERIFIED_OFFICIAL_ENEMIES: [&str; 54] = [
     "8012020", // 虚卒•篡改者
     "8012030", // 虚卒•抹消者
     "8022030", // 蚀蛰虫
+    "8032010", // 基层员工•外勤
+    "8032020", // 基层员工•安保
+    "8033010", // 资深员工•组长
 ];
 
 pub fn supports_official_enemy(enemy_id: &str) -> bool {
@@ -3735,6 +3943,263 @@ fn build_verified_elite_kit(raw: &RawEnemy) -> Result<Option<EliteKitSpec>, Batt
                 actions_per_turn: 1,
                 summon_specs: Vec::new(),
                 passive: EnemyPassiveKind::None,
+                skills,
+            }))
+        }
+        // 1013010 自动机兵•灰熊: 2 actions/turn (drops to 1 on Charge->Annihilation turns).
+        // Turn 1: Skill01 (5x60% Phys Single, SP 10) + Skill05 (Summon 2x 1012020 Automaton Spider if <=3 enemies);
+        // Turn 2: Skill04 (50% AoE Taunt 2t) + Skill02 (Overload +50% DMG 1t, ends turn);
+        // Turn 3: Skill03 (2-hit 70%/30% of 400% Phys AoE, SP 20, ends turn). Break while Overloaded clears buff & resets AIFlag=4.
+        "1013010" => {
+            let s1 = find_skill("101301009")?; // 破坏指令 params=[3], spHit=10 (5 hits * 0.2)
+            let s2 = find_skill("101301003")?; // 过载指令 params=[0.5]
+            let s3 = find_skill("101301004")?; // 剿灭指令 params=[4], spHit=20 (0.7 / 0.3)
+            let s4 = find_skill("101301002")?; // 愤怒指令 params=[0.3, 2, 0.5]
+            let s5 = find_skill("101301001")?; // 爆裂指令 params=[]
+            let skills = vec![
+                EnemySkillPlan {
+                    id: s1.id.clone(),
+                    action: EnemySkillAction::RepeatedSingleAttack {
+                        element: Element::Physical,
+                        hit_count: 5,
+                        per_hit_multiplier_bp: param_bp(s1, 0)? / 5,
+                        per_hit_sp_milli: sp_milli(s1)? / 5,
+                        on_hit: None,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s2.id.clone(),
+                    action: EnemySkillAction::GrizzlyOverload {
+                        damage_bonus_bp: param_bp(s2, 0)?,
+                        turns: 1,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s3.id.clone(),
+                    action: EnemySkillAction::SplitAllAttack {
+                        element: Element::Physical,
+                        hit_count: 2,
+                        per_hit_split_bp: 7_000,
+                        final_hit_split_bp: 3_000,
+                        multiplier_bp: param_bp(s3, 0)?,
+                        sp_hit_milli: sp_milli(s3)?,
+                        end_turn: true,
+                        clear_enhanced_after: false,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s4.id.clone(),
+                    action: EnemySkillAction::AllTaunt {
+                        base_chance_bp: param_bp(s4, 2)?,
+                        turns: param_turns(s4, 1)?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s5.id.clone(),
+                    action: EnemySkillAction::GrizzlySummon { count: 2 },
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::AutomatonGrizzly),
+                actions_per_turn: 2,
+                summon_specs: vec!["1012020".into(), "1012020".into()],
+                passive: EnemyPassiveKind::None,
+                skills,
+            }))
+        }
+        // 2023010 「药王秘传」炼形者: 2 actions/turn; Action 1 always Skill01 (350% Thunder Single, SP 15);
+        // Action 2 cycles Skill04 (10% Max HP cost, summon 2x 2022010 Mara-Struck Soldier, enter Draining Hit 采气) ->
+        // Skill03 (8-hit 7x10%+30% of 500% Thunder Single, SP 20) -> Skill02 (300%/300% Thunder Blast, SP 10/10) ->
+        // Skill03 -> Skill04 -> loops Skill02 <-> Skill03. While Draining Hit is active, heals 2.5% Max HP per hit dealt;
+        // clears automatically once no living teammate still holds Rebirth.
+        "2023010" => {
+            let s1 = find_skill("202301001")?; // 震击 params=[3.5], spHit=15
+            let s2 = find_skill("202301002")?; // 霆罚 params=[3], spHit=10
+            let s3 = find_skill("202301003")?; // 劫雷 params=[5], spHit=20 (7x0.1 + 0.3)
+            let s4 = find_skill("202301004")?; // 召遣 params=[0.1]
+            let sp = find_skill("202301005")?; // 采气 params=[0.025]
+            let s2_mult = param_bp(s2, 0)?;
+            let s2_sp = sp_milli(s2)?;
+            let skills = vec![
+                EnemySkillPlan {
+                    id: s1.id.clone(),
+                    action: EnemySkillAction::SingleAttack {
+                        element: Element::Thunder,
+                        multiplier_bp: param_bp(s1, 0)?,
+                        sp_hit_milli: sp_milli(s1)?,
+                        on_hit: None,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s2.id.clone(),
+                    action: EnemySkillAction::BlastAttack {
+                        element: Element::Thunder,
+                        main_multiplier_bp: s2_mult,
+                        adjacent_multiplier_bp: s2_mult,
+                        sp_hit_milli: s2_sp,
+                        adjacent_sp_hit_milli: s2_sp,
+                        on_hit: None,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s3.id.clone(),
+                    action: EnemySkillAction::SplitSingleTailAttack {
+                        element: Element::Thunder,
+                        hit_count: 8,
+                        per_hit_split_bp: 1_000,
+                        final_hit_split_bp: 3_000,
+                        multiplier_bp: param_bp(s3, 0)?,
+                        sp_hit_milli: sp_milli(s3)?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s4.id.clone(),
+                    action: EnemySkillAction::ShapeShifterSummon {
+                        self_hp_cost_bp: param_bp(s4, 0)?,
+                        count: 2,
+                    },
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::DisciplesShapeShifter),
+                actions_per_turn: 2,
+                summon_specs: vec!["2022010".into(), "2022010".into()],
+                passive: EnemyPassiveKind::DrainingHit {
+                    heal_per_hit_max_hp_bp: param_bp(sp, 0)?,
+                },
+                skills,
+            }))
+        }
+        // 8032010 基层员工•外勤: Skill01 Physical Single 280% (SP 10); Passive 提升业绩 (Performance Point, max 1, +50% DMG):
+        // gains 1 stack after attacking without a stack, consumes stack after boosted attack; transfers to attacker on Break/Defeat.
+        "8032010" => {
+            let s1 = find_skill("803201001")?; // 打卡 params=[2.8], spHit=10
+            let sp = find_skill("803201002")?; // 提升业绩 params=[0.5]
+            let skills = vec![EnemySkillPlan {
+                id: s1.id.clone(),
+                action: EnemySkillAction::SingleAttack {
+                    element: Element::Physical,
+                    multiplier_bp: param_bp(s1, 0)?,
+                    sp_hit_milli: sp_milli(s1)?,
+                    on_hit: None,
+                },
+            }];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Sequence(vec![0]),
+                actions_per_turn: 1,
+                summon_specs: Vec::new(),
+                passive: EnemyPassiveKind::PerformancePoint {
+                    damage_per_stack_bp: param_bp(sp, 0)?,
+                    max_stacks: 1,
+                },
+                skills,
+            }))
+        }
+        // 8032020 基层员工•安保: Skill01 Physical Blast 200%/160% (SP 10/10); Passive 提升业绩 (Performance Point, max 1, +50% DMG).
+        "8032020" => {
+            let s1 = find_skill("803202001")?; // 申诉 params=[2, 1.6], spHit=10
+            let sp = find_skill("803202002")?; // 提升业绩 params=[0.5]
+            let s1_sp = sp_milli(s1)?;
+            let skills = vec![EnemySkillPlan {
+                id: s1.id.clone(),
+                action: EnemySkillAction::BlastAttack {
+                    element: Element::Physical,
+                    main_multiplier_bp: param_bp(s1, 0)?,
+                    adjacent_multiplier_bp: param_bp(s1, 1)?,
+                    sp_hit_milli: s1_sp,
+                    adjacent_sp_hit_milli: s1_sp,
+                    on_hit: None,
+                },
+            }];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Sequence(vec![0]),
+                actions_per_turn: 1,
+                summon_specs: Vec::new(),
+                passive: EnemyPassiveKind::PerformancePoint {
+                    damage_per_stack_bp: param_bp(sp, 0)?,
+                    max_stacks: 1,
+                },
+                skills,
+            }))
+        }
+        // 8033010 资深员工•组长: 2 actions/turn; Skill01 (320% Phys Single, SP 10), Skill02 (Charge 培训中…),
+        // Skill03 (8x12.5% of 360% Phys AoE, SP 20), Skill04 (720度考核 absorbs PP from all IPC grunts, up to 3 stacks),
+        // Skill05 (团建 summons up to 3 IPC grunts: 8032010@0.5AV + 8032020@1.0AV + 50/50 3rd, and grants 1 PP to all IPC grunts),
+        // Skill06 (3-hit 30%/30%/40% of 380% Phys Single, SP 15). Break resets AI (<=5 -> 9, >5 -> 10) & transfers all PP.
+        "8033010" => {
+            let s1 = find_skill("803301001")?; // 处分 params=[3.2], spHit=10
+            let s2 = find_skill("803301003")?; // 培训中… params=[]
+            let s3 = find_skill("803301004")?; // 企业文化冲击 params=[3.6], spHit=20 (8x0.125)
+            let s4 = find_skill("803301005")?; // 720度考核 params=[]
+            let s5 = find_skill("803301006")?; // 团建 params=[1, 0.5]
+            let s6 = find_skill("803301002")?; // 降本增效 params=[3.8], spHit=15 (0.3/0.3/0.4)
+            let sp = find_skill("803301007")?; // 提升业绩 params=[0.5]
+            let pp_dmg_bp = param_bp(sp, 0)?;
+            let skills = vec![
+                EnemySkillPlan {
+                    id: s1.id.clone(),
+                    action: EnemySkillAction::SingleAttack {
+                        element: Element::Physical,
+                        multiplier_bp: param_bp(s1, 0)?,
+                        sp_hit_milli: sp_milli(s1)?,
+                        on_hit: None,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s2.id.clone(),
+                    action: EnemySkillAction::ChargeSkill,
+                },
+                EnemySkillPlan {
+                    id: s3.id.clone(),
+                    action: EnemySkillAction::SplitAllAttack {
+                        element: Element::Physical,
+                        hit_count: 8,
+                        per_hit_split_bp: 1_250,
+                        final_hit_split_bp: 1_250,
+                        multiplier_bp: param_bp(s3, 0)?,
+                        sp_hit_milli: sp_milli(s3)?,
+                        end_turn: false,
+                        clear_enhanced_after: true,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s4.id.clone(),
+                    action: EnemySkillAction::TeamLeaderAppraisal,
+                },
+                EnemySkillPlan {
+                    id: s5.id.clone(),
+                    action: EnemySkillAction::TeamLeaderSummon {
+                        grunt_a_delay_bp: param_bp(s5, 1)?,
+                        grunt_b_delay_bp: param_bp(s5, 0)?,
+                        damage_per_stack_bp: pp_dmg_bp,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s6.id.clone(),
+                    action: EnemySkillAction::SplitSingleAttack {
+                        element: Element::Physical,
+                        splits_bp: [3_000, 3_000, 4_000],
+                        multiplier_bp: param_bp(s6, 0)?,
+                        sp_hit_milli: sp_milli(s6)?,
+                        clear_enhanced_after: false,
+                        set_overheat_after: false,
+                        on_final_hit: None,
+                    },
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::SeniorStaffTeamLeader),
+                actions_per_turn: 2,
+                summon_specs: vec![
+                    "8032010".into(),
+                    "8032020".into(),
+                    "8032010".into(),
+                    "8032020".into(),
+                ],
+                passive: EnemyPassiveKind::PerformancePoint {
+                    damage_per_stack_bp: pp_dmg_bp,
+                    max_stacks: 3,
+                },
                 skills,
             }))
         }

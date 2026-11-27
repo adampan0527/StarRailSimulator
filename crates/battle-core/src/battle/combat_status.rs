@@ -260,7 +260,8 @@ impl Battle<'_> {
         turns: u32,
     ) -> bool {
         if self.units[target].hp == 0
-            || (kind.is_control() && self.resists_enemy_control(source, target))
+            || ((kind.is_control() || kind == DebuffKind::Taunt)
+                && self.resists_enemy_control(source, target))
             || self.resists_debuff(target)
         {
             return false;
@@ -641,6 +642,9 @@ impl Battle<'_> {
                 Some(target),
             );
             self.emit(EventKind::StatusCleared, Some(actor), Some(target));
+            if matches!(buff, super::enemy::EnemyBuffKind::Rebirth) {
+                self.refresh_shape_shifter_draining_hit();
+            }
             return true;
         }
         if self.units[target].enemy_state.enhanced_damage_bonus_bp > 0 {
@@ -655,6 +659,23 @@ impl Battle<'_> {
             return true;
         }
         false
+    }
+
+    pub(super) fn taunted_enemy_source(&self, unit: usize) -> Option<usize> {
+        let enemies = self.enemies();
+        self.units[unit].debuffs.iter().find_map(|status| {
+            (status.kind == DebuffKind::Taunt
+                && enemies.contains(&status.source)
+                && self.is_targetable(status.source))
+            .then_some(status.source)
+        })
+    }
+
+    pub(super) fn clear_taunt_from(&mut self, source: usize) {
+        let targets: Vec<_> = self.party_units().collect();
+        for target in targets {
+            self.remove_debuff(source, target, DebuffKind::Taunt);
+        }
     }
 
     pub(super) fn has_thunderwoe_mark(&self, target: usize) -> bool {
