@@ -2,6 +2,13 @@ use crate::{Action, DamageKind, EventKind, StatusKind, fixture::Element};
 
 use super::{Battle, resolve::gauge_for};
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum EdictRule {
+    AttackCaster,
+    Basic,
+    Skill,
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum DebuffKind {
     Slow,
@@ -49,6 +56,10 @@ pub(super) enum DebuffKind {
     },
     Reverberation,
     StrongReverberation,
+    Edict(EdictRule),
+    PranaSiphon,
+    Terrified,
+    Fear,
 }
 
 impl DebuffKind {
@@ -58,6 +69,7 @@ impl DebuffKind {
             Self::BreakImprisonment
                 | Self::SkillImprisonment
                 | Self::StrongReverberation
+                | Self::Fear
                 | Self::Sublimation {
                     blocks_action: true
                 }
@@ -107,6 +119,10 @@ impl DebuffKind {
             Self::Sublimation { .. } => StatusKind::Sublimation,
             Self::Reverberation => StatusKind::Reverberation,
             Self::StrongReverberation => StatusKind::StrongReverberation,
+            Self::Edict(_) => StatusKind::Edict,
+            Self::PranaSiphon => StatusKind::PranaSiphon,
+            Self::Terrified => StatusKind::Terrified,
+            Self::Fear => StatusKind::Fear,
         }
     }
 
@@ -290,6 +306,7 @@ impl Battle<'_> {
                             DebuffKind::ImplantedWeakness(_),
                             DebuffKind::ImplantedWeakness(_)
                         ) | (DebuffKind::Wilt { .. }, DebuffKind::Wilt { .. })
+                            | (DebuffKind::Edict(_), DebuffKind::Edict(_))
                     ))
         }) {
             *current = updated;
@@ -666,6 +683,178 @@ impl Battle<'_> {
         for source in sources {
             self.remove_debuff(source, target, DebuffKind::StrongReverberation);
         }
+    }
+
+    pub(super) fn has_skill_imprisonment_from(&self, source: usize, target: usize) -> bool {
+        self.units[target]
+            .debuffs
+            .iter()
+            .any(|status| status.source == source && status.kind == DebuffKind::SkillImprisonment)
+    }
+
+    pub(super) fn apply_edict(
+        &mut self,
+        source: usize,
+        target: usize,
+        rule: EdictRule,
+        turns: u32,
+    ) -> bool {
+        self.store_debuff(source, target, DebuffKind::Edict(rule), 0, Some(turns))
+    }
+
+    pub(super) fn clear_edicts_from(&mut self, source: usize) {
+        let targets: Vec<_> = self.party_units().collect();
+        for target in targets {
+            let matching: Vec<_> = self.units[target]
+                .debuffs
+                .iter()
+                .filter(|status| {
+                    status.source == source && matches!(status.kind, DebuffKind::Edict(_))
+                })
+                .map(|status| status.kind)
+                .collect();
+            for kind in matching {
+                self.remove_debuff(source, target, kind);
+            }
+        }
+    }
+
+    pub(super) fn has_active_edict_from(&self, source: usize) -> bool {
+        self.party_units().any(|unit| {
+            self.units[unit].hp > 0
+                && self.units[unit].debuffs.iter().any(|status| {
+                    status.source == source && matches!(status.kind, DebuffKind::Edict(_))
+                })
+        })
+    }
+
+    pub(super) fn consume_edict(&mut self, target: usize, source: usize, rule: EdictRule) -> bool {
+        let has = self.units[target]
+            .debuffs
+            .iter()
+            .any(|status| status.source == source && status.kind == DebuffKind::Edict(rule));
+        if has {
+            self.remove_debuff(source, target, DebuffKind::Edict(rule));
+        }
+        has
+    }
+
+    pub(super) fn active_edict_sources(&self, target: usize, rule: EdictRule) -> Vec<usize> {
+        self.units[target]
+            .debuffs
+            .iter()
+            .filter(|status| status.kind == DebuffKind::Edict(rule))
+            .map(|status| status.source)
+            .collect()
+    }
+
+    pub(super) fn apply_prana_siphon(
+        &mut self,
+        source: usize,
+        target: usize,
+        bp: u32,
+        turns: u32,
+    ) -> bool {
+        let applied = self.apply_debuff(source, target, DebuffKind::PranaSiphon, bp, turns);
+        if applied {
+            let new_max = self.effective_max_hp(target);
+            if self.units[target].hp > new_max {
+                self.units[target].hp = new_max;
+            }
+        }
+        applied
+    }
+
+    pub(super) fn prana_siphon_reduction_bp(&self, target: usize) -> u32 {
+        self.units[target]
+            .debuffs
+            .iter()
+            .filter(|status| status.kind == DebuffKind::PranaSiphon)
+            .map(|status| status.bp)
+            .fold(0, u32::saturating_add)
+    }
+
+    pub(super) fn apply_terrified(&mut self, source: usize, target: usize) -> bool {
+        if self.has_terrified_or_fear(target) {
+            return false;
+        }
+        self.store_debuff(source, target, DebuffKind::Terrified, 2, None)
+    }
+
+    pub(super) fn clear_terrified_from(&mut self, source: usize) {
+        let targets: Vec<_> = self.party_units().collect();
+        for target in targets {
+            self.remove_debuff(source, target, DebuffKind::Terrified);
+        }
+    }
+
+    pub(super) fn cleanse_terrified_on_attack(&mut self, attacker: usize, attacked: &[usize]) {
+        let sources: Vec<_> = self.units[attacker]
+            .debuffs
+            .iter()
+            .filter(|status| {
+                status.kind == DebuffKind::Terrified && attacked.contains(&status.source)
+            })
+            .map(|status| status.source)
+            .collect();
+        for source in sources {
+            self.remove_debuff(source, attacker, DebuffKind::Terrified);
+        }
+    }
+
+    pub(super) fn has_terrified_or_fear(&self, target: usize) -> bool {
+        self.units[target]
+            .debuffs
+            .iter()
+            .any(|status| matches!(status.kind, DebuffKind::Terrified | DebuffKind::Fear))
+    }
+
+    pub(super) fn process_ally_fear_turn_start(&mut self, target: usize) -> bool {
+        // 1. Existing Fear: expires at the start of the next turn after skipping 1 turn.
+        let mut active_fear_pending_skip = false;
+        let mut expired_fear_sources = Vec::new();
+        for status in &mut self.units[target].debuffs {
+            if status.kind == DebuffKind::Fear {
+                if status.bp > 0 {
+                    status.bp = 0;
+                    active_fear_pending_skip = true;
+                } else {
+                    expired_fear_sources.push(status.source);
+                }
+            }
+        }
+        if active_fear_pending_skip {
+            self.reset_gauge(target);
+            return true;
+        }
+        for source in expired_fear_sources {
+            self.remove_debuff(source, target, DebuffKind::Fear);
+        }
+
+        // 2. Terrified countdown (2 -> 1 on Turn 1; escalates to Fear on Turn 2 start).
+        let mut escalating_sources = Vec::new();
+        for status in &mut self.units[target].debuffs {
+            if status.kind == DebuffKind::Terrified {
+                if status.bp <= 1 {
+                    escalating_sources.push(status.source);
+                } else {
+                    status.bp -= 1;
+                }
+            }
+        }
+        let mut skipped = false;
+        for source in escalating_sources {
+            self.remove_debuff(source, target, DebuffKind::Terrified);
+            // bp = 0 marks that this turn is being skipped now while Fear remains until next turn start.
+            // turns = 2 keeps Fear alive past finish_turn of this skipped turn while remaining dispellable.
+            if self.apply_debuff(source, target, DebuffKind::Fear, 0, 2) {
+                skipped = true;
+            }
+        }
+        if skipped {
+            self.reset_gauge(target);
+        }
+        skipped
     }
 
     pub(super) fn expire_debuffs(&mut self, target: usize) {

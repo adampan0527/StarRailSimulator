@@ -84,7 +84,7 @@ impl SummonTurn {
     }
 }
 
-// Equal AV and advance priority preserve unit, summon, countdown, and Aha order.
+// Equal AV and advance priority preserve unit, summon, countdown, enemy countdown, and Aha order.
 #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
 enum TurnSlot {
     Unit(usize),
@@ -723,6 +723,9 @@ impl<'a> Battle<'a> {
         self.finish_debuff_action(actor, parent_debuff_targets);
         self.resolve_follow_ups();
         self.notify_ally_action_finished(actor, command.action);
+        if self.is_party_unit(actor) {
+            self.trigger_enemy_action_edicts(actor, command.action);
+        }
         self.units[actor].active_attack_bonus_bp = 0;
         self.units[actor].active_penetration_bp = 0;
         self.action = None;
@@ -1435,6 +1438,7 @@ impl<'a> Battle<'a> {
                 }
                 TurnSlot::EnemyCountdown => {
                     self.end_enemy_moon_rage();
+                    self.resolve_moon_rage_countdown_end();
                     self.resolve_wave_or_end();
                     continue;
                 }
@@ -1492,7 +1496,10 @@ impl<'a> Battle<'a> {
                         continue;
                     }
                     self.notify_ally_turn_opening(actor, false);
-                    if self.thaw(actor) || self.consume_strong_reverberation(actor) {
+                    if self.thaw(actor)
+                        || self.consume_strong_reverberation(actor)
+                        || self.process_ally_fear_turn_start(actor)
+                    {
                         self.finish_turn(actor);
                         self.resolve_wave_or_end();
                         continue;
@@ -1552,6 +1559,7 @@ impl<'a> Battle<'a> {
                 }
                 self.set_toughness(actor, actor, kit.max_toughness());
                 self.on_enemy_toughness_recovered(actor);
+                self.on_enemy_break_recovered(actor);
             }
             self.reset_gauge(actor);
             if sublimation_blocks_action {
