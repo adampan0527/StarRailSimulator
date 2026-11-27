@@ -61,6 +61,15 @@ pub(super) enum DebuffKind {
     Terrified,
     Fear,
     ThunderwoeMark,
+    TeamTargetLock,
+    DetonateMark {
+        charges: u8,
+    },
+    SwarmVulnerability {
+        per_stack_bp: u32,
+        max_stacks: u8,
+        stacks: u8,
+    },
 }
 
 impl DebuffKind {
@@ -128,7 +137,10 @@ impl DebuffKind {
             Self::PranaSiphon => StatusKind::PranaSiphon,
             Self::Terrified => StatusKind::Terrified,
             Self::Fear => StatusKind::Fear,
-            Self::ThunderwoeMark => StatusKind::TargetLock,
+            Self::ThunderwoeMark | Self::TeamTargetLock | Self::DetonateMark { .. } => {
+                StatusKind::TargetLock
+            }
+            Self::SwarmVulnerability { .. } => StatusKind::Vulnerability,
         }
     }
 
@@ -313,6 +325,10 @@ impl Battle<'_> {
                             DebuffKind::ImplantedWeakness(_)
                         ) | (DebuffKind::Wilt { .. }, DebuffKind::Wilt { .. })
                             | (DebuffKind::Edict(_), DebuffKind::Edict(_))
+                            | (
+                                DebuffKind::DetonateMark { .. },
+                                DebuffKind::DetonateMark { .. }
+                            )
                     ))
         }) {
             *current = updated;
@@ -478,7 +494,11 @@ impl Battle<'_> {
             .filter_map(|owner| self.mechanics(owner).map(|rules| (owner, rules)))
             .map(|(owner, rules)| rules.additional_debuff_count(self, owner, target))
             .sum::<usize>();
-        state.debuffs.len()
+        state
+            .debuffs
+            .iter()
+            .filter(|status| !matches!(status.kind, DebuffKind::TeamTargetLock))
+            .count()
             + usize::from(state.magnitude(StatusKind::Vulnerability) > 0)
             + usize::from(self.is_frozen(target))
             + state.shocks.len()
@@ -623,6 +643,17 @@ impl Battle<'_> {
             self.emit(EventKind::StatusCleared, Some(actor), Some(target));
             return true;
         }
+        if self.units[target].enemy_state.enhanced_damage_bonus_bp > 0 {
+            self.units[target].enemy_state.enhanced_damage_bonus_bp = 0;
+            self.units[target].enemy_state.enhanced_state = false;
+            self.emit(
+                EventKind::StatusExpired(StatusKind::EnemyEnhanced),
+                Some(target),
+                Some(target),
+            );
+            self.emit(EventKind::StatusCleared, Some(actor), Some(target));
+            return true;
+        }
         false
     }
 
@@ -651,6 +682,113 @@ impl Battle<'_> {
         }
     }
 
+    pub(super) fn apply_team_target_lock(
+        &mut self,
+        source: usize,
+        target: usize,
+        vulnerability_bp: u32,
+    ) -> bool {
+        self.store_debuff(
+            source,
+            target,
+            DebuffKind::TeamTargetLock,
+            vulnerability_bp,
+            None,
+        )
+    }
+
+    pub(super) fn clear_team_target_lock_from(&mut self, source: usize, target: Option<usize>) {
+        let targets: Vec<_> = match target {
+            Some(unit) => vec![unit],
+            None => self.party_units().collect(),
+        };
+        for unit in targets {
+            self.remove_debuff(source, unit, DebuffKind::TeamTargetLock);
+        }
+    }
+
+    pub(super) fn team_locked_ally(&self) -> Option<usize> {
+        self.party_units().find(|&unit| {
+            self.can_enemy_target(unit)
+                && self.units[unit]
+                    .debuffs
+                    .iter()
+                    .any(|status| status.kind == DebuffKind::TeamTargetLock)
+        })
+    }
+
+    pub(super) fn apply_detonate_mark(
+        &mut self,
+        source: usize,
+        target: usize,
+        multiplier_bp: u32,
+        charges: u8,
+        turns: u32,
+    ) -> bool {
+        self.apply_debuff(
+            source,
+            target,
+            DebuffKind::DetonateMark { charges },
+            multiplier_bp,
+            turns,
+        )
+    }
+
+    pub(super) fn apply_swarm_vulnerability(
+        &mut self,
+        source: usize,
+        target: usize,
+        per_stack_bp: u32,
+        max_stacks: u8,
+        turns: u32,
+    ) -> bool {
+        if self.immune_to_debuffs(target) || self.units[target].hp == 0 {
+            return false;
+        }
+        let expires = self.units[target].normal_turns.saturating_add(turns);
+        if let Some(existing) = self.units[target]
+            .debuffs
+            .iter_mut()
+            .find(|status| matches!(status.kind, DebuffKind::SwarmVulnerability { .. }))
+        {
+            if let DebuffKind::SwarmVulnerability {
+                per_stack_bp: existing_per_stack,
+                max_stacks: existing_max,
+                stacks,
+            } = &mut existing.kind
+            {
+                let cap = (*existing_max).max(max_stacks);
+                *existing_max = cap;
+                *existing_per_stack = per_stack_bp;
+                *stacks = stacks.saturating_add(1).min(cap);
+                existing.bp = u32::from(*stacks).saturating_mul(per_stack_bp);
+                existing.source = source;
+                existing.expires_after_turn = Some(expires);
+            }
+        } else {
+            self.units[target].debuffs.push(Debuff {
+                source,
+                kind: DebuffKind::SwarmVulnerability {
+                    per_stack_bp,
+                    max_stacks,
+                    stacks: 1,
+                },
+                bp: per_stack_bp,
+                expires_after_turn: Some(expires),
+            });
+        }
+        self.record_enemy_debuff(target);
+        self.emit(
+            EventKind::StatusApplied(StatusKind::Vulnerability),
+            Some(source),
+            Some(target),
+        );
+        true
+    }
+
+    pub(super) fn has_entanglement(&self, target: usize) -> bool {
+        self.units[target].entanglement.is_some()
+    }
     pub(super) fn expire_sublimation(&mut self, target: usize) -> bool {
         // Sublimation expires before the enemy's turn-opening effects.
         let mut blocks_action = false;

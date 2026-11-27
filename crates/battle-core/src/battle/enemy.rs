@@ -63,6 +63,7 @@ pub(super) struct EnemyRuntimeState {
     pub ai_phase: u8,
     pub ai_flag: u8,
     pub attack_bonus_bp: u32,
+    pub enhanced_damage_bonus_bp: u32,
     pub speed_bonus_micros: u64,
     pub speed_ratio_bonus_bp: u32,
     pub damage_reduction_bp: u32,
@@ -136,7 +137,9 @@ impl EnemyRuntimeState {
     }
 
     pub fn total_damage_bonus_bp(&self) -> u32 {
-        u32::from(self.temp_damage_stacks).saturating_mul(self.temp_damage_per_stack_bp)
+        self.enhanced_damage_bonus_bp.saturating_add(
+            u32::from(self.temp_damage_stacks).saturating_mul(self.temp_damage_per_stack_bp),
+        )
     }
 
     pub fn add_temp_attack_stack(
@@ -172,6 +175,7 @@ pub(super) enum EnemyTurnFlow {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct EnemySelectContext {
     pub living_teammates: usize,
+    pub living_allies: usize,
     pub has_more_actions: bool,
     pub skill_points: u8,
     pub has_active_edict: bool,
@@ -179,6 +183,7 @@ pub(super) struct EnemySelectContext {
     pub has_vagrant_inspire_target: bool,
     pub has_unsupported_teammate: bool,
     pub has_unmarked_party_target: bool,
+    pub any_ally_team_locked: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -274,6 +279,14 @@ pub(super) enum EnemyPassiveKind {
         break_delay_bp: u16,
     },
     DotChargeMonitor,
+    DeathrattleStingBurst {
+        element: Element,
+        caster_max_hp_ratio_bp: u32,
+        toughness: u16,
+        vuln_per_stack_bp: u32,
+        vuln_max_stacks: u8,
+        vuln_turns: u32,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -348,6 +361,12 @@ pub(super) enum EnemyOnHit {
     },
     Terrified {
         base_chance_bp: u32,
+    },
+    DetonateMark {
+        base_chance_bp: u32,
+        multiplier_bp: u32,
+        charges: u8,
+        turns: u32,
     },
 }
 
@@ -628,6 +647,46 @@ pub(super) enum EnemySkillAction {
         post_dot: Option<(EnemyDotSpec, u8)>,
     },
     InflictAlchemistMark,
+    BlastAttackGainEnhancedDamage {
+        element: Element,
+        main_multiplier_bp: u32,
+        adjacent_multiplier_bp: u32,
+        sp_hit_milli: u32,
+        adjacent_sp_hit_milli: u32,
+        damage_bonus_bp: u32,
+    },
+    SplitSingleAttack {
+        element: Element,
+        splits_bp: [u16; 3],
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+        clear_enhanced_after: bool,
+        set_overheat_after: bool,
+        on_final_hit: Option<EnemyOnHit>,
+    },
+    SplitBlastAttack {
+        element: Element,
+        splits_bp: [u16; 4],
+        main_multiplier_bp: u32,
+        adjacent_multiplier_bp: u32,
+        sp_hit_milli: u32,
+        adjacent_sp_hit_milli: u32,
+    },
+    LockTeamTarget {
+        vulnerability_bp: u32,
+    },
+    ClearTeamLockAndSingleAttack {
+        element: Element,
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+    },
+    ClearOverheat,
+    StingHornAttack {
+        element: Element,
+        hit_count: u8,
+        total_multiplier_bp: u32,
+        total_sp_hit_milli: u32,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -655,6 +714,9 @@ pub(super) enum EliteAiKind {
     MaraStruckSoldier,
     InternalAlchemist,
     MaraStruckWarden,
+    ImaginaryWeaver,
+    VoidrangerDistorter,
+    VoidrangerEliminator,
 }
 
 #[derive(Clone, Debug)]
@@ -690,6 +752,7 @@ pub(super) struct OfficialEnemyKit {
     pub initial_delay_ratio_bp: u32,
     pub actions_per_turn: u8,
     pub starts_dormant: bool,
+    pub prefers_team_target_lock: bool,
     pub summon_specs: Vec<String>,
     pub passive: EnemyPassiveKind,
     pub debuff_resist_bp: Vec<(String, u32)>,
@@ -749,6 +812,7 @@ impl OfficialEnemyKit {
             ai_phase: initial_phase,
             ai_flag: 1,
             attack_bonus_bp: 0,
+            enhanced_damage_bonus_bp: 0,
             speed_bonus_micros: 0,
             speed_ratio_bonus_bp: 0,
             damage_reduction_bp: initial_damage_reduction_bp,
@@ -1422,6 +1486,37 @@ fn select_elite_skill(
                 Some(0) // Skill01 锯恶•斫
             }
         }
+        // 8002010 虚数织叶者: AIFlag 1 -> Skill03 (set 2); AIFlag 2 -> set 1, if 后手 -> Skill02 else Skill01
+        EliteAiKind::ImaginaryWeaver => match state.ai_flag {
+            1 => {
+                state.ai_flag = 2;
+                Some(2) // Skill03 颂歌震荡 (Blast + 后手 +100% DMG)
+            }
+            _ => {
+                state.ai_flag = 1;
+                if state.enhanced_state {
+                    Some(1) // Skill02 颂歌爆发 (3-hit boosted Single, clears 后手)
+                } else {
+                    Some(0) // Skill01 颂歌光束 (unboosted fallback)
+                }
+            }
+        },
+        // 8012020 虚卒•篡改者: Lock team target iff teammates>=1 && living_allies>1 && no ally locked; else Skill02
+        EliteAiKind::VoidrangerDistorter => {
+            if ctx.living_teammates >= 1 && ctx.living_allies > 1 && !ctx.any_ally_team_locked {
+                Some(0) // Skill01 虚无命意 (team TargetLock + 10% Vulnerability)
+            } else {
+                Some(1) // Skill02 无影虚击 (500% Quantum Single, clears own lock)
+            }
+        }
+        // 8012030 虚卒•抹消者: Overheated (aux_flag) -> Skill02 (clear Overheat); else Skill01 (sets Overheat)
+        EliteAiKind::VoidrangerEliminator => {
+            if state.aux_flag {
+                Some(1) // Skill02 热障阻塞 (clears Overheat)
+            } else {
+                Some(0) // Skill01 虚灼炮攻 (3-hit 400% Imaginary + DetonateMark + Overheat)
+            }
+        }
     }
 }
 
@@ -1528,10 +1623,11 @@ fn catalog() -> Result<&'static EnemyCatalog, BattleError> {
 
 /// Verified 4.7.0 enemies (16 pure zero-passive `sequence_only` units + Batches 1–3 & 5 of 17
 /// representative Space Station / Jarilo-VI / Xianzhou Luofu / Penacony Elites + Batch 4 of 7
-/// Xianzhou / Penacony passive-hook regular units + Batch 7 of 7 Jarilo-VI & Xianzhou Luofu
-/// regular units) whose AI state machines, skill multipliers, hit splits, passive hooks, and
-/// secondary effects have been verified against `ConfigAI`, `ConfigCharacter`, and `ConfigAbility`.
-const VERIFIED_OFFICIAL_ENEMIES: [&str; 47] = [
+/// Xianzhou / Penacony passive-hook regular units + Batch 6 of 7 Space Station「黑塔」regular
+/// units + Batch 7 of 7 Jarilo-VI & Xianzhou Luofu regular units) whose AI state machines, skill
+/// multipliers, hit splits, passive hooks, and secondary effects have been verified against
+/// `ConfigAI`, `ConfigCharacter`, and `ConfigAbility`.
+const VERIFIED_OFFICIAL_ENEMIES: [&str; 54] = [
     "8001010", // 炎华造物
     "8001020", // 霜晶造物
     "1002040", // 银鬃近卫
@@ -1579,6 +1675,13 @@ const VERIFIED_OFFICIAL_ENEMIES: [&str; 47] = [
     "2022010", // 魔阴身士卒
     "2022020", // 「药王秘传」内丹士
     "2022110", // 魔阴武弁
+    "8002010", // 虚数织叶者
+    "8011010", // 重子
+    "8011020", // 反重子
+    "8012010", // 虚卒•掠夺者
+    "8012020", // 虚卒•篡改者
+    "8012030", // 虚卒•抹消者
+    "8022030", // 蚀蛰虫
 ];
 
 pub fn supports_official_enemy(enemy_id: &str) -> bool {
@@ -1750,6 +1853,10 @@ fn build_verified_kit(
             ratio_to_bp(entry.value, "debuffResist", &raw.id)?,
         ));
     }
+    let prefers_team_target_lock = matches!(
+        raw.id.as_str(),
+        "8011010" | "8011020" | "8012010" | "8012020" | "8012030"
+    );
     if let Some(elite) = build_verified_elite_kit(raw)? {
         return Ok(OfficialEnemyKit {
             enemy_id: raw.id.clone(),
@@ -1758,6 +1865,7 @@ fn build_verified_kit(
             initial_delay_ratio_bp: stats.initial_delay_ratio_bp,
             actions_per_turn: elite.actions_per_turn,
             starts_dormant: false,
+            prefers_team_target_lock,
             summon_specs: elite.summon_specs,
             passive: elite.passive,
             debuff_resist_bp,
@@ -1800,6 +1908,7 @@ fn build_verified_kit(
         initial_delay_ratio_bp: stats.initial_delay_ratio_bp,
         actions_per_turn: 1,
         starts_dormant: false,
+        prefers_team_target_lock,
         summon_specs: Vec::new(),
         passive: EnemyPassiveKind::None,
         debuff_resist_bp,
@@ -3457,6 +3566,218 @@ fn build_verified_elite_kit(raw: &RawEnemy) -> Result<Option<EliteKitSpec>, Batt
                 skills,
             }))
         }
+        // 8002010 虚数织叶者: Turn 1 Skill03 Imaginary Blast 250%/250% (SP 10/10) + 后手 (+100% DMG, dispellable, removed on break);
+        // Turn 2 Skill02 3-hit (30%/30%/40% of 250%, SP 15) if 后手 active (consumes 后手) else Skill01 250% (SP 15).
+        // Passive 800201004 虚数护甲 has params=[0] and only attaches visual effect in 4.7.0 ConfigAbility.
+        "8002010" => {
+            let s1 = find_skill("800201001")?; // 颂歌光束 params=[2.5], spHit=15
+            let s2 = find_skill("800201002")?; // 颂歌爆发 params=[2.5], spHit=15 (3 hits: 0.3/0.3/0.4)
+            let s3 = find_skill("800201003")?; // 颂歌震荡 params=[2.5, 1], spHit=10
+            let _sp = find_skill("800201004")?; // 虚数护甲 params=[0]
+            let s3_mult = param_bp(s3, 0)?;
+            let s3_sp = sp_milli(s3)?;
+            let skills = vec![
+                EnemySkillPlan {
+                    id: s1.id.clone(),
+                    action: EnemySkillAction::SingleAttack {
+                        element: Element::Imaginary,
+                        multiplier_bp: param_bp(s1, 0)?,
+                        sp_hit_milli: sp_milli(s1)?,
+                        on_hit: None,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s2.id.clone(),
+                    action: EnemySkillAction::SplitSingleAttack {
+                        element: Element::Imaginary,
+                        splits_bp: [3_000, 3_000, 4_000],
+                        multiplier_bp: param_bp(s2, 0)?,
+                        sp_hit_milli: sp_milli(s2)?,
+                        clear_enhanced_after: true,
+                        set_overheat_after: false,
+                        on_final_hit: None,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s3.id.clone(),
+                    action: EnemySkillAction::BlastAttackGainEnhancedDamage {
+                        element: Element::Imaginary,
+                        main_multiplier_bp: s3_mult,
+                        adjacent_multiplier_bp: s3_mult,
+                        sp_hit_milli: s3_sp,
+                        adjacent_sp_hit_milli: s3_sp,
+                        damage_bonus_bp: param_bp(s3, 1)?,
+                    },
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::ImaginaryWeaver),
+                actions_per_turn: 1,
+                summon_specs: Vec::new(),
+                passive: EnemyPassiveKind::None,
+                skills,
+            }))
+        }
+        // 8012010 虚卒•掠夺者: Alternates Skill01 (3-hit 25%/25%/50% of 250% Imaginary, SP 10, ICD 1/CD 1, w=0.1)
+        // and Skill02 (4-hit 20%/20%/20%/40% of 150% Imaginary Blast, SP 5, ICD 2/CD 2, w=0.2); prefers Distorter lock.
+        // Passive 801201003 only attaches visual EffectController in 4.7.0 ConfigAbility (PassiveSpeedUp is never added).
+        "8012010" => {
+            let s1 = find_skill("801201001")?; // 狩猎之刃 params=[2.5], spHit=10 (0.25/0.25/0.50)
+            let s2 = find_skill("801201002")?; // 涡旋跃袭 params=[1.5], spHit=5 (0.2/0.2/0.2/0.4 Blast)
+            let _sp = find_skill("801201003")?; // PassiveSkill01 (visual only in 4.7.0)
+            let s2_mult = param_bp(s2, 0)?;
+            let s2_sp = sp_milli(s2)?;
+            let skills = vec![
+                EnemySkillPlan {
+                    id: s1.id.clone(),
+                    action: EnemySkillAction::SplitSingleAttack {
+                        element: Element::Imaginary,
+                        splits_bp: [2_500, 2_500, 5_000],
+                        multiplier_bp: param_bp(s1, 0)?,
+                        sp_hit_milli: sp_milli(s1)?,
+                        clear_enhanced_after: false,
+                        set_overheat_after: false,
+                        on_final_hit: None,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s2.id.clone(),
+                    action: EnemySkillAction::SplitBlastAttack {
+                        element: Element::Imaginary,
+                        splits_bp: [2_000, 2_000, 2_000, 4_000],
+                        main_multiplier_bp: s2_mult,
+                        adjacent_multiplier_bp: s2_mult,
+                        sp_hit_milli: s2_sp,
+                        adjacent_sp_hit_milli: s2_sp,
+                    },
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::CooldownWeighted(vec![
+                    CooldownDecision {
+                        skill_index: 0,
+                        weight_bp: 1_000,
+                        initial_cd: 0,
+                        cd: 0,
+                    },
+                    CooldownDecision {
+                        skill_index: 1,
+                        weight_bp: 2_000,
+                        initial_cd: 1,
+                        cd: 1,
+                    },
+                ]),
+                actions_per_turn: 1,
+                summon_specs: Vec::new(),
+                passive: EnemyPassiveKind::None,
+                skills,
+            }))
+        }
+        // 8012020 虚卒•篡改者: Skill01 locks ally for enemy team + +10% Vulnerability (when teammates>=1, living_allies>1, none locked);
+        // Skill02 deals 500% Quantum Single (SP 15) and clears caster's TargetLock (also removed when caster dies).
+        "8012020" => {
+            let s1 = find_skill("801202001")?; // 虚无命意 params=[1, 0.1]
+            let s2 = find_skill("801202002")?; // 无影虚击 params=[5], spHit=15
+            let skills = vec![
+                EnemySkillPlan {
+                    id: s1.id.clone(),
+                    action: EnemySkillAction::LockTeamTarget {
+                        vulnerability_bp: param_bp(s1, 1)?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s2.id.clone(),
+                    action: EnemySkillAction::ClearTeamLockAndSingleAttack {
+                        element: Element::Quantum,
+                        multiplier_bp: param_bp(s2, 0)?,
+                        sp_hit_milli: sp_milli(s2)?,
+                    },
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::VoidrangerDistorter),
+                actions_per_turn: 1,
+                summon_specs: Vec::new(),
+                passive: EnemyPassiveKind::None,
+                skills,
+            }))
+        }
+        // 8012030 虚卒•抹消者: Skill01 3-hit (33%/33%/34% of 400% Imaginary, SP 15) applies 起爆 (75% ATK Imaginary Additional DMG,
+        // 2t, 4 charges, dispellable) and enters 超负荷 (Overheat); Skill02 clears 超负荷. Prefers Distorter lock.
+        "8012030" => {
+            let s1 = find_skill("801203001")?; // 虚灼炮攻 params=[4, 0.75, 0.4], spHit=15
+            let s2 = find_skill("801203002")?; // 热障阻塞 params=[]
+            let skills = vec![
+                EnemySkillPlan {
+                    id: s1.id.clone(),
+                    action: EnemySkillAction::SplitSingleAttack {
+                        element: Element::Imaginary,
+                        splits_bp: [3_300, 3_300, 3_400],
+                        multiplier_bp: param_bp(s1, 0)?,
+                        sp_hit_milli: sp_milli(s1)?,
+                        clear_enhanced_after: false,
+                        set_overheat_after: true,
+                        on_final_hit: Some(EnemyOnHit::DetonateMark {
+                            base_chance_bp: 10_000,
+                            multiplier_bp: param_bp(s1, 1)?,
+                            charges: 4,
+                            turns: 2,
+                        }),
+                    },
+                },
+                EnemySkillPlan {
+                    id: s2.id.clone(),
+                    action: EnemySkillAction::ClearOverheat,
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::VoidrangerEliminator),
+                actions_per_turn: 1,
+                summon_specs: Vec::new(),
+                passive: EnemyPassiveKind::None,
+                skills,
+            }))
+        }
+        // 8022030 蚀蛰虫: Skill01 2-hit (50%/50% of 320% Quantum, SP 10), prefers Entangled ally and adds +1 extra Entanglement stack;
+        // Deathrattle 蚀亡语 explodes on all enemy teammates for 60% Caster Max HP Quantum + 10 Quantum Toughness + stacking +10% Vulnerability (max 10, 3t).
+        "8022030" => {
+            let s1 = find_skill("802203001")?; // 角击 params=[3.2], spHit=10 (0.5/0.5)
+            let sp = find_skill("802203002")?; // 蚀亡语 params=[0.6, 1, 0.1, 3, 10, 30]
+            let stance_raw = sp.params.get(5).copied().ok_or_else(|| {
+                BattleError::InvalidInput(format!(
+                    "enemy {} skill {} missing param[5]",
+                    raw.id, sp.id
+                ))
+            })?;
+            let toughness = u16::try_from(scaled_u32(stance_raw / 3.0, "toughness", &raw.id)?)
+                .map_err(|_| {
+                    BattleError::InvalidInput(format!("enemy {} toughness overflow", raw.id))
+                })?;
+            let vuln_max_stacks = u8::try_from(param_turns(sp, 4)?).unwrap_or(10);
+            let skills = vec![EnemySkillPlan {
+                id: s1.id.clone(),
+                action: EnemySkillAction::StingHornAttack {
+                    element: Element::Quantum,
+                    hit_count: 2,
+                    total_multiplier_bp: param_bp(s1, 0)?,
+                    total_sp_hit_milli: sp_milli(s1)?,
+                },
+            }];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Sequence(vec![0]),
+                actions_per_turn: 1,
+                summon_specs: Vec::new(),
+                passive: EnemyPassiveKind::DeathrattleStingBurst {
+                    element: Element::Quantum,
+                    caster_max_hp_ratio_bp: param_bp(sp, 0)?,
+                    toughness,
+                    vuln_per_stack_bp: param_bp(sp, 2)?,
+                    vuln_max_stacks,
+                    vuln_turns: param_turns(sp, 3)?,
+                },
+                skills,
+            }))
+        }
         _ => Ok(None),
     }
 }
@@ -3672,6 +3993,20 @@ fn resolve_verified_skill(
                 delay_bp: param_u16_bp(1)?,
             }),
         }),
+        // 8011010 重子: Quantum Single 250%, SP 10 (prefers Distorter team target lock)
+        ("8011010", "801101001") => Ok(EnemySkillAction::SingleAttack {
+            element: Element::Quantum,
+            multiplier_bp: param_bp(0)?,
+            sp_hit_milli: sp_milli()?,
+            on_hit: None,
+        }),
+        // 8011020 反重子: Imaginary Single 250%, SP 10 (prefers Distorter team target lock)
+        ("8011020", "801102001") => Ok(EnemySkillAction::SingleAttack {
+            element: Element::Imaginary,
+            multiplier_bp: param_bp(0)?,
+            sp_hit_milli: sp_milli()?,
+            on_hit: None,
+        }),
         _ => Err(BattleError::UnsupportedData(format!(
             "enemy {enemy_id} skill {}",
             skill.id
@@ -3714,6 +4049,7 @@ mod tests {
             initial_delay_ratio_bp: 10_000,
             actions_per_turn: 1,
             starts_dormant: false,
+            prefers_team_target_lock: false,
             summon_specs: Vec::new(),
             passive: EnemyPassiveKind::None,
             debuff_resist_bp: Vec::new(),
@@ -3751,6 +4087,7 @@ mod tests {
         };
         let ctx = EnemySelectContext {
             living_teammates: 0,
+            living_allies: 4,
             has_more_actions: false,
             skill_points: 3,
             has_active_edict: false,
@@ -3758,6 +4095,7 @@ mod tests {
             has_vagrant_inspire_target: false,
             has_unsupported_teammate: false,
             has_unmarked_party_target: false,
+            any_ally_team_locked: false,
         };
         let mut rng = Rng::new(1);
         let mut state = kit.init_runtime_state();
@@ -3783,6 +4121,7 @@ mod tests {
             initial_delay_ratio_bp: 10_000,
             actions_per_turn: 1,
             starts_dormant: false,
+            prefers_team_target_lock: false,
             summon_specs: Vec::new(),
             passive: EnemyPassiveKind::None,
             debuff_resist_bp: vec![("STAT_DOT_Burn".into(), 10_000)],
@@ -3791,6 +4130,7 @@ mod tests {
         };
         let ctx = EnemySelectContext {
             living_teammates: 0,
+            living_allies: 4,
             has_more_actions: false,
             skill_points: 3,
             has_active_edict: false,
@@ -3798,6 +4138,7 @@ mod tests {
             has_vagrant_inspire_target: false,
             has_unsupported_teammate: false,
             has_unmarked_party_target: false,
+            any_ally_team_locked: false,
         };
         let mut rng = Rng::new(1);
         let mut state = kit.init_runtime_state();
