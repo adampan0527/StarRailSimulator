@@ -1139,6 +1139,12 @@ impl<'a> Battle<'a> {
             && self.enemies().contains(&unit)
             && element == crate::fixture::Element::Physical)
             || self.plan.units[unit].kit.matches_weakness(element)
+            || self.units[unit].enemy_state.vanity_crown.is_some_and(|_| {
+                matches!(
+                    element,
+                    crate::fixture::Element::Physical | crate::fixture::Element::Fire
+                )
+            })
             || self.units[unit]
                 .debuffs
                 .iter()
@@ -1219,6 +1225,16 @@ impl<'a> Battle<'a> {
         self.attack_damage = self.tracks_attack_damage.then_some(0);
         self.super_break_targets.clear();
         self.attack_index += 1;
+        for enemy in self.enemies() {
+            self.units[enemy].enemy_state.vanity_attack_damage = 0;
+            if matches!(
+                &self.plan.units[enemy].kit,
+                Kit::OfficialEnemy(kit)
+                    if matches!(kit.passive, enemy::EnemyPassiveKind::DeathrattleLuckyDraw { .. })
+            ) {
+                self.units[enemy].enemy_state.aux_counter = 0;
+            }
+        }
     }
 
     fn take_once_per_battle(&mut self, actor: usize) -> bool {
