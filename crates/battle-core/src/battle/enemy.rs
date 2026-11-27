@@ -53,6 +53,12 @@ pub(super) enum EnemyBuffKind {
     ValkyrieWrath,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct VanityCrownState {
+    pub heal_ratio_bp: u32,
+    pub break_vulnerability_bp: u32,
+}
+
 #[derive(Clone, Default)]
 pub(super) struct EnemyRuntimeState {
     pub sequence_cursor: usize,
@@ -90,6 +96,8 @@ pub(super) struct EnemyRuntimeState {
     pub dormant_summon: bool,
     pub summon_owner: Option<usize>,
     pub toughness_locked: bool,
+    pub vanity_crown: Option<VanityCrownState>,
+    pub vanity_attack_damage: u32,
 }
 
 impl EnemyRuntimeState {
@@ -187,6 +195,7 @@ pub(super) struct EnemySelectContext {
     pub has_unsupported_teammate: bool,
     pub has_unmarked_party_target: bool,
     pub any_ally_team_locked: bool,
+    pub has_vanity_possess_target: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -293,6 +302,12 @@ pub(super) enum EnemyPassiveKind {
     SanctionRate {
         speed_bonus_micros: u64,
     },
+    DomescreenChannelFlip,
+    DeathrattleLuckyDraw {
+        sp_gain: u8,
+        energy_milli: u32,
+    },
+    VanitySelfDestruct,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -463,6 +478,7 @@ pub(super) enum EnemySkillAction {
     SummonAllies {
         count: u8,
         grant_extra_action: bool,
+        inherit_current_hp: bool,
         delay_ratios_bp: [u32; 2],
     },
     DirewolfChainsaw {
@@ -765,6 +781,28 @@ pub(super) enum EnemySkillAction {
         vuln_bp: u32,
         heal_ratio_bp: u16,
     },
+    GrantSingleAllyEnergyRatio {
+        max_energy_ratio_bp: u32,
+    },
+    AllAttackDrainEnergyRatio {
+        element: Element,
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+        drain_max_energy_ratio_bp: u32,
+    },
+    DomescreenSwitchToFright,
+    WinderGoonChargeAlarm,
+    WinderGoonWakeUpAdvance,
+    WinderGoonPunch {
+        element: Element,
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+    },
+    PossessTeammateVanity {
+        heal_ratio_bp: u32,
+        break_vulnerability_bp: u32,
+    },
+    NoOp,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -799,6 +837,10 @@ pub(super) enum EliteAiKind {
     AurumatonGatekeeper,
     SweetGorilla,
     TomorrowInHarmoniousChords,
+    MrDomescreen,
+    WinderGoon,
+    InsatiableVanity,
+    WoodenLupus,
 }
 
 #[derive(Clone, Debug)]
@@ -829,6 +871,7 @@ pub(super) enum EnemyActionSelector {
 pub(super) struct OfficialEnemyKit {
     #[allow(dead_code)]
     pub enemy_id: String,
+    pub rank_tier: u8,
     pub max_toughness: u16,
     pub weakness: [bool; Element::COUNT],
     pub initial_delay_ratio_bp: u32,
@@ -862,6 +905,18 @@ impl OfficialEnemyKit {
         } else {
             1
         };
+        let initial_flag = match self.selector {
+            EnemyActionSelector::Elite(EliteAiKind::MrDomescreen) => 0,
+            EnemyActionSelector::Elite(EliteAiKind::WoodenLupus) => 2,
+            _ => 1,
+        };
+        let initial_extra_action_enabled = self.actions_per_turn >= 2
+            && !matches!(
+                self.selector,
+                EnemyActionSelector::Elite(
+                    EliteAiKind::WinderGoon | EliteAiKind::AurumatonGatekeeper
+                )
+            );
         let initial_damage_reduction_bp = match self.passive {
             EnemyPassiveKind::Safeguard {
                 damage_reduction_bp,
@@ -892,7 +947,7 @@ impl OfficialEnemyKit {
             skill_cooldowns,
             barrier_active: false,
             ai_phase: initial_phase,
-            ai_flag: 1,
+            ai_flag: initial_flag,
             attack_bonus_bp: 0,
             enhanced_damage_bonus_bp: 0,
             speed_bonus_micros: 0,
@@ -915,16 +970,14 @@ impl OfficialEnemyKit {
             deathrattle_triggered: false,
             revived_in_current_hit: false,
             last_hit_attack_index: 0,
-            extra_action_enabled: self.actions_per_turn >= 2
-                && !matches!(
-                    self.selector,
-                    EnemyActionSelector::Elite(EliteAiKind::AurumatonGatekeeper)
-                ),
+            extra_action_enabled: initial_extra_action_enabled,
             aux_counter: 0,
             aux_flag: false,
             dormant_summon: self.starts_dormant,
             summon_owner: None,
             toughness_locked: false,
+            vanity_crown: None,
+            vanity_attack_damage: 0,
         }
     }
 
@@ -1736,6 +1789,63 @@ fn select_elite_skill(
                 Some(0) // Skill01 光华射 (优先异梦目标)
             }
         },
+        // 3002010 惊梦剧团的圆幕先生: Fright (enhanced_state=false) -> Skill02 (惊吓播报);
+        // Surprise (enhanced_state=true): ai_flag != 1 -> Skill01 (惊喜综艺, sets ai_flag=1); ai_flag == 1 -> Skill03 (频道切换 -> Fright)
+        EliteAiKind::MrDomescreen => {
+            if !state.enhanced_state {
+                state.ai_flag = 2;
+                Some(1) // Skill02 惊吓播报
+            } else if state.ai_flag != 1 {
+                state.ai_flag = 1;
+                Some(0) // Skill01 惊喜综艺
+            } else {
+                state.ai_flag = 3;
+                Some(2) // Skill03 频道切换
+            }
+        }
+        // 3002040 惊梦剧团的发条暴徒: 1:(usage<12 ? Skill01->2 : Skill03) -> 2:Skill02->3 -> 3:Skill03->1
+        EliteAiKind::WinderGoon => match state.ai_flag {
+            1 => {
+                if state.aux_counter < 12 {
+                    state.aux_counter = state.aux_counter.saturating_add(1);
+                    state.ai_flag = 2;
+                    Some(0) // Skill01 预定闹钟 (Charge + OneMorePerTurn next turn)
+                } else {
+                    Some(2) // Skill03 清醒铁拳 fallback after Skill01 usage limit
+                }
+            }
+            2 => {
+                state.ai_flag = 3;
+                Some(1) // Skill02 起床铃声 (advance all other enemies to 0 AV)
+            }
+            _ => {
+                state.ai_flag = 1;
+                Some(2) // Skill03 清醒铁拳 (clears OneMorePerTurn)
+            }
+        },
+        // 3012040 忆域迷因「虚荣永无餍足」: if eligible non-ghost unpossessed teammate exists -> Skill01 (浮名加封), else Skill02 (NoOp)
+        EliteAiKind::InsatiableVanity => {
+            if ctx.has_vanity_possess_target {
+                Some(0) // Skill01 浮名加封
+            } else {
+                Some(1) // Skill02 (NoOp)
+            }
+        }
+        // 2022050 丰饶灵兽•奎木: starts at AIFlag=2 -> (living_teammates >= 4 ? Skill01 : Skill02) & set 1; AIFlag=1 -> Skill01 & set 2
+        EliteAiKind::WoodenLupus => match state.ai_flag {
+            1 => {
+                state.ai_flag = 2;
+                Some(0) // Skill01 狼餐
+            }
+            _ => {
+                state.ai_flag = 1;
+                if ctx.living_teammates >= 4 {
+                    Some(0) // Skill01 狼餐 (field full at 5 enemies)
+                } else {
+                    Some(1) // Skill02 啸聚 (summon Shadow Jackhyena 2022051)
+                }
+            }
+        },
     }
 }
 
@@ -1803,6 +1913,7 @@ struct RawSkill {
 #[serde(rename_all = "camelCase")]
 struct RawEnemy {
     id: String,
+    rank: String,
     weaknesses: Vec<String>,
     combat_stats: RawCombatStats,
     skill_sequence: Vec<String>,
@@ -1843,10 +1954,11 @@ fn catalog() -> Result<&'static EnemyCatalog, BattleError> {
 /// Verified 4.7.0 enemies (16 pure zero-passive `sequence_only` units + Batches 1–3, 5 & 8 of 21
 /// representative Space Station / Jarilo-VI / Xianzhou Luofu / Penacony Elites + Batch 4 of 7
 /// Xianzhou / Penacony passive-hook regular units + Batch 6 of 7 Space Station「黑塔」regular
-/// units + Batch 7 of 7 Jarilo-VI & Xianzhou Luofu regular units) whose AI state machines, skill
-/// multipliers, hit splits, passive hooks, and secondary effects have been verified against
-/// `ConfigAI`, `ConfigCharacter`, and `ConfigAbility`.
-const VERIFIED_OFFICIAL_ENEMIES: [&str; 58] = [
+/// units + Batch 7 of 7 Jarilo-VI & Xianzhou Luofu regular units + Batch 9 of 5 Penacony &
+/// Xianzhou regular units) whose AI state machines, skill multipliers, hit splits, passive hooks,
+/// and secondary effects have been verified against `ConfigAI`, `ConfigCharacter`, and
+/// `ConfigAbility`.
+const VERIFIED_OFFICIAL_ENEMIES: [&str; 63] = [
     "8001010", // 炎华造物
     "8001020", // 霜晶造物
     "1002040", // 银鬃近卫
@@ -1905,6 +2017,11 @@ const VERIFIED_OFFICIAL_ENEMIES: [&str; 58] = [
     "2013010", // 金人司阍
     "3003020", // 惊梦剧团的甜猿泰山
     "3003040", // 「同音共律的来日」
+    "3002010", // 惊梦剧团的圆幕先生
+    "3002020", // 惊梦剧团的幸运贩售
+    "3002040", // 惊梦剧团的发条暴徒
+    "3012040", // 忆域迷因「虚荣永无餍足」
+    "2022050", // 丰饶灵兽•奎木
 ];
 
 pub fn supports_official_enemy(enemy_id: &str) -> bool {
@@ -1918,6 +2035,120 @@ pub fn official_enemy_stats(enemy_id: &str, level: u16) -> Result<OfficialEnemyS
         .get(enemy_id)
         .ok_or_else(|| BattleError::UnsupportedData(format!("enemy {enemy_id}")))?;
     resolve_enemy_stats(catalog, raw, level)
+}
+
+pub(super) fn build_official_enemy_summon(
+    enemy: &OfficialEnemy,
+) -> Result<(OfficialEnemyKit, Stats), BattleError> {
+    if enemy.enemy_id == "2022051" {
+        // 2022051 狈影 (Shadow Jackhyena): summon-only template of 2022050 丰饶灵兽•奎木.
+        // Verified against MonsterTemplateConfig (2022051), MonsterConfig (M:781), and MonsterSkillConfig (202205101):
+        // identical HP/ATK/DEF/SPD/Resist/Weaknesses to 2022050, StanceBase=60 (20 toughness),
+        // Sequence([Skill01 狼餐: 200% Thunder Single, SP 10, 100% Shock 150% ATK 3t]), cannot re-summon.
+        let catalog = catalog()?;
+        let raw = catalog
+            .enemies
+            .get("2022050")
+            .ok_or_else(|| BattleError::UnsupportedData("enemy 2022050".into()))?;
+        let mut resolved = resolve_enemy_stats(catalog, raw, enemy.level)?;
+        let curves = catalog
+            .level_curves
+            .get(&raw.combat_stats.hard_level_group)
+            .ok_or_else(|| {
+                BattleError::UnsupportedData("enemy 2022051 missing hardLevelGroup".into())
+            })?;
+        let curve = curves
+            .get(usize::from(enemy.level - 1))
+            .filter(|row| row.level == enemy.level)
+            .ok_or_else(|| {
+                BattleError::InvalidInput(format!(
+                    "enemy 2022051 missing level curve {}",
+                    enemy.level
+                ))
+            })?;
+        let toughness_raw = 60.0 * raw.combat_stats.stance_modify_ratio * curve.stance_ratio / 3.0;
+        resolved.max_toughness = u16::try_from(scaled_u32(toughness_raw, "toughness", "2022051")?)
+            .map_err(|_| BattleError::InvalidInput("enemy 2022051 toughness overflow".into()))?;
+        let s1 = raw
+            .skills
+            .iter()
+            .find(|skill| skill.id == "202205001")
+            .ok_or_else(|| {
+                BattleError::InvalidInput("enemy 2022050 missing skill 202205001".into())
+            })?;
+        let mult_bp = ratio_to_bp(*s1.params.first().unwrap_or(&2.0), "skillParam", "2022051")?;
+        let shock_bp = u16::try_from(ratio_to_bp(
+            *s1.params.get(1).unwrap_or(&1.5),
+            "skillParam",
+            "2022051",
+        )?)
+        .map_err(|_| BattleError::InvalidInput("enemy 2022051 shock overflow".into()))?;
+        let shock_turns = scaled_u32(*s1.params.get(2).unwrap_or(&3.0), "turns", "2022051")?;
+        let sp_milli = scaled_u32(
+            s1.sp_hit_base.unwrap_or(10.0) * 1_000.0,
+            "spHitBase",
+            "2022051",
+        )?;
+        let kit = OfficialEnemyKit {
+            enemy_id: "2022051".into(),
+            rank_tier: rank_tier_for(&raw.rank),
+            max_toughness: resolved.max_toughness,
+            weakness: resolved.weaknesses,
+            initial_delay_ratio_bp: resolved.initial_delay_ratio_bp,
+            actions_per_turn: 1,
+            starts_dormant: true,
+            prefers_team_target_lock: false,
+            summon_specs: Vec::new(),
+            passive: EnemyPassiveKind::None,
+            debuff_resist_bp: Vec::new(),
+            selector: EnemyActionSelector::Sequence(vec![0]),
+            skills: vec![EnemySkillPlan {
+                id: "202205101".into(),
+                action: EnemySkillAction::SingleAttack {
+                    element: Element::Thunder,
+                    multiplier_bp: mult_bp,
+                    sp_hit_milli: sp_milli,
+                    on_hit: Some(EnemyOnHit::Dot {
+                        element: Element::Thunder,
+                        scale: EnemyDotScale::Attack(shock_bp),
+                        base_chance_bp: 10_000,
+                        turns: shock_turns,
+                    }),
+                },
+            }],
+        };
+        let stats = Stats {
+            level: resolved.level,
+            hp: resolved.hp,
+            base_hp: resolved.hp,
+            attack: resolved.attack,
+            base_attack: resolved.attack,
+            defense: resolved.defense,
+            base_defense: resolved.defense,
+            base_aggro: 100,
+            base_speed_micros: resolved.speed_micros,
+            flat_speed_micros: 0,
+            resist_bp: resolved.resist_bp,
+            crit_rate_bp: 0,
+            crit_damage_bp: 0,
+            element_damage_bp: [0; Element::COUNT],
+            break_effect_bp: 0,
+            effect_hit_rate_bp: resolved.effect_hit_rate_bp,
+            effect_resistance_bp: resolved.effect_resistance_bp,
+            energy_regeneration_bp: 0,
+        };
+        return Ok((kit, stats));
+    }
+    build_official_enemy(enemy)
+}
+
+fn rank_tier_for(rank: &str) -> u8 {
+    match rank {
+        "首领" => 3,
+        "精英" => 2,
+        "普通" => 1,
+        _ => 0,
+    }
 }
 
 pub(super) fn build_official_enemy(
@@ -2080,9 +2311,11 @@ fn build_verified_kit(
         raw.id.as_str(),
         "8011010" | "8011020" | "8012010" | "8012020" | "8012030"
     );
+    let rank_tier = rank_tier_for(&raw.rank);
     if let Some(elite) = build_verified_elite_kit(raw)? {
         return Ok(OfficialEnemyKit {
             enemy_id: raw.id.clone(),
+            rank_tier,
             max_toughness: stats.max_toughness,
             weakness: stats.weaknesses,
             initial_delay_ratio_bp: stats.initial_delay_ratio_bp,
@@ -2126,6 +2359,7 @@ fn build_verified_kit(
     }
     Ok(OfficialEnemyKit {
         enemy_id: raw.id.clone(),
+        rank_tier,
         max_toughness: stats.max_toughness,
         weakness: stats.weaknesses,
         initial_delay_ratio_bp: stats.initial_delay_ratio_bp,
@@ -2411,6 +2645,7 @@ fn build_verified_elite_kit(raw: &RawEnemy) -> Result<Option<EliteKitSpec>, Batt
                     action: EnemySkillAction::SummonAllies {
                         count: 2,
                         grant_extra_action: true,
+                        inherit_current_hp: false,
                         delay_ratios_bp: [0, 0],
                     },
                 },
@@ -4034,6 +4269,7 @@ fn build_verified_elite_kit(raw: &RawEnemy) -> Result<Option<EliteKitSpec>, Batt
                     action: EnemySkillAction::SummonAllies {
                         count: 2,
                         grant_extra_action: false,
+                        inherit_current_hp: false,
                         delay_ratios_bp: [5_000, 5_000],
                     },
                 },
@@ -4176,6 +4412,7 @@ fn build_verified_elite_kit(raw: &RawEnemy) -> Result<Option<EliteKitSpec>, Batt
                     action: EnemySkillAction::SummonAllies {
                         count: 2,
                         grant_extra_action: false,
+                        inherit_current_hp: false,
                         delay_ratios_bp: [param_bp(s3, 0)?, param_bp(s3, 1)?],
                     },
                 },
@@ -4249,6 +4486,190 @@ fn build_verified_elite_kit(raw: &RawEnemy) -> Result<Option<EliteKitSpec>, Batt
                 selector: EnemyActionSelector::Elite(EliteAiKind::TomorrowInHarmoniousChords),
                 actions_per_turn: 2,
                 summon_specs: Vec::new(),
+                passive: EnemyPassiveKind::None,
+                skills,
+            }))
+        }
+        // 3002010 惊梦剧团的圆幕先生: Starts in Fright Channel (FlopSide=-1, AIFlag=0);
+        // Passive 串台 flips Fright <-> Surprise on hit (forced to Fright on Break or while Broken/CC'd);
+        // Fright -> Skill02 惊吓播报 (AoE 160% ATK Quantum, SP 0 + fixed -20% Max Energy to all allies);
+        // Surprise -> Skill01 惊喜综艺 (+50% Max Energy to 1 ally, ERR-scaled), then Skill03 频道切换 back to Fright.
+        "3002010" => {
+            let s1 = find_skill("300201001")?; // 惊喜综艺 params=[0.5]
+            let s2 = find_skill("300201002")?; // 惊吓播报 params=[1.6, 0.2], spHit=null
+            let s3 = find_skill("300201003")?; // 频道切换 params=[]
+            let _sp = find_skill("300201004")?; // 串台 params=[]
+            let skills = vec![
+                EnemySkillPlan {
+                    id: s1.id.clone(),
+                    action: EnemySkillAction::GrantSingleAllyEnergyRatio {
+                        max_energy_ratio_bp: param_bp(s1, 0)?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s2.id.clone(),
+                    action: EnemySkillAction::AllAttackDrainEnergyRatio {
+                        element: Element::Quantum,
+                        multiplier_bp: param_bp(s2, 0)?,
+                        sp_hit_milli: 0,
+                        drain_max_energy_ratio_bp: param_bp(s2, 1)?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s3.id.clone(),
+                    action: EnemySkillAction::DomescreenSwitchToFright,
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::MrDomescreen),
+                actions_per_turn: 1,
+                summon_specs: Vec::new(),
+                passive: EnemyPassiveKind::DomescreenChannelFlip,
+                skills,
+            }))
+        }
+        // 3002020 惊梦剧团的幸运贩售: Sequence([Skill04 摇奖热身 300% Physical Single, SP 15]);
+        // Deathrattle 惊梦蛋池 triggers based on killing attack type:
+        // Basic/DoT -> 歪了！ (+2 SP); Skill/Memosprite/FollowUp -> 保底！ (+20 Energy to all allies);
+        // Ultimate -> 出货！ (+2 SP and +20 Energy to all allies).
+        "3002020" => {
+            let s4 = find_skill("300202001")?; // 摇奖热身 params=[3], spHit=15
+            let _sp = find_skill("300202002")?; // 惊梦蛋池 params=[]
+            let s1 = find_skill("300202003")?; // 歪了！ params=[2]
+            let s2 = find_skill("300202004")?; // 保底！ params=[20]
+            let _s3 = find_skill("300202005")?; // 出货！ params=[2, 20]
+            let sp_gain = u8::try_from(param_turns(s1, 0)?).unwrap_or(2);
+            let energy_milli = scaled_u32(
+                s2.params.first().copied().unwrap_or(20.0) * 1_000.0,
+                "energy",
+                &raw.id,
+            )?;
+            let skills = vec![EnemySkillPlan {
+                id: s4.id.clone(),
+                action: EnemySkillAction::SingleAttack {
+                    element: Element::Physical,
+                    multiplier_bp: param_bp(s4, 0)?,
+                    sp_hit_milli: sp_milli(s4)?,
+                    on_hit: None,
+                },
+            }];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Sequence(vec![0]),
+                actions_per_turn: 1,
+                summon_specs: Vec::new(),
+                passive: EnemyPassiveKind::DeathrattleLuckyDraw {
+                    sp_gain,
+                    energy_milli,
+                },
+                skills,
+            }))
+        }
+        // 3002040 惊梦剧团的发条暴徒: Turn 1 Skill01 预定闹钟 (Charge + grants OneMorePerTurn for next turn);
+        // Turn 2 Action 1 Skill02 起床铃声 (clears Charge, 100% Action Advance to all other living enemies);
+        // Turn 2 Action 2 Skill03 清醒铁拳 (250% Physical Single, SP 10, removes OneMorePerTurn).
+        // Weakness Break clears Charge, removes OneMorePerTurn, and resets AIFlag=1.
+        "3002040" => {
+            let s1 = find_skill("300204001")?; // 预定闹钟 params=[]
+            let s2 = find_skill("300204002")?; // 起床铃声 params=[]
+            let s3 = find_skill("300204003")?; // 清醒铁拳 params=[2.5], spHit=10
+            let skills = vec![
+                EnemySkillPlan {
+                    id: s1.id.clone(),
+                    action: EnemySkillAction::WinderGoonChargeAlarm,
+                },
+                EnemySkillPlan {
+                    id: s2.id.clone(),
+                    action: EnemySkillAction::WinderGoonWakeUpAdvance,
+                },
+                EnemySkillPlan {
+                    id: s3.id.clone(),
+                    action: EnemySkillAction::WinderGoonPunch {
+                        element: Element::Physical,
+                        multiplier_bp: param_bp(s3, 0)?,
+                        sp_hit_milli: sp_milli(s3)?,
+                    },
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::WinderGoon),
+                actions_per_turn: 2,
+                summon_specs: Vec::new(),
+                passive: EnemyPassiveKind::None,
+                skills,
+            }))
+        }
+        // 3012040 忆域迷因「虚荣永无餍足」: Skill01 浮名加封 selects highest-rank non-3012040 unpossessed teammate,
+        // removes self (ForceKill), cleanses target's CC, restores full Toughness, and applies 虚骄冠冕:
+        // +Physical/Fire weaknesses, +100% Break DMG vulnerability, heals 35% of non-DoT/non-Break damage after being
+        // attacked (if not broken), and clears on Break (after Break/SuperBreak damage).
+        // Passive 本真沉沦 self-destructs whenever 0 living non-3012040 enemies remain.
+        "3012040" => {
+            let s1 = find_skill("301204001")?; // 浮名加封 params=[]
+            let s2 = find_skill("301204002")?; // (empty NoOp) params=[]
+            let sp = find_skill("301204003")?; // 本真沉沦 params=[0.35, 1]
+            let skills = vec![
+                EnemySkillPlan {
+                    id: s1.id.clone(),
+                    action: EnemySkillAction::PossessTeammateVanity {
+                        heal_ratio_bp: param_bp(sp, 0)?,
+                        break_vulnerability_bp: param_bp(sp, 1)?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s2.id.clone(),
+                    action: EnemySkillAction::NoOp,
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::InsatiableVanity),
+                actions_per_turn: 1,
+                summon_specs: Vec::new(),
+                passive: EnemyPassiveKind::VanitySelfDestruct,
+                skills,
+            }))
+        }
+        // 2022050 丰饶灵兽•奎木: Starts with AIFlag=2 -> Skill02 啸聚 (summons 1 Shadow Jackhyena 2022051 inheriting
+        // CurrentHP/MaxHP with DelayRatio=0.8 if <5 enemies, else Skill01 狼餐), alternating with Skill01 狼餐
+        // (200% Thunder Single, SP 10, 100% Shock 150% ATK 3t). Summoned 2022051 only casts 狼餐.
+        "2022050" => {
+            let s1 = find_skill("202205001")?; // 狼餐 params=[2, 1.5, 3], spHit=10
+            let s2 = find_skill("202205002")?; // 啸聚 params=[0.8]
+            let _sp = find_skill("202205003")?; // SkillP01 (visual EffectController)
+            let summon_delay = param_bp(s2, 0)?;
+            let skills = vec![
+                EnemySkillPlan {
+                    id: s1.id.clone(),
+                    action: EnemySkillAction::SingleAttack {
+                        element: Element::Thunder,
+                        multiplier_bp: param_bp(s1, 0)?,
+                        sp_hit_milli: sp_milli(s1)?,
+                        on_hit: Some(EnemyOnHit::Dot {
+                            element: Element::Thunder,
+                            scale: EnemyDotScale::Attack(param_u16_bp(s1, 1)?),
+                            base_chance_bp: 10_000,
+                            turns: param_turns(s1, 2)?,
+                        }),
+                    },
+                },
+                EnemySkillPlan {
+                    id: s2.id.clone(),
+                    action: EnemySkillAction::SummonAllies {
+                        count: 1,
+                        grant_extra_action: false,
+                        inherit_current_hp: true,
+                        delay_ratios_bp: [summon_delay, summon_delay],
+                    },
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::WoodenLupus),
+                actions_per_turn: 1,
+                summon_specs: vec![
+                    "2022051".into(),
+                    "2022051".into(),
+                    "2022051".into(),
+                    "2022051".into(),
+                ],
                 passive: EnemyPassiveKind::None,
                 skills,
             }))
@@ -4519,6 +4940,7 @@ mod tests {
     fn cooldown_weighted_selector_respects_initial_cd_cd_and_weight_priority() {
         let kit = OfficialEnemyKit {
             enemy_id: "test.cd".into(),
+            rank_tier: 1,
             max_toughness: 20,
             weakness: [false; Element::COUNT],
             initial_delay_ratio_bp: 10_000,
@@ -4572,6 +4994,7 @@ mod tests {
             has_unsupported_teammate: false,
             has_unmarked_party_target: false,
             any_ally_team_locked: false,
+            has_vanity_possess_target: false,
         };
         let mut rng = Rng::new(1);
         let mut state = kit.init_runtime_state();
@@ -4592,6 +5015,7 @@ mod tests {
     fn sequence_selector_cycles_deterministically() {
         let kit = OfficialEnemyKit {
             enemy_id: "test.seq".into(),
+            rank_tier: 1,
             max_toughness: 10,
             weakness: [false; Element::COUNT],
             initial_delay_ratio_bp: 10_000,
@@ -4616,6 +5040,7 @@ mod tests {
             has_unsupported_teammate: false,
             has_unmarked_party_target: false,
             any_ally_team_locked: false,
+            has_vanity_possess_target: false,
         };
         let mut rng = Rng::new(1);
         let mut state = kit.init_runtime_state();

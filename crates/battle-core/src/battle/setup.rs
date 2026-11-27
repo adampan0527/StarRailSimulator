@@ -243,7 +243,7 @@ impl PreparedBattle {
                     enemy_id: summon_enemy_id,
                     level,
                 };
-                let (mut kit, stats) = enemy::build_official_enemy(&summon_input)?;
+                let (mut kit, stats) = enemy::build_official_enemy_summon(&summon_input)?;
                 kit.starts_dormant = true;
                 units.push(UnitPlan {
                     id: summon_input.unit_id,
