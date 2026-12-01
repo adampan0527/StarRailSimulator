@@ -154,6 +154,7 @@ enum DamageScale {
         allow_provider_elation: bool,
     },
     FixedBase(u64),
+    FixedDirectDamage(u32),
 }
 
 impl DamageScale {
@@ -196,7 +197,7 @@ impl DamageScale {
                     .saturating_mul(u64::from(caster_hp_cap_multiplier))
                     .saturating_mul(10_000),
             ),
-            Self::Elation { .. } => 0,
+            Self::Elation { .. } | Self::FixedDirectDamage(_) => 0,
             Self::FixedBase(base_bp) => base_bp,
         }
     }
@@ -4093,6 +4094,237 @@ impl Battle<'_> {
                 self.resolve_follow_ups();
                 EnemyTurnFlow::Continue
             }
+            EnemySkillAction::GoldenBloodPheasantPeck {
+                element,
+                main_multiplier_bp,
+                main_sp_hit_milli,
+                assist_multiplier_bp,
+                assist_sp_hit_milli,
+            } => {
+                if let Some(target) = self.select_official_enemy_target(actor) {
+                    let assist_count = self
+                        .enemies()
+                        .filter(|&unit| {
+                            unit != actor
+                                && self.units[unit].hp > 0
+                                && self.is_official_enemy_id(unit, "4062010")
+                                && self.units[unit].enemy_state.enhanced_state
+                                && self.units[unit].toughness > 0
+                                && !self.is_crowd_controlled(unit)
+                        })
+                        .count()
+                        .min(4);
+                    let was_shielded = self.shield_amount(target) > 0;
+                    if let Some(rules) = self.mechanics(target) {
+                        rules.on_enemy_targeted(self, target);
+                    }
+                    self.notify_active_ability(actor);
+                    self.begin_attack();
+                    self.emit(EventKind::EnemyAttack, Some(actor), Some(target));
+                    self.enemy_action = Some(actor);
+                    for owner in self.allies() {
+                        if self.units[owner].hp > 0
+                            && let Some(mechanics) = self.mechanics(owner)
+                        {
+                            mechanics.before_enemy_attack_seen(self, owner, target);
+                        }
+                    }
+                    let mut total_sp_milli = 0_u32;
+                    if self.units[target].hp > 0 {
+                        self.strike(
+                            actor,
+                            target,
+                            DamageKind::Direct,
+                            Hit {
+                                element,
+                                multiplier_bp: main_multiplier_bp,
+                                toughness: 0,
+                                origin: None,
+                                scale: DamageScale::Attack,
+                            },
+                        );
+                        total_sp_milli = total_sp_milli.saturating_add(main_sp_hit_milli);
+                    }
+                    for _ in 0..assist_count {
+                        if self.units[target].hp == 0 {
+                            break;
+                        }
+                        self.strike(
+                            actor,
+                            target,
+                            DamageKind::Direct,
+                            Hit {
+                                element,
+                                multiplier_bp: assist_multiplier_bp,
+                                toughness: 0,
+                                origin: None,
+                                scale: DamageScale::Attack,
+                            },
+                        );
+                        total_sp_milli = total_sp_milli.saturating_add(assist_sp_hit_milli);
+                    }
+                    self.on_ally_attacked_by_enemy(target);
+                    self.apply_enemy_post_hit_effects(actor, target, None);
+                    self.finish_enemy_action();
+                    self.on_enemy_attack_completed(actor);
+                    let energy_recipient = self.memosprite_owner(target).unwrap_or(target);
+                    if self.units[energy_recipient].hp > 0 && total_sp_milli > 0 {
+                        self.gain_energy(actor, energy_recipient, total_sp_milli);
+                    }
+                    if self.units[target].hp > 0
+                        && let Some(mechanics) = self.mechanics(target)
+                    {
+                        mechanics.after_enemy_attack(self, target);
+                    }
+                    for owner in self.allies() {
+                        if self.units[owner].hp > 0
+                            && let Some(mechanics) = self.mechanics(owner)
+                        {
+                            mechanics.after_enemy_attack_seen(
+                                self,
+                                owner,
+                                actor,
+                                target,
+                                was_shielded,
+                            );
+                        }
+                    }
+                    self.resolve_follow_ups();
+                    self.notify_enemies_enemy_attacked();
+                    self.trigger_supporting_fire(actor, target);
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::GoldenBloodPheasantResonance => {
+                self.notify_active_ability(actor);
+                let targets: Vec<_> = self
+                    .enemies()
+                    .filter(|&unit| {
+                        self.units[unit].hp > 0
+                            && self.is_official_enemy_id(unit, "4062010")
+                            && !self.units[unit].enemy_state.enhanced_state
+                            && self.units[unit].toughness > 0
+                            && !self.is_crowd_controlled(unit)
+                    })
+                    .collect();
+                for unit in targets {
+                    self.units[unit].enemy_state.enhanced_state = true;
+                    self.emit(
+                        EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                        Some(actor),
+                        Some(unit),
+                    );
+                }
+                self.resolve_follow_ups();
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::CivilianMechCharge => {
+                self.notify_active_ability(actor);
+                let state = &mut self.units[actor].enemy_state;
+                let was_enhanced = state.enhanced_state;
+                state.enhanced_state = true;
+                state.aux_flag = false;
+                state.aux_counter = 0;
+                if !was_enhanced {
+                    self.emit(
+                        EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                        Some(actor),
+                        Some(actor),
+                    );
+                }
+                self.resolve_follow_ups();
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::CivilianMechWindmillPunch {
+                element,
+                multiplier_bp,
+                sp_hit_milli,
+                shake_chance_bp,
+                shake_delay_bp,
+                normal_punchline,
+            } => {
+                let (was_enhanced, was_attacked, is_traitor) = {
+                    let state = &mut self.units[actor].enemy_state;
+                    let enhanced = std::mem::replace(&mut state.enhanced_state, false);
+                    let attacked = std::mem::replace(&mut state.aux_flag, false);
+                    let traitor = std::mem::replace(&mut state.aux_counter, 0) >= 1;
+                    (enhanced, attacked, traitor)
+                };
+                if was_enhanced {
+                    self.emit(
+                        EventKind::StatusExpired(StatusKind::EnemyEnhanced),
+                        Some(actor),
+                        Some(actor),
+                    );
+                }
+                let adjacent_enemies: Vec<_> = self
+                    .adjacent_enemies(actor)
+                    .filter(|&unit| self.is_targetable(unit))
+                    .collect();
+                let friendly_fire_spec = match &self.plan.units[actor].kit {
+                    Kit::OfficialEnemy(kit) => match kit.passive {
+                        EnemyPassiveKind::CivilianMechFoeMalfunction {
+                            friendly_fire_max_hp_bp,
+                            friendly_fire_toughness,
+                            friendly_fire_punchline,
+                            ..
+                        } => Some((
+                            friendly_fire_max_hp_bp,
+                            friendly_fire_toughness,
+                            friendly_fire_punchline,
+                        )),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                if was_attacked
+                    && is_traitor
+                    && living_teammates >= 1
+                    && !adjacent_enemies.is_empty()
+                    && let Some((max_hp_bp, toughness, punchline)) = friendly_fire_spec
+                {
+                    let slot = self.rng.below(adjacent_enemies.len() as u64) as usize;
+                    let victim = adjacent_enemies[slot];
+                    self.notify_active_ability(actor);
+                    self.begin_attack();
+                    self.emit(EventKind::EnemyAttack, Some(actor), Some(victim));
+                    self.enemy_action = Some(actor);
+                    self.strike(
+                        actor,
+                        victim,
+                        DamageKind::Direct,
+                        Hit {
+                            element,
+                            multiplier_bp: max_hp_bp,
+                            toughness,
+                            origin: None,
+                            scale: DamageScale::MaxHp,
+                        },
+                    );
+                    self.finish_enemy_action();
+                    if punchline > 0 {
+                        self.add_punchline(actor, punchline);
+                    }
+                    self.resolve_follow_ups();
+                } else if let Some(target) = self.select_official_enemy_target(actor) {
+                    self.resolve_official_enemy_single_hit(
+                        actor,
+                        target,
+                        element,
+                        multiplier_bp,
+                        sp_hit_milli,
+                        Some(EnemyOnHit::StrongReverberation {
+                            base_chance_bp: shake_chance_bp,
+                            delay_bp: shake_delay_bp,
+                            turns: 1,
+                        }),
+                    );
+                    if normal_punchline > 0 {
+                        self.add_punchline(actor, normal_punchline);
+                    }
+                }
+                EnemyTurnFlow::Continue
+            }
         }
     }
 
@@ -4446,6 +4678,89 @@ impl Battle<'_> {
                 element,
                 None,
             );
+        }
+    }
+
+    pub(super) fn on_official_enemy_turn_start(&mut self, actor: usize) {
+        let is_magical = matches!(
+            &self.plan.units[actor].kit,
+            Kit::OfficialEnemy(kit) if matches!(kit.passive, EnemyPassiveKind::MagicalTroupeWeather { .. })
+        );
+        if is_magical && self.units[actor].enemy_state.enhanced_state {
+            // MMonster_W5_Magical_00_Passive_ChangeToRain: OnPhase1 reverts Sun -> Rain.
+            let state = &mut self.units[actor].enemy_state;
+            state.enhanced_state = false;
+            state.aux_flag = false;
+            self.emit(
+                EventKind::StatusExpired(StatusKind::EnemyEnhanced),
+                Some(actor),
+                Some(actor),
+            );
+        }
+    }
+
+    pub(super) fn on_official_enemy_turn_end(&mut self, actor: usize) {
+        let is_civilian_mech = matches!(
+            &self.plan.units[actor].kit,
+            Kit::OfficialEnemy(kit)
+                if matches!(kit.passive, EnemyPassiveKind::CivilianMechFoeMalfunction { .. })
+        );
+        if is_civilian_mech
+            && self.units[actor].hp > 0
+            && self.units[actor].enemy_state.enhanced_state
+            && (self.units[actor].toughness == 0 || self.is_crowd_controlled(actor))
+        {
+            // Monster_W3_Clock_03_Initiate_02: OnActionEnd removes Charge if CC'd/Broken.
+            let state = &mut self.units[actor].enemy_state;
+            state.enhanced_state = false;
+            state.aux_flag = false;
+            state.aux_counter = 0;
+            state.ai_flag = 1;
+            self.emit(
+                EventKind::StatusExpired(StatusKind::EnemyEnhanced),
+                Some(actor),
+                Some(actor),
+            );
+        }
+    }
+
+    pub(super) fn notify_enemies_elation_skill_used(&mut self) {
+        let enemies: Vec<_> = self.enemies().collect();
+        for enemy in enemies {
+            if self.units[enemy].hp > 0 {
+                self.switch_magical_troupe_to_sun(enemy, true);
+            }
+        }
+    }
+
+    fn switch_magical_troupe_to_sun(&mut self, enemy: usize, apply_delay: bool) {
+        let (sun_punchline, sun_self_delay_bp) = match &self.plan.units[enemy].kit {
+            Kit::OfficialEnemy(kit) => match kit.passive {
+                EnemyPassiveKind::MagicalTroupeWeather {
+                    sun_punchline,
+                    sun_self_delay_bp,
+                    ..
+                } => (sun_punchline, sun_self_delay_bp),
+                _ => return,
+            },
+            _ => return,
+        };
+        let state = &mut self.units[enemy].enemy_state;
+        if state.enhanced_state || state.aux_flag {
+            return;
+        }
+        state.enhanced_state = true;
+        state.aux_flag = true;
+        self.emit(
+            EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+            Some(enemy),
+            Some(enemy),
+        );
+        if sun_punchline > 0 {
+            self.add_punchline(enemy, sun_punchline);
+        }
+        if apply_delay && self.units[enemy].hp > 0 && sun_self_delay_bp > 0 {
+            self.delay_action(enemy, enemy, sun_self_delay_bp);
         }
     }
 
@@ -5237,6 +5552,23 @@ impl Battle<'_> {
                     // Non-lethal attack resets DeathType so only the lethal attack determines the prize.
                     self.units[enemy].enemy_state.aux_counter = 0;
                 }
+                EnemyPassiveKind::CivilianMechFoeMalfunction {
+                    normal_hit_traitor_chance_bp,
+                    ..
+                } if self.units[enemy].enemy_state.enhanced_state => {
+                    if !self.units[enemy].enemy_state.aux_flag
+                        && self.units[enemy].enemy_state.aux_counter == 0
+                    {
+                        self.units[enemy].enemy_state.aux_flag = true;
+                        if self.rng.below(10_000) < u64::from(normal_hit_traitor_chance_bp) {
+                            self.units[enemy].enemy_state.aux_counter = 1;
+                        }
+                    }
+                    if self.units[enemy].toughness > 0 {
+                        // Monster_W3_Clock_03_Charge: OnAfterBeingAttacked -> SetActionDelay(0).
+                        self.shift_gauge(enemy, enemy, 0, true);
+                    }
+                }
                 _ => {}
             }
         }
@@ -5656,6 +5988,19 @@ impl Battle<'_> {
             }
             Some(EliteAiKind::InsatiableVanity | EliteAiKind::WoodenLupus) => {
                 // Neither Insatiable Vanity nor Wooden Lupus resets AI state on Break.
+            }
+            Some(EliteAiKind::GoldenBloodPheasant) => {
+                // MMonster_W4_Turkey_00_Skill02_Power: OnBeingBreak -> RemoveSelfModifier.
+                had_enhanced = state.enhanced_state;
+                state.enhanced_state = false;
+            }
+            Some(EliteAiKind::CivilianMech) => {
+                // Monster_W3_Clock_03_Initiate_02: OnBeingBreak clears Charge, Is_BeingAttacked, Is_Traitor, resets AIFlag = 1.
+                had_enhanced = state.enhanced_state;
+                state.enhanced_state = false;
+                state.aux_flag = false;
+                state.aux_counter = 0;
+                state.ai_flag = 1;
             }
             _ if matches!(passive, EnemyPassiveKind::PerformancePoint { .. }) => {
                 // IPC Grunts (8032010 / 8032020): Performance Point transfer handled in passive match below.
@@ -6243,6 +6588,140 @@ impl Battle<'_> {
                         }
                     }
                     _ => {}
+                }
+            }
+            EnemyPassiveKind::GoldenBloodHound { dot_ratio_bp } => {
+                self.units[dead_enemy].enemy_state.deathrattle_triggered = true;
+                let neighbors: Vec<_> = self
+                    .adjacent_enemies(dead_enemy)
+                    .filter(|&unit| self.is_targetable(unit))
+                    .collect();
+                for neighbor in neighbors {
+                    self.units[neighbor].enemy_state.gold_blood_dot_ratio_bp = dot_ratio_bp;
+                }
+            }
+            EnemyPassiveKind::MagicalTroupeWeather {
+                rain_bounce_count,
+                rain_bounce_multiplier_bp,
+                rain_bounce_sp_hit_milli,
+                rain_shock_chance_bp,
+                rain_shock_multiplier_bp,
+                rain_shock_turns,
+                sun_crit_damage_bp,
+                sun_crit_damage_turns,
+                ..
+            } => {
+                self.units[dead_enemy].enemy_state.deathrattle_triggered = true;
+                if self.units[dead_enemy].enemy_state.enhanced_state {
+                    // Skill03 初吻❤天气晴: all living party units gain +25% CRIT DMG for 2 turns (Replace).
+                    let party: Vec<_> = self
+                        .party_units()
+                        .filter(|&unit| self.units[unit].hp > 0)
+                        .collect();
+                    for unit in party {
+                        self.apply_ally_buff_with_id(
+                            unit,
+                            unit,
+                            super::support::AllyBuffKind::CritDamage,
+                            sun_crit_damage_bp,
+                            sun_crit_damage_turns,
+                            Some("magical_deathrattle_sun"),
+                        );
+                    }
+                } else {
+                    // Skill02 柔雨❤好想你: 5 bounces (1 TauntOrRandomEnemy + 4 random AllEnemy),
+                    // each Thunder 50% ATK, SP 10, 100% Shock (100% ATK, 2 turns).
+                    let shock_on_hit = Some(EnemyOnHit::Dot {
+                        element: Element::Thunder,
+                        scale: EnemyDotScale::Attack(rain_shock_multiplier_bp),
+                        base_chance_bp: rain_shock_chance_bp,
+                        turns: rain_shock_turns,
+                    });
+                    for bounce in 0..rain_bounce_count {
+                        let target = if bounce == 0 {
+                            self.select_official_enemy_target(dead_enemy)
+                        } else {
+                            let candidates: Vec<_> = self
+                                .party_units()
+                                .filter(|&unit| self.can_enemy_target(unit))
+                                .collect();
+                            if candidates.is_empty() {
+                                None
+                            } else {
+                                let idx = self.rng.below(candidates.len() as u64) as usize;
+                                Some(candidates[idx])
+                            }
+                        };
+                        let Some(target) = target else {
+                            break;
+                        };
+                        self.resolve_official_enemy_single_hit(
+                            dead_enemy,
+                            target,
+                            Element::Thunder,
+                            rain_bounce_multiplier_bp,
+                            rain_bounce_sp_hit_milli,
+                            shock_on_hit,
+                        );
+                    }
+                }
+            }
+            EnemyPassiveKind::LimaoReporterPhoto {
+                rank_s_ratio_bp,
+                rank_a_ratio_bp,
+                rank_s_punchline,
+                rank_a_punchline,
+                rank_b_punchline,
+                rank_s_elation_bp,
+                rank_a_elation_bp,
+                rank_b_elation_bp,
+                elation_turns,
+            } => {
+                self.units[dead_enemy].enemy_state.deathrattle_triggered = true;
+                let total_damage =
+                    u64::from(self.units[dead_enemy].enemy_state.limao_attack_damage);
+                let max_hp = u64::from(self.effective_max_hp(dead_enemy).max(1));
+                let (punchline, elation_bp) = if total_damage.saturating_mul(10_000)
+                    >= max_hp.saturating_mul(u64::from(rank_s_ratio_bp))
+                {
+                    (rank_s_punchline, rank_s_elation_bp)
+                } else if total_damage.saturating_mul(10_000)
+                    >= max_hp.saturating_mul(u64::from(rank_a_ratio_bp))
+                {
+                    (rank_a_punchline, rank_a_elation_bp)
+                } else {
+                    (rank_b_punchline, rank_b_elation_bp)
+                };
+                if punchline > 0 {
+                    self.add_punchline(dead_enemy, punchline);
+                }
+                let killer = self.units[dead_enemy]
+                    .enemy_state
+                    .limao_killer
+                    .filter(|&unit| self.allies().contains(&unit) && self.units[unit].hp > 0)
+                    .or_else(|| {
+                        let living: Vec<_> = self
+                            .allies()
+                            .filter(|&unit| self.units[unit].hp > 0)
+                            .collect();
+                        if living.is_empty() {
+                            None
+                        } else {
+                            let idx = self.rng.below(living.len() as u64) as usize;
+                            Some(living[idx])
+                        }
+                    });
+                if let Some(killer) = killer
+                    && elation_bp > 0
+                {
+                    self.apply_ally_buff_with_id(
+                        dead_enemy,
+                        killer,
+                        super::support::AllyBuffKind::Elation,
+                        elation_bp,
+                        elation_turns,
+                        Some("limao_elation_up"),
+                    );
                 }
             }
             _ => {}
@@ -7317,6 +7796,20 @@ impl Battle<'_> {
                     );
                 }
             }
+            EnemyOnHit::StrongReverberation {
+                base_chance_bp,
+                delay_bp,
+                turns,
+            } => {
+                if self.roll_status(actor, target, base_chance_bp, true)
+                    && self.apply_debuff(actor, target, DebuffKind::StrongReverberation, 0, turns)
+                {
+                    if delay_bp > 0 {
+                        self.delay_action(actor, target, delay_bp);
+                    }
+                    self.notify_enemies_strong_reverberation(target);
+                }
+            }
         }
     }
 
@@ -7814,7 +8307,26 @@ impl Battle<'_> {
     }
 
     pub(super) fn finish_enemy_action(&mut self) {
-        self.enemy_action = None;
+        let actor = self.enemy_action.take();
+        let gold_blood_ratio_bp = actor
+            .filter(|&unit| self.enemies().contains(&unit))
+            .map_or(0, |unit| {
+                self.units[unit].enemy_state.gold_blood_dot_ratio_bp
+            });
+        let party: Vec<_> = self.party_units().collect();
+        for target in party {
+            let taken = std::mem::take(&mut self.units[target].gold_blood_attack_damage);
+            if gold_blood_ratio_bp > 0
+                && taken > 0
+                && self.units[target].hp > 0
+                && let Some(source) = actor
+            {
+                let dot_damage = percentage_of(taken, gold_blood_ratio_bp);
+                if dot_damage > 0 {
+                    self.inflict_fixed_base_dot(source, target, Element::Imaginary, dot_damage, 1);
+                }
+            }
+        }
         for owner in self.allies() {
             if self.units[owner].hp > 0
                 && let Some(mechanics) = self.mechanics(owner)
@@ -8455,6 +8967,7 @@ impl Battle<'_> {
                     caster_hp_cap_multiplier,
                 },
             ),
+            DotScale::FixedBaseDamage(amount) => (10_000, DamageScale::FixedDirectDamage(amount)),
         };
         self.strike_scaled(
             actor,
@@ -8535,6 +9048,22 @@ impl Battle<'_> {
                     };
                     let state = &mut self.units[target].enemy_state;
                     state.aux_counter = state.aux_counter.max(hit_death_type);
+                }
+                EnemyPassiveKind::CivilianMechFoeMalfunction { .. } => {
+                    // Monster_W3_Clock_03_Initiate: OnBeforeBeingHitAll -> ElationDamage forces Is_Traitor = 1.
+                    let state = &mut self.units[target].enemy_state;
+                    if state.enhanced_state && !state.aux_flag && kind == DamageKind::Elation {
+                        state.aux_counter = 1;
+                        state.aux_flag = true;
+                    }
+                }
+                EnemyPassiveKind::LimaoReporterPhoto { .. } => {
+                    // MMonster_W5_Limao_00_Status: reset attack damage accumulator on each new attack.
+                    let state = &mut self.units[target].enemy_state;
+                    if state.last_hit_attack_index != self.attack_index {
+                        state.last_hit_attack_index = self.attack_index;
+                        state.limao_attack_damage = 0;
+                    }
                 }
                 _ => {}
             }
@@ -8725,6 +9254,9 @@ impl Battle<'_> {
                 } else {
                     0
                 };
+                if let DamageScale::FixedDirectDamage(amount) = scale {
+                    return percentage_of(amount, u32::from(ratio_bp));
+                }
                 if let DamageScale::Elation {
                     punchline,
                     factor_bp,
@@ -9852,6 +10384,47 @@ impl Battle<'_> {
         self.record_team_hp_loss(target, hp_loss, attack_index);
         if amount > 0 {
             self.notify_ally_health_event(target, attack_index);
+            if self.enemy_action == Some(actor)
+                && self.enemies().contains(&actor)
+                && self.units[actor].enemy_state.gold_blood_dot_ratio_bp > 0
+                && self.is_party_unit(target)
+            {
+                self.units[target].gold_blood_attack_damage = self.units[target]
+                    .gold_blood_attack_damage
+                    .saturating_add(amount);
+            }
+            if self.enemies().contains(&target)
+                && matches!(
+                    &self.plan.units[target].kit,
+                    Kit::OfficialEnemy(kit)
+                        if matches!(kit.passive, EnemyPassiveKind::LimaoReporterPhoto { .. })
+                )
+            {
+                let killer_candidate = if kind != DamageKind::TrueDamage {
+                    let candidate = self.memosprite_owner(actor).unwrap_or(actor);
+                    (self.allies().contains(&candidate) && self.units[candidate].hp > 0)
+                        .then_some(candidate)
+                } else {
+                    None
+                };
+                let state = &mut self.units[target].enemy_state;
+                state.limao_attack_damage = state.limao_attack_damage.saturating_add(amount);
+                if let Some(candidate) = killer_candidate {
+                    state.limao_killer = Some(candidate);
+                }
+            }
+        }
+        if kind == DamageKind::Elation
+            && self.enemies().contains(&target)
+            && matches!(
+                &self.plan.units[target].kit,
+                Kit::OfficialEnemy(kit)
+                    if matches!(kit.passive, EnemyPassiveKind::MagicalTroupeWeather { .. })
+            )
+        {
+            // OnBeforeMortallyWonded (hp == 0): switches Rain -> Sun (+2 Punchline) before Deathrattle;
+            // OnAfterBeingHitAll (hp > 0): switches Rain -> Sun (+2 Punchline, 25% self delay).
+            self.switch_magical_troupe_to_sun(target, self.units[target].hp > 0);
         }
         if hp_loss > 0
             && let Some(mechanics) = self.mechanics(target)

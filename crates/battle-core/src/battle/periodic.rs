@@ -45,6 +45,7 @@ pub(super) enum DotScale {
         hp_bp: u16,
         caster_hp_cap_multiplier: u16,
     },
+    FixedBaseDamage(u32),
 }
 
 #[derive(Clone, Copy)]
@@ -117,6 +118,36 @@ impl Battle<'_> {
             _ => return false,
         };
         kit.debuff_resist_for(key) >= 10_000
+    }
+
+    /// Inflicts a guaranteed, independently stacking DoT with fixed base damage
+    /// (`FinalFormulaType: ByBaseDamage`, `Stacking: Multiple`), used by Golden-Blood Hound.
+    pub(super) fn inflict_fixed_base_dot(
+        &mut self,
+        source: usize,
+        target: usize,
+        element: Element,
+        amount: u32,
+        turns: u32,
+    ) -> bool {
+        if self.hp(target).0 == 0 || amount == 0 || turns == 0 || self.resists_debuff(target) {
+            return false;
+        }
+        self.units[target].skill_dots.push(ActiveSkillDot {
+            source,
+            rule: SkillDot {
+                element,
+                damage: DotScale::FixedBaseDamage(amount),
+                origin: Action::Basic,
+                turns,
+                max_stacks: 1,
+            },
+            stacks: 1,
+            shares_vulnerability: false,
+            separate: true,
+        });
+        self.record_enemy_debuff(target);
+        true
     }
 
     pub(super) fn inflict_skill_dot_with_vulnerability(
