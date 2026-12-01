@@ -233,6 +233,12 @@ struct UnitState {
     ipc_performance_point_bp: u32,
     ipc_performance_points_gained_in_attack: u8,
     gold_blood_attack_damage: u32,
+    corrosion_rally_bp: u32,
+    corrosion_heal_per_target_bp: u32,
+    corrosion_strongth_bonus_bp: u32,
+    corrosion_strongth_active: bool,
+    corrosion_strongth_triggered_in_attack: bool,
+    corrosion_attack_hit_targets: Vec<usize>,
     enemy_state: enemy::EnemyRuntimeState,
 }
 
@@ -442,6 +448,12 @@ impl<'a> Battle<'a> {
                     ipc_performance_point_bp: 0,
                     ipc_performance_points_gained_in_attack: 0,
                     gold_blood_attack_damage: 0,
+                    corrosion_rally_bp: 0,
+                    corrosion_heal_per_target_bp: 0,
+                    corrosion_strongth_bonus_bp: 0,
+                    corrosion_strongth_active: false,
+                    corrosion_strongth_triggered_in_attack: false,
+                    corrosion_attack_hit_targets: Vec::new(),
                     enemy_state: match &unit.kit {
                         Kit::OfficialEnemy(kit) => kit.init_runtime_state(),
                         _ => enemy::EnemyRuntimeState::default(),
@@ -634,7 +646,13 @@ impl<'a> Battle<'a> {
                 }
                 target
             }
-            (Target::Enemy, Some(id)) => self.find_target(self.enemies(), id)?,
+            (Target::Enemy, Some(id)) => {
+                let target = self.find_target(self.enemies(), id)?;
+                if target.is_some_and(|unit| self.units[unit].enemy_state.stealth) {
+                    return Err(BattleError::InvalidTarget);
+                }
+                target
+            }
             (Target::SelfOnly | Target::AllAllies | Target::AllEnemies, None) => None,
             _ => return Err(BattleError::InvalidTarget),
         };
@@ -725,6 +743,9 @@ impl<'a> Battle<'a> {
         if consumes_performance_points {
             self.units[actor].ipc_performance_points_gained_in_attack = 0;
         }
+        if attacking && self.is_party_unit(actor) {
+            self.begin_ally_corrosion_attack(actor);
+        }
         self.prepare_skill_copy(actor, target, ability);
         target = self.action_target;
         self.notify_ally_action_started(actor, target, ability);
@@ -742,6 +763,9 @@ impl<'a> Battle<'a> {
                 command.action,
                 target.filter(|unit| self.enemies().contains(unit)),
             );
+        }
+        if attacking && self.is_party_unit(actor) {
+            self.finish_ally_corrosion_attack(actor);
         }
         if consumes_performance_points {
             self.consume_ally_performance_points_after_attack(actor);
@@ -1008,6 +1032,8 @@ impl<'a> Battle<'a> {
                 };
                 for unit in range.filter(|&unit| {
                     self.is_targetable(unit)
+                        && (!matches!(ability.target, Target::Enemy)
+                            || !self.units[unit].enemy_state.stealth)
                         && forced_target.is_none_or(|forced| forced == unit)
                         && (!matches!(ability.target, Target::OtherAlly) || unit != actor)
                 }) {
@@ -1147,8 +1173,9 @@ impl<'a> Battle<'a> {
     }
 
     fn turn_is_suspended(&self, unit: usize) -> bool {
-        matches!(&self.plan.units[unit].kit, Kit::Official(kit)
-            if kit.mechanics.suspends_turn(self, unit))
+        self.units[unit].enemy_state.action_suspended
+            || matches!(&self.plan.units[unit].kit, Kit::Official(kit)
+                if kit.mechanics.suspends_turn(self, unit))
     }
 
     fn mechanics(&self, unit: usize) -> Option<Arc<dyn Mechanics>> {
