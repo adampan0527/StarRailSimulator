@@ -232,6 +232,9 @@ struct UnitState {
     ipc_performance_points: u8,
     ipc_performance_point_bp: u32,
     ipc_performance_points_gained_in_attack: u8,
+    outrage_target: Option<usize>,
+    scholar_fire_damage_bp: u32,
+    scholar_fire_expires_after_turn: u32,
     enemy_state: enemy::EnemyRuntimeState,
 }
 
@@ -439,6 +442,9 @@ impl<'a> Battle<'a> {
                     ipc_performance_points: 0,
                     ipc_performance_point_bp: 0,
                     ipc_performance_points_gained_in_attack: 0,
+                    outrage_target: None,
+                    scholar_fire_damage_bp: 0,
+                    scholar_fire_expires_after_turn: 0,
                     enemy_state: match &unit.kit {
                         Kit::OfficialEnemy(kit) => kit.init_runtime_state(),
                         _ => enemy::EnemyRuntimeState::default(),
@@ -636,11 +642,16 @@ impl<'a> Battle<'a> {
         };
 
         let mechanics = self.mechanics(actor);
-        if let Some(unit) = self.taunted_enemy_source(actor).or_else(|| {
-            mechanics
-                .as_ref()
-                .and_then(|rules| rules.forced_action_target(self, actor, command.action))
-        }) && target != Some(unit)
+        if let Some(unit) = self.units[actor]
+            .outrage_target
+            .filter(|&unit| self.is_targetable(unit))
+            .or_else(|| self.taunted_enemy_source(actor))
+            .or_else(|| {
+                mechanics
+                    .as_ref()
+                    .and_then(|rules| rules.forced_action_target(self, actor, command.action))
+            })
+            && target != Some(unit)
         {
             return Err(BattleError::InvalidTarget);
         }
@@ -916,7 +927,9 @@ impl<'a> Battle<'a> {
                 return Err(BattleError::InvalidActor);
             }
         };
-        if self.taunted_enemy_source(actor).is_some() && action != Action::Basic {
+        if (self.taunted_enemy_source(actor).is_some() || self.has_outrage(actor))
+            && action != Action::Basic
+        {
             return Err(BattleError::IllegalTiming);
         }
         let ultimate_cost_milli = if action.is_ultimate() {
@@ -983,10 +996,14 @@ impl<'a> Battle<'a> {
         let Ok(CheckedAction { ability, .. }) = self.check_action(actor, action) else {
             return;
         };
-        let forced_target = self.taunted_enemy_source(actor).or_else(|| {
-            self.mechanics(actor)
-                .and_then(|rules| rules.forced_action_target(self, actor, action))
-        });
+        let forced_target = self.units[actor]
+            .outrage_target
+            .filter(|&unit| self.is_targetable(unit))
+            .or_else(|| self.taunted_enemy_source(actor))
+            .or_else(|| {
+                self.mechanics(actor)
+                    .and_then(|rules| rules.forced_action_target(self, actor, action))
+            });
         let mut add = |target: Option<usize>| {
             actions.push(Command {
                 decision_index: self.decision_index,
@@ -1555,6 +1572,20 @@ impl<'a> Battle<'a> {
                             mechanics.on_turn_start(self, owner, actor);
                         }
                     }
+                    self.units[actor].outrage_target = if self.has_outrage(actor) {
+                        let living_enemies: Vec<_> = self
+                            .enemies()
+                            .filter(|&unit| self.is_targetable(unit))
+                            .collect();
+                        if living_enemies.is_empty() {
+                            None
+                        } else {
+                            let idx = self.rng.below(living_enemies.len() as u64) as usize;
+                            Some(living_enemies[idx])
+                        }
+                    } else {
+                        None
+                    };
                     self.ordinary_actor = Some(actor);
                 }
                 Kit::Memosprite { .. } => unreachable!("memosprites use their owner's summon slot"),
@@ -1608,7 +1639,9 @@ impl<'a> Battle<'a> {
                 self.on_enemy_break_recovered(actor);
             }
             self.reset_gauge(actor);
-            if sublimation_blocks_action {
+            let strong_reverb_blocks_action = self.consume_strong_reverberation(actor);
+            if sublimation_blocks_action || strong_reverb_blocks_action {
+                self.expire_official_enemy_buffs(actor);
                 self.finish_turn(actor);
                 return false;
             }
@@ -1746,6 +1779,7 @@ impl<'a> Battle<'a> {
                 self.link_supporting_fire(enemy);
             }
         }
+        self.activate_initial_war_armor_halos();
         for owner in self.allies() {
             if self.units[owner].hp > 0
                 && let Some(mechanics) = self.mechanics(owner)

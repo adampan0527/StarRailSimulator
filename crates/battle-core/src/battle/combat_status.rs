@@ -79,6 +79,7 @@ pub(super) enum DebuffKind {
     AlienDream {
         heal_ratio_bp: u16,
     },
+    Outrage,
 }
 
 impl DebuffKind {
@@ -94,6 +95,7 @@ impl DebuffKind {
                 | Self::StrongReverberation
                 | Self::Fear
                 | Self::AlienDream { .. }
+                | Self::Outrage
                 | Self::Sublimation {
                     blocks_action: true
                 }
@@ -154,6 +156,7 @@ impl DebuffKind {
             Self::SwarmVulnerability { .. } => StatusKind::Vulnerability,
             Self::DeepFreeze { .. } => StatusKind::Slow,
             Self::AlienDream { .. } => StatusKind::AlienDream,
+            Self::Outrage => StatusKind::Taunt,
         }
     }
 
@@ -660,7 +663,9 @@ impl Battle<'_> {
                 super::enemy::EnemyBuffKind::VagrantInspire { .. }
                 | super::enemy::EnemyBuffKind::MaskFocusAttack { .. }
                 | super::enemy::EnemyBuffKind::Rebirth
-                | super::enemy::EnemyBuffKind::ValkyrieWrath => StatusKind::EnemyEnhanced,
+                | super::enemy::EnemyBuffKind::ValkyrieWrath
+                | super::enemy::EnemyBuffKind::ScholarPreach { .. }
+                | super::enemy::EnemyBuffKind::FastAction => StatusKind::EnemyEnhanced,
             };
             self.emit(
                 EventKind::StatusExpired(expired_kind),
@@ -781,15 +786,23 @@ impl Battle<'_> {
         )
     }
 
+    pub(super) fn has_outrage(&self, target: usize) -> bool {
+        self.units[target]
+            .debuffs
+            .iter()
+            .any(|status| status.kind == DebuffKind::Outrage)
+    }
+
     pub(super) fn apply_swarm_vulnerability(
         &mut self,
         source: usize,
         target: usize,
+        stacks_added: u8,
         per_stack_bp: u32,
         max_stacks: u8,
         turns: u32,
     ) -> bool {
-        if self.immune_to_debuffs(target) || self.units[target].hp == 0 {
+        if self.immune_to_debuffs(target) || self.units[target].hp == 0 || stacks_added == 0 {
             return false;
         }
         let expires = self.units[target].normal_turns.saturating_add(turns);
@@ -807,20 +820,21 @@ impl Battle<'_> {
                 let cap = (*existing_max).max(max_stacks);
                 *existing_max = cap;
                 *existing_per_stack = per_stack_bp;
-                *stacks = stacks.saturating_add(1).min(cap);
+                *stacks = stacks.saturating_add(stacks_added).min(cap);
                 existing.bp = u32::from(*stacks).saturating_mul(per_stack_bp);
                 existing.source = source;
                 existing.expires_after_turn = Some(expires);
             }
         } else {
+            let initial_stacks = stacks_added.min(max_stacks.max(1));
             self.units[target].debuffs.push(Debuff {
                 source,
                 kind: DebuffKind::SwarmVulnerability {
                     per_stack_bp,
                     max_stacks,
-                    stacks: 1,
+                    stacks: initial_stacks,
                 },
-                bp: per_stack_bp,
+                bp: u32::from(initial_stacks).saturating_mul(per_stack_bp),
                 expires_after_turn: Some(expires),
             });
         }

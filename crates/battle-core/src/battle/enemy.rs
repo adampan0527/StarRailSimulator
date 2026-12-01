@@ -51,6 +51,12 @@ pub(super) enum EnemyBuffKind {
         speed_ratio_bp: u32,
     },
     ValkyrieWrath,
+    ScholarPreach {
+        source: usize,
+        speed_ratio_bp: u32,
+        damage_bonus_bp: u32,
+    },
+    FastAction,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -101,6 +107,12 @@ pub(super) struct EnemyRuntimeState {
     pub performance_points: u8,
     pub performance_point_damage_bp: u32,
     pub performance_point_transferred: bool,
+    pub war_armor_layers: u8,
+    pub war_armor_base_max: u8,
+    pub war_armor_halo_bonus: u8,
+    pub war_armor_halo_active: bool,
+    pub war_armor_broken_this_attack: bool,
+    pub harpy_skill_used: bool,
 }
 
 impl EnemyRuntimeState {
@@ -123,7 +135,8 @@ impl EnemyRuntimeState {
     pub fn total_speed_ratio_bonus_bp(&self) -> u32 {
         let buff_bonus = self.dispellable_buffs.iter().fold(0_u32, |acc, buff| {
             let add = match *buff {
-                EnemyBuffKind::RebirthAccelerate { speed_ratio_bp } => speed_ratio_bp,
+                EnemyBuffKind::RebirthAccelerate { speed_ratio_bp }
+                | EnemyBuffKind::ScholarPreach { speed_ratio_bp, .. } => speed_ratio_bp,
                 _ => 0,
             };
             acc.saturating_add(add)
@@ -149,7 +162,37 @@ impl EnemyRuntimeState {
             .any(|buff| matches!(buff, EnemyBuffKind::ValkyrieWrath))
     }
 
+    pub fn has_scholar_preach(&self) -> bool {
+        self.dispellable_buffs
+            .iter()
+            .any(|buff| matches!(buff, EnemyBuffKind::ScholarPreach { .. }))
+    }
+
+    pub fn has_fast_action(&self) -> bool {
+        self.dispellable_buffs
+            .iter()
+            .any(|buff| matches!(buff, EnemyBuffKind::FastAction))
+    }
+
+    pub fn effective_war_armor_max(&self) -> u8 {
+        self.war_armor_base_max
+            .saturating_add(self.war_armor_halo_bonus)
+    }
+
+    pub fn has_war_armor(&self) -> bool {
+        self.war_armor_layers > 0
+    }
+
     pub fn total_damage_bonus_bp(&self) -> u32 {
+        let buff_bonus = self.dispellable_buffs.iter().fold(0_u32, |acc, buff| {
+            let add = match *buff {
+                EnemyBuffKind::ScholarPreach {
+                    damage_bonus_bp, ..
+                } => damage_bonus_bp,
+                _ => 0,
+            };
+            acc.saturating_add(add)
+        });
         self.enhanced_damage_bonus_bp
             .saturating_add(
                 u32::from(self.temp_damage_stacks).saturating_mul(self.temp_damage_per_stack_bp),
@@ -157,6 +200,7 @@ impl EnemyRuntimeState {
             .saturating_add(
                 u32::from(self.performance_points).saturating_mul(self.performance_point_damage_bp),
             )
+            .saturating_add(buff_bonus)
     }
 
     pub fn add_temp_attack_stack(
@@ -203,6 +247,8 @@ pub(super) struct EnemySelectContext {
     pub has_unmarked_party_target: bool,
     pub any_ally_team_locked: bool,
     pub has_vanity_possess_target: bool,
+    pub has_scholar_preach_target: bool,
+    pub has_harpy_fast_action_target: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -302,10 +348,32 @@ pub(super) enum EnemyPassiveKind {
         element: Element,
         caster_max_hp_ratio_bp: u32,
         toughness: u16,
+        vuln_stacks_added: u8,
         vuln_per_stack_bp: u32,
         vuln_max_stacks: u8,
         vuln_turns: u32,
     },
+    JuvenileStingSplit {
+        element: Element,
+        caster_max_hp_ratio_bp: u32,
+        toughness: u16,
+        vuln_stacks_added: u8,
+        vuln_per_stack_bp: u32,
+        vuln_max_stacks: u8,
+        vuln_turns: u32,
+        split_delay_ratio_bp: u32,
+    },
+    WarArmor {
+        max_layers: u8,
+        dr_bp: u32,
+        break_damage_max_hp_bp: u32,
+        break_delay_bp: u16,
+        break_energy_ratio_bp: u32,
+        post_break_damage_max_hp_bp: u32,
+        scholar_death_buff: Option<(u32, u32, u32)>,
+        choir_halo_bonus_layers: u8,
+    },
+    HarpySwiftMonitor,
     SanctionRate {
         speed_bonus_micros: u64,
     },
@@ -856,6 +924,38 @@ pub(super) enum EnemySkillAction {
         damage_per_stack_bp: u32,
     },
     TeamLeaderAppraisal,
+    BlastSelfDestructOutrage {
+        element: Element,
+        main_multiplier_bp: u32,
+        adjacent_multiplier_bp: u32,
+        sp_hit_milli: u32,
+        adjacent_sp_hit_milli: u32,
+        outrage_chance_bp: u32,
+        outrage_turns: u32,
+    },
+    StrongmanCharge {
+        element: Element,
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+        unstable_chance_bp: u32,
+        unstable_turns: u32,
+        shake_delay_bp: u16,
+    },
+    ScholarPreach {
+        speed_ratio_bp: u32,
+        damage_bonus_bp: u32,
+    },
+    ShooterVolley {
+        element: Element,
+        hit_multiplier_bp: u32,
+        repeat_bonus_multiplier_bp: u32,
+        shielded_shots: u8,
+        sp_hit_milli: u32,
+    },
+    ChoirHymn {
+        bonus_layers: u8,
+    },
+    HarpyFastAction,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -897,6 +997,10 @@ pub(super) enum EliteAiKind {
     WinderGoon,
     InsatiableVanity,
     WoodenLupus,
+    LesserSting,
+    Scholar,
+    Choir,
+    Harpy,
 }
 
 #[derive(Clone, Debug)]
@@ -978,7 +1082,12 @@ impl OfficialEnemyKit {
                 damage_reduction_bp,
                 ..
             } => damage_reduction_bp,
+            EnemyPassiveKind::WarArmor { dr_bp, .. } => dr_bp,
             _ => 0,
+        };
+        let (war_armor_layers, war_armor_base_max) = match self.passive {
+            EnemyPassiveKind::WarArmor { max_layers, .. } => (max_layers, max_layers),
+            _ => (0, 0),
         };
         let incoming_direct_reduction_bp = match self.passive {
             EnemyPassiveKind::DecayingShadowVeil {
@@ -1037,6 +1146,12 @@ impl OfficialEnemyKit {
             performance_points: 0,
             performance_point_damage_bp: 0,
             performance_point_transferred: false,
+            war_armor_layers,
+            war_armor_base_max,
+            war_armor_halo_bonus: 0,
+            war_armor_halo_active: false,
+            war_armor_broken_this_attack: false,
+            harpy_skill_used: false,
         }
     }
 
@@ -2048,6 +2163,45 @@ fn select_elite_skill(
                 }
             }
         },
+        // 8022020 次蛰虫: AIFlag 1 -> Skill01 预备兵器 (set AIFlag=2); AIFlag 2 -> Skill02 引爆扩散 (set AIFlag=1).
+        // Weakness break resets AIFlag back to 1.
+        EliteAiKind::LesserSting => match state.ai_flag {
+            2 => {
+                state.ai_flag = 1;
+                Some(1) // Skill02 引爆扩散
+            }
+            _ => {
+                state.ai_flag = 2;
+                Some(0) // Skill01 预备兵器
+            }
+        },
+        // 4012020 天谴哲人: prefers Skill01 「斗争即正义」 if any living enemy teammate lacks BookTarget; otherwise Skill02 「战是万物父」.
+        EliteAiKind::Scholar => {
+            if ctx.has_scholar_preach_target {
+                Some(0) // Skill01 「斗争即正义」
+            } else {
+                Some(1) // Skill02 「战是万物父」
+            }
+        }
+        // 4012040 天谴歌队: uses Skill03 礼赞尼卡多利 if not in Halo state, not enhanced by another Choir, and has >=1 teammate; else Skill02 投进柔软的火焰.
+        EliteAiKind::Choir => {
+            if !state.war_armor_halo_active
+                && state.war_armor_halo_bonus == 0
+                && ctx.living_teammates >= 1
+            {
+                Some(0) // Skill03 礼赞尼卡多利
+            } else {
+                Some(1) // Skill02 投进柔软的火焰
+            }
+        }
+        // 4022010 流星铁鹰: uses Skill02 如流星闪耀 once _ListenSkillUsed == 1 and >=1 teammate lacks FastAction; else Skill01 划破夜空.
+        EliteAiKind::Harpy => {
+            if state.harpy_skill_used && ctx.has_harpy_fast_action_target {
+                Some(1) // Skill02 如流星闪耀
+            } else {
+                Some(0) // Skill01 划破夜空
+            }
+        }
     }
 }
 
@@ -2160,7 +2314,7 @@ fn catalog() -> Result<&'static EnemyCatalog, BattleError> {
 /// Xianzhou regular units + Batch 10 of 5 Jarilo-VI / Xianzhou Elites & IPC Performance Point team)
 /// whose AI state machines, skill multipliers, hit splits, passive hooks, and secondary effects
 /// have been verified against `ConfigAI`, `ConfigCharacter`, and `ConfigAbility`.
-const VERIFIED_OFFICIAL_ENEMIES: [&str; 68] = [
+const VERIFIED_OFFICIAL_ENEMIES: [&str; 75] = [
     "8001010", // 炎华造物
     "8001020", // 霜晶造物
     "1002040", // 银鬃近卫
@@ -2229,6 +2383,13 @@ const VERIFIED_OFFICIAL_ENEMIES: [&str; 68] = [
     "8032010", // 基层员工•外勤
     "8032020", // 基层员工•安保
     "8033010", // 资深员工•组长
+    "8022010", // 幼蛰虫
+    "8022020", // 次蛰虫
+    "4012010", // 天谴斗士
+    "4012020", // 天谴哲人
+    "4012030", // 天谴猎手
+    "4012040", // 天谴歌队
+    "4022010", // 流星铁鹰
 ];
 
 pub fn supports_official_enemy(enemy_id: &str) -> bool {
@@ -4694,6 +4855,7 @@ fn build_verified_elite_kit(raw: &RawEnemy) -> Result<Option<EliteKitSpec>, Batt
                     element: Element::Quantum,
                     caster_max_hp_ratio_bp: param_bp(sp, 0)?,
                     toughness,
+                    vuln_stacks_added: 1,
                     vuln_per_stack_bp: param_bp(sp, 2)?,
                     vuln_max_stacks,
                     vuln_turns: param_turns(sp, 3)?,
@@ -5138,6 +5300,305 @@ fn build_verified_elite_kit(raw: &RawEnemy) -> Result<Option<EliteKitSpec>, Batt
                 skills,
             }))
         }
+        // 8022010 幼蛰虫: Sequence Skill01 振翅 (200% Wind Single, SP 10, 100% Wind Shear 50% ATK 3t max 5);
+        // Passive Split inserts Skill02 次分裂 (summons 1x 8022010 with DelayRatio 0.5) on turn 1 and every 2 turns when field < 5 and not recovering from Break;
+        // Deathrattle 蛰亡语 deals 50% Caster Max HP Wind + 10 Wind Toughness + 1 stack of +10% Vulnerability (max 10, 3t) to all enemy teammates.
+        "8022010" => {
+            let s1 = find_skill("802201001")?; // 振翅 params=[2, 1, 0.5, 3, 5], spHit=10
+            let sp = find_skill("802201004")?; // 蛰亡语 params=[0.5, 1, 0.1, 3, 10, 30]
+            let stance_raw = sp.params.get(5).copied().ok_or_else(|| {
+                BattleError::InvalidInput(format!(
+                    "enemy {} skill {} missing param[5]",
+                    raw.id, sp.id
+                ))
+            })?;
+            let toughness = u16::try_from(scaled_u32(stance_raw / 3.0, "toughness", &raw.id)?)
+                .map_err(|_| {
+                    BattleError::InvalidInput(format!("enemy {} toughness overflow", raw.id))
+                })?;
+            let vuln_stacks_added = u8::try_from(param_turns(sp, 1)?).unwrap_or(1);
+            let vuln_max_stacks = u8::try_from(param_turns(sp, 4)?).unwrap_or(10);
+            let skills = vec![EnemySkillPlan {
+                id: s1.id.clone(),
+                action: EnemySkillAction::SingleAttack {
+                    element: Element::Wind,
+                    multiplier_bp: param_bp(s1, 0)?,
+                    sp_hit_milli: sp_milli(s1)?,
+                    on_hit: Some(EnemyOnHit::Dot {
+                        element: Element::Wind,
+                        scale: EnemyDotScale::Attack(param_u16_bp(s1, 2)?),
+                        base_chance_bp: 10_000,
+                        turns: param_turns(s1, 3)?,
+                    }),
+                },
+            }];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Sequence(vec![0]),
+                actions_per_turn: 1,
+                summon_specs: vec![
+                    "8022010".into(),
+                    "8022010".into(),
+                    "8022010".into(),
+                    "8022010".into(),
+                ],
+                passive: EnemyPassiveKind::JuvenileStingSplit {
+                    element: Element::Wind,
+                    caster_max_hp_ratio_bp: param_bp(sp, 0)?,
+                    toughness,
+                    vuln_stacks_added,
+                    vuln_per_stack_bp: param_bp(sp, 2)?,
+                    vuln_max_stacks,
+                    vuln_turns: param_turns(sp, 3)?,
+                    split_delay_ratio_bp: 5_000,
+                },
+                skills,
+            }))
+        }
+        // 8022020 次蛰虫: AIFlag 1 -> Skill01 预备兵器 (Charge), AIFlag 2 -> Skill02 引爆扩散 (removes Deathrattle, Blast 300%/300% Wind, SP 10/10, 100% Outrage 2t, ForceKill self).
+        // Weakness Break cancels charge and resets AIFlag to 1.
+        // Deathrattle 蛰亡语 deals 60% Caster Max HP Wind + 10 Wind Toughness + 2 stacks of +10% Vulnerability (max 10, 3t) to all enemy teammates.
+        "8022020" => {
+            let s1 = find_skill("802202001")?; // 预备兵器 params=[]
+            let s2 = find_skill("802202002")?; // 引爆扩散 params=[3, 3, 2], spHit=10
+            let sp = find_skill("802202004")?; // 蛰亡语 params=[0.6, 2, 0.1, 3, 10, 30]
+            let stance_raw = sp.params.get(5).copied().ok_or_else(|| {
+                BattleError::InvalidInput(format!(
+                    "enemy {} skill {} missing param[5]",
+                    raw.id, sp.id
+                ))
+            })?;
+            let toughness = u16::try_from(scaled_u32(stance_raw / 3.0, "toughness", &raw.id)?)
+                .map_err(|_| {
+                    BattleError::InvalidInput(format!("enemy {} toughness overflow", raw.id))
+                })?;
+            let vuln_stacks_added = u8::try_from(param_turns(sp, 1)?).unwrap_or(2);
+            let vuln_max_stacks = u8::try_from(param_turns(sp, 4)?).unwrap_or(10);
+            let s2_sp = sp_milli(s2)?;
+            let skills = vec![
+                EnemySkillPlan {
+                    id: s1.id.clone(),
+                    action: EnemySkillAction::ChargeSkill,
+                },
+                EnemySkillPlan {
+                    id: s2.id.clone(),
+                    action: EnemySkillAction::BlastSelfDestructOutrage {
+                        element: Element::Wind,
+                        main_multiplier_bp: param_bp(s2, 0)?,
+                        adjacent_multiplier_bp: param_bp(s2, 1)?,
+                        sp_hit_milli: s2_sp,
+                        adjacent_sp_hit_milli: s2_sp,
+                        outrage_chance_bp: 10_000,
+                        outrage_turns: param_turns(s2, 2)?,
+                    },
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::LesserSting),
+                actions_per_turn: 1,
+                summon_specs: Vec::new(),
+                passive: EnemyPassiveKind::DeathrattleStingBurst {
+                    element: Element::Wind,
+                    caster_max_hp_ratio_bp: param_bp(sp, 0)?,
+                    toughness,
+                    vuln_stacks_added,
+                    vuln_per_stack_bp: param_bp(sp, 2)?,
+                    vuln_max_stacks,
+                    vuln_turns: param_turns(sp, 3)?,
+                },
+                skills,
+            }))
+        }
+        // 4012010 天谴斗士: War Armor 3 layers (-10% DMG taken; break deals 30% Max HP Imaginary, 30% delay, +6% Max Energy to breaker; +10% Max HP Imaginary per hit while broken; restores at turn end).
+        // Skill01 第三轨道的冲撞: 300% Physical Single (SP 15); if War Armor >= 1, 40% Reverberation (1t, 40% delay) on target; if War Armor == 0, inflicts Reverberation (1t, 40% delay) on self.
+        "4012010" => {
+            let s1 = find_skill("401201001")?; // 第三轨道的冲撞 params=[3, 0.4, 1, 0.4], spHit=15
+            let sp = find_skill("401201002")?; // 城邦守护者 params=[3, 0.3, 0.1, 0.1, 0.06, 0.3]
+            let max_layers = u8::try_from(param_turns(sp, 0)?).unwrap_or(3);
+            let skills = vec![EnemySkillPlan {
+                id: s1.id.clone(),
+                action: EnemySkillAction::StrongmanCharge {
+                    element: Element::Physical,
+                    multiplier_bp: param_bp(s1, 0)?,
+                    sp_hit_milli: sp_milli(s1)?,
+                    unstable_chance_bp: param_bp(s1, 1)?,
+                    unstable_turns: param_turns(s1, 2)?,
+                    shake_delay_bp: param_u16_bp(s1, 3)?,
+                },
+            }];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Sequence(vec![0]),
+                actions_per_turn: 1,
+                summon_specs: Vec::new(),
+                passive: EnemyPassiveKind::WarArmor {
+                    max_layers,
+                    dr_bp: param_bp(sp, 2)?,
+                    break_damage_max_hp_bp: param_bp(sp, 5)?,
+                    break_delay_bp: param_u16_bp(sp, 1)?,
+                    break_energy_ratio_bp: param_bp(sp, 4)?,
+                    post_break_damage_max_hp_bp: param_bp(sp, 3)?,
+                    scholar_death_buff: None,
+                    choir_halo_bonus_layers: 0,
+                },
+                skills,
+            }))
+        }
+        // 4012020 天谴哲人: War Armor 3 layers; prefers Skill01 「斗争即正义」 (+30% SPD & +30% DMG to an enemy teammate until Scholar's next turn or War Armor break/death),
+        // else Skill02 「战是万物父」 (300% Physical Single, SP 15).
+        // Passive 「永恒的活火」: on death to an ally, grants killer +30% SPD & +30% DMG for 2 turns.
+        "4012020" => {
+            let s1 = find_skill("401202001")?; // 「斗争即正义」 params=[0.3, 0.3]
+            let s2 = find_skill("401202002")?; // 「战是万物父」 params=[3], spHit=15
+            let sp2 = find_skill("401202003")?; // 「永恒的活火」 params=[0.3, 0.3, 2]
+            let sp = find_skill("401202004")?; // 城邦守护者 params=[3, 0.3, 0.1, 0.1, 0.06, 0.3]
+            let max_layers = u8::try_from(param_turns(sp, 0)?).unwrap_or(3);
+            let skills = vec![
+                EnemySkillPlan {
+                    id: s1.id.clone(),
+                    action: EnemySkillAction::ScholarPreach {
+                        speed_ratio_bp: param_bp(s1, 0)?,
+                        damage_bonus_bp: param_bp(s1, 1)?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s2.id.clone(),
+                    action: EnemySkillAction::SingleAttack {
+                        element: Element::Physical,
+                        multiplier_bp: param_bp(s2, 0)?,
+                        sp_hit_milli: sp_milli(s2)?,
+                        on_hit: None,
+                    },
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::Scholar),
+                actions_per_turn: 1,
+                summon_specs: Vec::new(),
+                passive: EnemyPassiveKind::WarArmor {
+                    max_layers,
+                    dr_bp: param_bp(sp, 2)?,
+                    break_damage_max_hp_bp: param_bp(sp, 5)?,
+                    break_delay_bp: param_u16_bp(sp, 1)?,
+                    break_energy_ratio_bp: param_bp(sp, 4)?,
+                    post_break_damage_max_hp_bp: param_bp(sp, 3)?,
+                    scholar_death_buff: Some((
+                        param_bp(sp2, 0)?,
+                        param_bp(sp2, 1)?,
+                        param_turns(sp2, 2)?,
+                    )),
+                    choir_halo_bonus_layers: 0,
+                },
+                skills,
+            }))
+        }
+        // 4012030 天谴猎手: War Armor 3 layers; Sequence Skill01 送出哀泣的飞矢:
+        // If War Armor == 0: 1 shot of 100% Thunder (SP 8) at selected target;
+        // If War Armor > 0: 5 shots, prioritizing unmarked party members right-to-left (100% Thunder, SP 8),
+        // then random living party member (100% Thunder, SP 4 + bonus 200% Thunder, SP 0).
+        "4012030" => {
+            let s1 = find_skill("401203001")?; // 送出哀泣的飞矢 params=[1, 5, 2], spHit=8
+            let sp = find_skill("401203002")?; // 城邦守护者 params=[3, 0.3, 0.1, 0.1, 0.06, 0.3]
+            let max_layers = u8::try_from(param_turns(sp, 0)?).unwrap_or(3);
+            let shielded_shots = u8::try_from(param_turns(s1, 1)?).unwrap_or(5);
+            let skills = vec![EnemySkillPlan {
+                id: s1.id.clone(),
+                action: EnemySkillAction::ShooterVolley {
+                    element: Element::Thunder,
+                    hit_multiplier_bp: param_bp(s1, 0)?,
+                    repeat_bonus_multiplier_bp: param_bp(s1, 2)?,
+                    shielded_shots,
+                    sp_hit_milli: sp_milli(s1)?,
+                },
+            }];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Sequence(vec![0]),
+                actions_per_turn: 1,
+                summon_specs: Vec::new(),
+                passive: EnemyPassiveKind::WarArmor {
+                    max_layers,
+                    dr_bp: param_bp(sp, 2)?,
+                    break_damage_max_hp_bp: param_bp(sp, 5)?,
+                    break_delay_bp: param_u16_bp(sp, 1)?,
+                    break_energy_ratio_bp: param_bp(sp, 4)?,
+                    post_break_damage_max_hp_bp: param_bp(sp, 3)?,
+                    scholar_death_buff: None,
+                    choir_halo_bonus_layers: 0,
+                },
+                skills,
+            }))
+        }
+        // 4012040 天谴歌队: War Armor 2 layers; enters battle in 战歌 Halo (+2 max War Armor layers to all other War Armor teammates while Choir has War Armor > 0);
+        // Skill03 礼赞尼卡多利 re-enters Halo when not active & not enhanced by another Choir & >=1 teammate;
+        // Skill02 投进柔软的火焰: Blast 300%/200% Imaginary (SP 10/10).
+        "4012040" => {
+            let s3 = find_skill("401204001")?; // 礼赞尼卡多利 params=[0.05, 2, 2]
+            let s2 = find_skill("401204002")?; // 投进柔软的火焰 params=[3, 2], spHit=10
+            let sp = find_skill("401204003")?; // 城邦守护者 params=[2, 0.3, 0.1, 0.1, 0.06, 0.3]
+            let max_layers = u8::try_from(param_turns(sp, 0)?).unwrap_or(2);
+            let bonus_layers = u8::try_from(param_turns(s3, 1)?).unwrap_or(2);
+            let s2_sp = sp_milli(s2)?;
+            let skills = vec![
+                EnemySkillPlan {
+                    id: s3.id.clone(),
+                    action: EnemySkillAction::ChoirHymn { bonus_layers },
+                },
+                EnemySkillPlan {
+                    id: s2.id.clone(),
+                    action: EnemySkillAction::BlastAttack {
+                        element: Element::Imaginary,
+                        main_multiplier_bp: param_bp(s2, 0)?,
+                        adjacent_multiplier_bp: param_bp(s2, 1)?,
+                        sp_hit_milli: s2_sp,
+                        adjacent_sp_hit_milli: s2_sp,
+                        on_hit: None,
+                    },
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::Choir),
+                actions_per_turn: 1,
+                summon_specs: Vec::new(),
+                passive: EnemyPassiveKind::WarArmor {
+                    max_layers,
+                    dr_bp: param_bp(sp, 2)?,
+                    break_damage_max_hp_bp: param_bp(sp, 5)?,
+                    break_delay_bp: param_u16_bp(sp, 1)?,
+                    break_energy_ratio_bp: param_bp(sp, 4)?,
+                    post_break_damage_max_hp_bp: param_bp(sp, 3)?,
+                    scholar_death_buff: None,
+                    choir_halo_bonus_layers: bonus_layers,
+                },
+                skills,
+            }))
+        }
+        // 4022010 流星铁鹰: Turn 1 uses Skill01 划破夜空 (200% Wind Single, SP 5), which sets _ListenSkillUsed=1 on all Harpies;
+        // subsequently uses Skill02 如流星闪耀 (grants 1 stack of FastAction/风行 to a living teammate without it, causing them to immediately act at turn end),
+        // or Skill01 if no valid teammate exists.
+        "4022010" => {
+            let s1 = find_skill("402201001")?; // 划破夜空 params=[2], spHit=5
+            let s2 = find_skill("402201002")?; // 如流星闪耀 params=[]
+            let skills = vec![
+                EnemySkillPlan {
+                    id: s1.id.clone(),
+                    action: EnemySkillAction::SingleAttack {
+                        element: Element::Wind,
+                        multiplier_bp: param_bp(s1, 0)?,
+                        sp_hit_milli: sp_milli(s1)?,
+                        on_hit: None,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s2.id.clone(),
+                    action: EnemySkillAction::HarpyFastAction,
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::Harpy),
+                actions_per_turn: 1,
+                summon_specs: Vec::new(),
+                passive: EnemyPassiveKind::HarpySwiftMonitor,
+                skills,
+            }))
+        }
         _ => Ok(None),
     }
 }
@@ -5459,6 +5920,8 @@ mod tests {
             has_unmarked_party_target: false,
             any_ally_team_locked: false,
             has_vanity_possess_target: false,
+            has_scholar_preach_target: false,
+            has_harpy_fast_action_target: false,
         };
         let mut rng = Rng::new(1);
         let mut state = kit.init_runtime_state();
@@ -5505,6 +5968,8 @@ mod tests {
             has_unmarked_party_target: false,
             any_ally_team_locked: false,
             has_vanity_possess_target: false,
+            has_scholar_preach_target: false,
+            has_harpy_fast_action_target: false,
         };
         let mut rng = Rng::new(1);
         let mut state = kit.init_runtime_state();
