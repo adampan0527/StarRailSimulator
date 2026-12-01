@@ -232,6 +232,7 @@ struct UnitState {
     ipc_performance_points: u8,
     ipc_performance_point_bp: u32,
     ipc_performance_points_gained_in_attack: u8,
+    gold_blood_attack_damage: u32,
     enemy_state: enemy::EnemyRuntimeState,
 }
 
@@ -440,6 +441,7 @@ impl<'a> Battle<'a> {
                     ipc_performance_points: 0,
                     ipc_performance_point_bp: 0,
                     ipc_performance_points_gained_in_attack: 0,
+                    gold_blood_attack_damage: 0,
                     enemy_state: match &unit.kit {
                         Kit::OfficialEnemy(kit) => kit.init_runtime_state(),
                         _ => enemy::EnemyRuntimeState::default(),
@@ -1572,6 +1574,7 @@ impl<'a> Battle<'a> {
 
     fn resolve_enemy_turn(&mut self, actor: usize) -> bool {
         let sublimation_blocks_action = self.expire_sublimation(actor);
+        self.on_official_enemy_turn_start(actor);
         for owner in self.allies() {
             if self.units[owner].hp > 0
                 && let Some(mechanics) = self.mechanics(owner)
@@ -1661,6 +1664,7 @@ impl<'a> Battle<'a> {
             self.finish_debuff_action(actor, parent_debuff_targets);
         }
         self.finish_turn(actor);
+        self.on_official_enemy_turn_end(actor);
         if acted {
             self.notify_unit_action_finished(actor);
         }

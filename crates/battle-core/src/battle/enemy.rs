@@ -103,6 +103,9 @@ pub(super) struct EnemyRuntimeState {
     pub performance_point_transferred: bool,
     pub guarded_by: Option<(usize, u32)>,
     pub guard_triggered_in_attack: bool,
+    pub gold_blood_dot_ratio_bp: u32,
+    pub limao_attack_damage: u32,
+    pub limao_killer: Option<usize>,
 }
 
 impl EnemyRuntimeState {
@@ -339,6 +342,39 @@ pub(super) enum EnemyPassiveKind {
         damage_reduction_bp: u32,
         punchline_threshold: u32,
     },
+    GoldenBloodResonance,
+    GoldenBloodHound {
+        dot_ratio_bp: u32,
+    },
+    CivilianMechFoeMalfunction {
+        friendly_fire_max_hp_bp: u32,
+        friendly_fire_toughness: u16,
+        friendly_fire_punchline: u32,
+        normal_hit_traitor_chance_bp: u32,
+    },
+    MagicalTroupeWeather {
+        sun_punchline: u32,
+        sun_self_delay_bp: u16,
+        rain_bounce_count: u8,
+        rain_bounce_multiplier_bp: u32,
+        rain_bounce_sp_hit_milli: u32,
+        rain_shock_chance_bp: u32,
+        rain_shock_multiplier_bp: u16,
+        rain_shock_turns: u32,
+        sun_crit_damage_bp: u32,
+        sun_crit_damage_turns: u32,
+    },
+    LimaoReporterPhoto {
+        rank_s_ratio_bp: u32,
+        rank_a_ratio_bp: u32,
+        rank_s_punchline: u32,
+        rank_a_punchline: u32,
+        rank_b_punchline: u32,
+        rank_s_elation_bp: u32,
+        rank_a_elation_bp: u32,
+        rank_b_elation_bp: u32,
+        elation_turns: u32,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -425,6 +461,11 @@ pub(super) enum EnemyOnHit {
         slow_per_stack_bp: u16,
         ice_res_down_per_stack_bp: u16,
         max_stacks: u8,
+    },
+    StrongReverberation {
+        base_chance_bp: u32,
+        delay_bp: u16,
+        turns: u32,
     },
 }
 
@@ -876,6 +917,23 @@ pub(super) enum EnemySkillAction {
     LoyalGuard {
         punchline_gain: u32,
     },
+    GoldenBloodPheasantPeck {
+        element: Element,
+        main_multiplier_bp: u32,
+        main_sp_hit_milli: u32,
+        assist_multiplier_bp: u32,
+        assist_sp_hit_milli: u32,
+    },
+    GoldenBloodPheasantResonance,
+    CivilianMechCharge,
+    CivilianMechWindmillPunch {
+        element: Element,
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+        shake_chance_bp: u32,
+        shake_delay_bp: u16,
+        normal_punchline: u32,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -918,6 +976,8 @@ pub(super) enum EliteAiKind {
     InsatiableVanity,
     WoodenLupus,
     LoyalHound,
+    GoldenBloodPheasant,
+    CivilianMech,
 }
 
 #[derive(Clone, Debug)]
@@ -1023,6 +1083,10 @@ impl OfficialEnemyKit {
             }
             _ => {}
         }
+        let initial_gold_blood_dot_ratio_bp = match self.passive {
+            EnemyPassiveKind::GoldenBloodHound { dot_ratio_bp } => dot_ratio_bp,
+            _ => 0,
+        };
         EnemyRuntimeState {
             sequence_cursor: 0,
             locked_target: None,
@@ -1066,6 +1130,9 @@ impl OfficialEnemyKit {
             performance_point_transferred: false,
             guarded_by: None,
             guard_triggered_in_attack: false,
+            gold_blood_dot_ratio_bp: initial_gold_blood_dot_ratio_bp,
+            limao_attack_damage: 0,
+            limao_killer: None,
         }
     }
 
@@ -2085,6 +2152,27 @@ fn select_elite_skill(
                 Some(0) // Skill01 缉拿
             }
         }
+        // 4062010 金血忆灵•雉形: Monster_W4_Turkey_00_AI.json
+        // Has MMonster_W4_Turkey_00_Skill02_Power (enhanced_state) -> Skill01 (罪血啄食), else Skill02 (罪血共鸣).
+        EliteAiKind::GoldenBloodPheasant => {
+            if state.enhanced_state {
+                Some(0) // Skill01 罪血啄食
+            } else {
+                Some(1) // Skill02 罪血共鸣
+            }
+        }
+        // 5012090 SD民用机铠: Monster_W3_Clock_03_AI.json
+        // Starts at AIFlag=1 -> set 2 & Skill01 (力量强化中); AIFlag=2 -> set 1 & Skill02 (风车破颜拳).
+        EliteAiKind::CivilianMech => match state.ai_flag {
+            2 => {
+                state.ai_flag = 1;
+                Some(1) // Skill02 风车破颜拳
+            }
+            _ => {
+                state.ai_flag = 2;
+                Some(0) // Skill01 力量强化中
+            }
+        },
     }
 }
 
@@ -2197,7 +2285,7 @@ fn catalog() -> Result<&'static EnemyCatalog, BattleError> {
 /// Xianzhou regular units + Batch 10 of 5 Jarilo-VI / Xianzhou Elites & IPC Performance Point team)
 /// whose AI state machines, skill multipliers, hit splits, passive hooks, and secondary effects
 /// have been verified against `ConfigAI`, `ConfigCharacter`, and `ConfigAbility`.
-const VERIFIED_OFFICIAL_ENEMIES: [&str; 73] = [
+const VERIFIED_OFFICIAL_ENEMIES: [&str; 78] = [
     "8001010", // 炎华造物
     "8001020", // 霜晶造物
     "1002040", // 银鬃近卫
@@ -2271,6 +2359,12 @@ const VERIFIED_OFFICIAL_ENEMIES: [&str; 73] = [
     "5012030", // 攻击性阅读物
     "5012040", // 助手涂鸦•拖稿
     "5012050", // 助手涂鸦•赶稿
+    // Batch 14: Amphoreus Golden-Blood Memosprites + 二相乐园 Regulars Part 2
+    "4062010", // 金血忆灵•雉形
+    "4062020", // 金血忆灵•犬形
+    "5012090", // SD民用机铠
+    "5012100", // 魔法少女急袭剧团
+    "5012110", // 狸猫记者
 ];
 
 pub fn supports_official_enemy(enemy_id: &str) -> bool {
@@ -5328,6 +5422,180 @@ fn build_verified_elite_kit(raw: &RawEnemy) -> Result<Option<EliteKitSpec>, Batt
                 actions_per_turn: 1,
                 summon_specs: Vec::new(),
                 passive: EnemyPassiveKind::None,
+                skills,
+            }))
+        }
+        // 4062010 金血忆灵•雉形 (Monster_W4_Turkey_00):
+        // AI: Monster_W4_Turkey_00_AI.json — casts Skill02 (罪血共鸣) if unpowered, else Skill01 (罪血啄食).
+        // Skill02 powers all alive un-CC'd unbroken 4062010 teammates; cleared only on Weakness Break.
+        // Skill01: Imaginary Single 280% (SP 10) + up to 4 powered un-CC'd unbroken 4062010 teammates each add 120% (SP 4).
+        "4062010" => {
+            let s1 = find_skill("406201001")?;
+            let s2 = find_skill("406201002")?;
+            let main_sp = sp_milli(s1)?;
+            let assist_sp = scaled_u32(f64::from(main_sp) * 0.4, "assistSpHit", &raw.id)?;
+            let skills = vec![
+                EnemySkillPlan {
+                    id: s1.id.clone(),
+                    action: EnemySkillAction::GoldenBloodPheasantPeck {
+                        element: Element::Imaginary,
+                        main_multiplier_bp: param_bp(s1, 0)?,
+                        main_sp_hit_milli: main_sp,
+                        assist_multiplier_bp: param_bp(s1, 1)?,
+                        assist_sp_hit_milli: assist_sp,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s2.id.clone(),
+                    action: EnemySkillAction::GoldenBloodPheasantResonance,
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::GoldenBloodPheasant),
+                actions_per_turn: 1,
+                summon_specs: Vec::new(),
+                passive: EnemyPassiveKind::GoldenBloodResonance,
+                skills,
+            }))
+        }
+        // 4062020 金血忆灵•犬形 (Monster_W2_Beast01_04):
+        // AI: Sequence([Skill01 罪血啃噬: Imaginary Single 250%, SP 10]).
+        // Passive SkillP01 (罪血之污): starts with GoldBlood_Enhance (50% of attack damage as guaranteed 1-turn Imaginary ByBaseDamage DoT, Stacking: Multiple).
+        // Passive SkillP02 (同享罪血): OnDeathrattle grants GoldBlood_Enhance (50%) to adjacent alive enemy teammates.
+        "4062020" => {
+            let s1 = find_skill("406202001")?;
+            let p1 = find_skill("406202002")?;
+            let skills = vec![EnemySkillPlan {
+                id: s1.id.clone(),
+                action: EnemySkillAction::SingleAttack {
+                    element: Element::Imaginary,
+                    multiplier_bp: param_bp(s1, 0)?,
+                    sp_hit_milli: sp_milli(s1)?,
+                    on_hit: None,
+                },
+            }];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Sequence(vec![0]),
+                actions_per_turn: 1,
+                summon_specs: Vec::new(),
+                passive: EnemyPassiveKind::GoldenBloodHound {
+                    dot_ratio_bp: param_bp(p1, 0)?,
+                },
+                skills,
+            }))
+        }
+        // 5012090 SD民用机铠 (Monster_W3_Clock_03):
+        // AI: Monster_W3_Clock_03_AI.json — AIFlag=1 -> Skill01 (力量强化中, charge) & set 2; AIFlag=2 -> Skill02 (风车破颜拳) & set 1.
+        // Passive (敌我识别失灵): while charged, hit by ElationDamage -> 100% traitor, else 25% traitor; if not broken, SetActionDelay(0) (100% advance).
+        // Skill02: if traitor & >=2 alive enemies -> Physical friendly fire to random adjacent enemy (50% MaxHP, 30 toughness) + 5 Punchline;
+        // else Physical Single 350% (SP 10), 50% StrongReverberation (20% delay, 1t) + 2 Punchline.
+        "5012090" => {
+            let s1 = find_skill("501209001")?;
+            let s2 = find_skill("501209002")?;
+            let p1 = find_skill("501209003")?;
+            let skills = vec![
+                EnemySkillPlan {
+                    id: s1.id.clone(),
+                    action: EnemySkillAction::CivilianMechCharge,
+                },
+                EnemySkillPlan {
+                    id: s2.id.clone(),
+                    action: EnemySkillAction::CivilianMechWindmillPunch {
+                        element: Element::Physical,
+                        multiplier_bp: param_bp(s2, 0)?,
+                        sp_hit_milli: sp_milli(s2)?,
+                        shake_chance_bp: param_bp(s2, 1)?,
+                        shake_delay_bp: param_u16_bp(s2, 3)?,
+                        normal_punchline: param_turns(s2, 2)?,
+                    },
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::CivilianMech),
+                actions_per_turn: 1,
+                summon_specs: Vec::new(),
+                passive: EnemyPassiveKind::CivilianMechFoeMalfunction {
+                    friendly_fire_max_hp_bp: param_bp(p1, 0)?,
+                    friendly_fire_toughness: 30,
+                    friendly_fire_punchline: param_turns(p1, 1)?,
+                    normal_hit_traitor_chance_bp: param_bp(p1, 2)?,
+                },
+                skills,
+            }))
+        }
+        // 5012100 魔法少女急袭剧团 (Monster_W5_Magical_00):
+        // AI: Sequence([Skill01 恋爱❤雷暴天: Thunder Single 280%, SP 10, 7 hits = 6x10% + 1x40%]).
+        // Passive (倾心❤雨转晴): starts in Rain; ally ElationSkill or ElationDamage switches Rain -> Sun (+2 Punchline, 25% self delay), reverts Sun -> Rain at own turn start.
+        // Deathrattle: Rain -> Skill02 (柔雨❤好想你: 5 bounces Thunder 50% ATK, SP 10, 100% Shock 100% ATK 2t);
+        //              Sun  -> Skill03 (初吻❤天气晴: all allies +25% CRIT DMG for 2 turns, Replace).
+        "5012100" => {
+            let s1 = find_skill("501210001")?;
+            let s2 = find_skill("501210002")?;
+            let s3 = find_skill("501210003")?;
+            let p1 = find_skill("501210004")?;
+            let skills = vec![EnemySkillPlan {
+                id: s1.id.clone(),
+                action: EnemySkillAction::SplitSingleTailAttack {
+                    element: Element::Thunder,
+                    hit_count: 7,
+                    per_hit_split_bp: 1_000,
+                    final_hit_split_bp: 4_000,
+                    multiplier_bp: param_bp(s1, 0)?,
+                    sp_hit_milli: sp_milli(s1)?,
+                },
+            }];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Sequence(vec![0]),
+                actions_per_turn: 1,
+                summon_specs: Vec::new(),
+                passive: EnemyPassiveKind::MagicalTroupeWeather {
+                    sun_punchline: param_turns(p1, 1)?,
+                    sun_self_delay_bp: param_u16_bp(p1, 2)?,
+                    rain_bounce_count: 5,
+                    rain_bounce_multiplier_bp: param_bp(s2, 3)?,
+                    rain_bounce_sp_hit_milli: sp_milli(s2)?,
+                    rain_shock_chance_bp: param_bp(s2, 2)?,
+                    rain_shock_multiplier_bp: param_u16_bp(s2, 0)?,
+                    rain_shock_turns: param_turns(s2, 1)?,
+                    sun_crit_damage_bp: param_bp(s3, 0)?,
+                    sun_crit_damage_turns: param_turns(s3, 1)?,
+                },
+                skills,
+            }))
+        }
+        // 5012110 狸猫记者 (Monster_W5_Limao_00):
+        // AI: Sequence([Skill01 抓拍: Imaginary Single 280%, SP 10]).
+        // Passive (丑照特写): tracks killing attack damage vs MaxHP; on Deathrattle awards Rank S/A/B:
+        //   Rank S (>=100% MaxHP): +10 Punchline, Killer +50% Elation (2t)
+        //   Rank A (>=50% MaxHP):  +5 Punchline,  Killer +20% Elation (2t)
+        //   Rank B (<50% MaxHP):   +3 Punchline,  Killer +10% Elation (2t)
+        "5012110" => {
+            let s1 = find_skill("501211001")?;
+            let p1 = find_skill("501211002")?;
+            let skills = vec![EnemySkillPlan {
+                id: s1.id.clone(),
+                action: EnemySkillAction::SingleAttack {
+                    element: Element::Imaginary,
+                    multiplier_bp: param_bp(s1, 0)?,
+                    sp_hit_milli: sp_milli(s1)?,
+                    on_hit: None,
+                },
+            }];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Sequence(vec![0]),
+                actions_per_turn: 1,
+                summon_specs: Vec::new(),
+                passive: EnemyPassiveKind::LimaoReporterPhoto {
+                    rank_s_ratio_bp: param_bp(p1, 0)?,
+                    rank_a_ratio_bp: param_bp(p1, 1)?,
+                    rank_s_punchline: param_turns(p1, 2)?,
+                    rank_a_punchline: param_turns(p1, 3)?,
+                    rank_b_punchline: param_turns(p1, 4)?,
+                    rank_s_elation_bp: param_bp(p1, 5)?,
+                    rank_a_elation_bp: param_bp(p1, 6)?,
+                    rank_b_elation_bp: param_bp(p1, 7)?,
+                    elation_turns: param_turns(p1, 8)?,
+                },
                 skills,
             }))
         }
