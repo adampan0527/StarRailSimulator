@@ -29,7 +29,7 @@ pub struct OfficialEnemyStats {
     pub speed_micros: u64,
     pub max_toughness: u16,
     pub weaknesses: [bool; Element::COUNT],
-    pub resist_bp: [u16; Element::COUNT],
+    pub resist_bp: [i16; Element::COUNT],
     pub effect_hit_rate_bp: u32,
     pub effect_resistance_bp: u32,
     pub initial_delay_ratio_bp: u32,
@@ -101,6 +101,8 @@ pub(super) struct EnemyRuntimeState {
     pub performance_points: u8,
     pub performance_point_damage_bp: u32,
     pub performance_point_transferred: bool,
+    pub guarded_by: Option<(usize, u32)>,
+    pub guard_triggered_in_attack: bool,
 }
 
 impl EnemyRuntimeState {
@@ -203,6 +205,7 @@ pub(super) struct EnemySelectContext {
     pub has_unmarked_party_target: bool,
     pub any_ally_team_locked: bool,
     pub has_vanity_possess_target: bool,
+    pub has_loyal_guard_target: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -321,6 +324,20 @@ pub(super) enum EnemyPassiveKind {
     PerformancePoint {
         damage_per_stack_bp: u32,
         max_stacks: u8,
+    },
+    SmileMagic {
+        punchline_gain: u32,
+        attack_bonus_bp: u32,
+        advance_bp: u16,
+        shake_delay_bp: u16,
+        weight_attack_bp: u32,
+        weight_advance_bp: u32,
+        weight_shake_bp: u32,
+    },
+    CurseOfKnowledge {
+        damage_bonus_bp: u32,
+        damage_reduction_bp: u32,
+        punchline_threshold: u32,
     },
 }
 
@@ -856,6 +873,9 @@ pub(super) enum EnemySkillAction {
         damage_per_stack_bp: u32,
     },
     TeamLeaderAppraisal,
+    LoyalGuard {
+        punchline_gain: u32,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -897,6 +917,7 @@ pub(super) enum EliteAiKind {
     WinderGoon,
     InsatiableVanity,
     WoodenLupus,
+    LoyalHound,
 }
 
 #[derive(Clone, Debug)]
@@ -973,13 +994,19 @@ impl OfficialEnemyKit {
                     EliteAiKind::WinderGoon | EliteAiKind::AurumatonGatekeeper
                 )
             );
-        let initial_damage_reduction_bp = match self.passive {
-            EnemyPassiveKind::Safeguard {
-                damage_reduction_bp,
-                ..
-            } => damage_reduction_bp,
-            _ => 0,
-        };
+        let (initial_enhanced_state, initial_enhanced_damage_bonus_bp, initial_damage_reduction_bp) =
+            match self.passive {
+                EnemyPassiveKind::Safeguard {
+                    damage_reduction_bp,
+                    ..
+                } => (false, 0, damage_reduction_bp),
+                EnemyPassiveKind::CurseOfKnowledge {
+                    damage_bonus_bp,
+                    damage_reduction_bp,
+                    ..
+                } => (true, damage_bonus_bp, damage_reduction_bp),
+                _ => (false, 0, 0),
+            };
         let incoming_direct_reduction_bp = match self.passive {
             EnemyPassiveKind::DecayingShadowVeil {
                 direct_damage_reduction_bp,
@@ -1005,7 +1032,7 @@ impl OfficialEnemyKit {
             ai_phase: initial_phase,
             ai_flag: initial_flag,
             attack_bonus_bp: 0,
-            enhanced_damage_bonus_bp: 0,
+            enhanced_damage_bonus_bp: initial_enhanced_damage_bonus_bp,
             speed_bonus_micros: 0,
             speed_ratio_bonus_bp: 0,
             damage_reduction_bp: initial_damage_reduction_bp,
@@ -1021,7 +1048,7 @@ impl OfficialEnemyKit {
             supported_by: Vec::new(),
             counter_stance: false,
             counter_attack: None,
-            enhanced_state: false,
+            enhanced_state: initial_enhanced_state,
             moon_rage: false,
             deathrattle_triggered: false,
             revived_in_current_hit: false,
@@ -1037,6 +1064,8 @@ impl OfficialEnemyKit {
             performance_points: 0,
             performance_point_damage_bp: 0,
             performance_point_transferred: false,
+            guarded_by: None,
+            guard_triggered_in_attack: false,
         }
     }
 
@@ -2048,6 +2077,14 @@ fn select_elite_skill(
                 }
             }
         },
+        // 5012020 治安忠犬: if not guarding and a valid unguarded teammate (rank <= 3) exists -> Skill02 护卫; else Skill01 缉拿
+        EliteAiKind::LoyalHound => {
+            if ctx.has_loyal_guard_target {
+                Some(1) // Skill02 护卫
+            } else {
+                Some(0) // Skill01 缉拿
+            }
+        }
     }
 }
 
@@ -2160,7 +2197,7 @@ fn catalog() -> Result<&'static EnemyCatalog, BattleError> {
 /// Xianzhou regular units + Batch 10 of 5 Jarilo-VI / Xianzhou Elites & IPC Performance Point team)
 /// whose AI state machines, skill multipliers, hit splits, passive hooks, and secondary effects
 /// have been verified against `ConfigAI`, `ConfigCharacter`, and `ConfigAbility`.
-const VERIFIED_OFFICIAL_ENEMIES: [&str; 68] = [
+const VERIFIED_OFFICIAL_ENEMIES: [&str; 73] = [
     "8001010", // 炎华造物
     "8001020", // 霜晶造物
     "1002040", // 银鬃近卫
@@ -2229,6 +2266,11 @@ const VERIFIED_OFFICIAL_ENEMIES: [&str; 68] = [
     "8032010", // 基层员工•外勤
     "8032020", // 基层员工•安保
     "8033010", // 资深员工•组长
+    "5012010", // 全自动魔仙棒
+    "5012020", // 治安忠犬
+    "5012030", // 攻击性阅读物
+    "5012040", // 助手涂鸦•拖稿
+    "5012050", // 助手涂鸦•赶稿
 ];
 
 pub fn supports_official_enemy(enemy_id: &str) -> bool {
@@ -2470,15 +2512,12 @@ fn resolve_enemy_stats(
         })?;
         weaknesses[element.index()] = true;
     }
-    let mut resist_bp = [0_u16; Element::COUNT];
+    let mut resist_bp = [0_i16; Element::COUNT];
     for (name, ratio) in &cs.damage_type_resistance {
         let element = Element::from_id(name).ok_or_else(|| {
             BattleError::InvalidInput(format!("enemy {} unknown resistance {name}", raw.id))
         })?;
-        let bp = ratio_to_bp(*ratio, "resistance", &raw.id)?;
-        resist_bp[element.index()] = u16::try_from(bp).map_err(|_| {
-            BattleError::InvalidInput(format!("enemy {} resistance overflow", raw.id))
-        })?;
+        resist_bp[element.index()] = signed_ratio_to_bp(*ratio, "resistance", &raw.id)?;
     }
     let effect_hit_rate_bp = ratio_to_bp(curve.status_probability, "effectHitRate", &raw.id)?;
     let effect_resistance_bp = ratio_to_bp(
@@ -5138,6 +5177,160 @@ fn build_verified_elite_kit(raw: &RawEnemy) -> Result<Option<EliteKitSpec>, Batt
                 skills,
             }))
         }
+        // 5012010 全自动魔仙棒 (Monster_W3_TV_03):
+        // AIFlag starts at 1 -> always casts Skill01 噼啪魔弹 (200% Quantum Single, SP 10).
+        // Passive SkillP01 微笑魔法 (params=[3]): first time attacked while not broken/CC'd, grants
+        // player team +3 Punchline (笑点) and immediately triggers Skill02 幸福魔咒
+        // (params=[0.5, 0.5, 0.25, 0.33, 0.33, 0.34]): randomly (33%/33%/34%) grants self +50% ATK,
+        // advances all enemies by 50%, or inflicts 强烈震荡 (100% base chance, 1t, 25% delay) on all
+        // teammates excluding self.
+        "5012010" => {
+            let s1 = find_skill("501201001")?; // 噼啪魔弹 params=[2], spHit=10
+            let s2 = find_skill("501201002")?; // 幸福魔咒 params=[0.5, 0.5, 0.25, 0.33, 0.33, 0.34]
+            let sp = find_skill("501201003")?; // 微笑魔法 params=[3]
+            let skills = vec![EnemySkillPlan {
+                id: s1.id.clone(),
+                action: EnemySkillAction::SingleAttack {
+                    element: Element::Quantum,
+                    multiplier_bp: param_bp(s1, 0)?,
+                    sp_hit_milli: sp_milli(s1)?,
+                    on_hit: None,
+                },
+            }];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Sequence(vec![0]),
+                actions_per_turn: 1,
+                summon_specs: Vec::new(),
+                passive: EnemyPassiveKind::SmileMagic {
+                    punchline_gain: param_turns(sp, 0)?,
+                    attack_bonus_bp: param_bp(s2, 0)?,
+                    advance_bp: param_u16_bp(s2, 1)?,
+                    shake_delay_bp: param_u16_bp(s2, 2)?,
+                    weight_attack_bp: param_bp(s2, 3)?,
+                    weight_advance_bp: param_bp(s2, 4)?,
+                    weight_shake_bp: param_bp(s2, 5)?,
+                },
+                skills,
+            }))
+        }
+        // 5012020 治安忠犬 (Monster_W2_Beast01_05):
+        // AI: if not guarding and a living unguarded teammate (rank <= 3) exists -> Skill02 护卫
+        // (applies 忠勇 to highest-rank valid teammate; redirects 100% of damage from the next
+        // attack on that teammate to self, then grants player team +3 Punchline and removes 忠勇);
+        // otherwise -> Skill01 缉拿 (250% Physical Single, SP 10).
+        "5012020" => {
+            let s1 = find_skill("501202001")?; // 缉拿 params=[2.5], spHit=10
+            let s2 = find_skill("501202002")?; // 护卫 params=[3]
+            let skills = vec![
+                EnemySkillPlan {
+                    id: s1.id.clone(),
+                    action: EnemySkillAction::SingleAttack {
+                        element: Element::Physical,
+                        multiplier_bp: param_bp(s1, 0)?,
+                        sp_hit_milli: sp_milli(s1)?,
+                        on_hit: None,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s2.id.clone(),
+                    action: EnemySkillAction::LoyalGuard {
+                        punchline_gain: param_turns(s2, 0)?,
+                    },
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::LoyalHound),
+                actions_per_turn: 1,
+                summon_specs: Vec::new(),
+                passive: EnemyPassiveKind::None,
+                skills,
+            }))
+        }
+        // 5012030 攻击性阅读物 (Monster_W5_JK_00):
+        // Sequence([Skill01 读或死！: 250% Physical Single, SP 10]).
+        // Passive SkillP01 知识的诅咒 (params=[0.5, 0.5, 20]): starts battle with 饱读感 (+50% DMG
+        // dealt, 50% DMG reduction); permanently dispelled upon taking ElationDamage or when the
+        // player team gains Punchline and reaches >= 20 total Punchline.
+        "5012030" => {
+            let s1 = find_skill("501203001")?; // 读或死！ params=[2.5], spHit=10
+            let sp = find_skill("501203002")?; // 知识的诅咒 params=[0.5, 0.5, 20]
+            let skills = vec![EnemySkillPlan {
+                id: s1.id.clone(),
+                action: EnemySkillAction::SingleAttack {
+                    element: Element::Physical,
+                    multiplier_bp: param_bp(s1, 0)?,
+                    sp_hit_milli: sp_milli(s1)?,
+                    on_hit: None,
+                },
+            }];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Sequence(vec![0]),
+                actions_per_turn: 1,
+                summon_specs: Vec::new(),
+                passive: EnemyPassiveKind::CurseOfKnowledge {
+                    damage_bonus_bp: param_bp(sp, 0)?,
+                    damage_reduction_bp: param_bp(sp, 1)?,
+                    punchline_threshold: param_turns(sp, 2)?,
+                },
+                skills,
+            }))
+        }
+        // 5012040 助手涂鸦•拖稿 (Monster_W2_Mecha01_03):
+        // Sequence([Skill01 拖？再拖啊！: 200% Ice Single, SP 10, 100% base chance +30% Vulnerability 2t]).
+        // Passive 热情创作中… describes innate 80% Ice RES and -20% Thunder/Wind RES (from combatStats).
+        "5012040" => {
+            let s1 = find_skill("501204001")?; // 拖？再拖啊！ params=[2, 1, 0.3, 2], spHit=10
+            let _sp = find_skill("501204002")?; // 热情创作中…
+            let skills = vec![EnemySkillPlan {
+                id: s1.id.clone(),
+                action: EnemySkillAction::SingleAttack {
+                    element: Element::Ice,
+                    multiplier_bp: param_bp(s1, 0)?,
+                    sp_hit_milli: sp_milli(s1)?,
+                    on_hit: Some(EnemyOnHit::Debuff {
+                        kind: EnemyDebuffKind::Vulnerability,
+                        base_chance_bp: param_bp(s1, 1)?,
+                        magnitude_bp: param_bp(s1, 2)?,
+                        turns: param_turns(s1, 3)?,
+                    }),
+                },
+            }];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Sequence(vec![0]),
+                actions_per_turn: 1,
+                summon_specs: Vec::new(),
+                passive: EnemyPassiveKind::None,
+                skills,
+            }))
+        }
+        // 5012050 助手涂鸦•赶稿 (Monster_W2_Mecha01_04):
+        // Sequence([Skill01 快！再快点！: 200% Wind Single, SP 10, 100% base chance Wind Shear 50% ATK 2t, max 5 stacks]).
+        // Passive 不怕耳旁风 describes innate 80% Wind RES and -20% Ice/Thunder RES (from combatStats).
+        "5012050" => {
+            let s1 = find_skill("501205001")?; // 快！再快点！ params=[2, 1, 2, 0.5, 5], spHit=10
+            let _sp = find_skill("501205002")?; // 不怕耳旁风
+            let skills = vec![EnemySkillPlan {
+                id: s1.id.clone(),
+                action: EnemySkillAction::SingleAttack {
+                    element: Element::Wind,
+                    multiplier_bp: param_bp(s1, 0)?,
+                    sp_hit_milli: sp_milli(s1)?,
+                    on_hit: Some(EnemyOnHit::Dot {
+                        element: Element::Wind,
+                        scale: EnemyDotScale::Attack(param_u16_bp(s1, 3)?),
+                        base_chance_bp: param_bp(s1, 1)?,
+                        turns: param_turns(s1, 2)?,
+                    }),
+                },
+            }];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Sequence(vec![0]),
+                actions_per_turn: 1,
+                summon_specs: Vec::new(),
+                passive: EnemyPassiveKind::None,
+                skills,
+            }))
+        }
         _ => Ok(None),
     }
 }
@@ -5396,6 +5589,16 @@ fn ratio_to_bp(value: f64, field: &str, enemy_id: &str) -> Result<u32, BattleErr
     scaled_u32(value * BP_SCALE, field, enemy_id)
 }
 
+fn signed_ratio_to_bp(value: f64, field: &str, enemy_id: &str) -> Result<i16, BattleError> {
+    let scaled = value * BP_SCALE;
+    if !scaled.is_finite() || scaled < f64::from(i16::MIN) || scaled > f64::from(i16::MAX) {
+        return Err(BattleError::InvalidInput(format!(
+            "enemy {enemy_id} invalid {field}: {value}"
+        )));
+    }
+    Ok(scaled.round() as i16)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -5459,6 +5662,7 @@ mod tests {
             has_unmarked_party_target: false,
             any_ally_team_locked: false,
             has_vanity_possess_target: false,
+            has_loyal_guard_target: false,
         };
         let mut rng = Rng::new(1);
         let mut state = kit.init_runtime_state();
@@ -5505,6 +5709,7 @@ mod tests {
             has_unmarked_party_target: false,
             any_ally_team_locked: false,
             has_vanity_possess_target: false,
+            has_loyal_guard_target: false,
         };
         let mut rng = Rng::new(1);
         let mut state = kit.init_runtime_state();

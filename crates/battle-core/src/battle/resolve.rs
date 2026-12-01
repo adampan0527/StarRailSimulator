@@ -1883,6 +1883,24 @@ impl Battle<'_> {
                 && !self.is_official_enemy_id(unit, "3012040")
                 && self.units[unit].enemy_state.vanity_crown.is_none()
         });
+        let already_loyal_guarding = self.enemies().any(|unit| {
+            self.units[unit].hp > 0
+                && matches!(
+                    self.units[unit].enemy_state.guarded_by,
+                    Some((guardian, _)) if guardian == actor
+                )
+        });
+        let has_loyal_guard_target = !already_loyal_guarding
+            && self.enemies().any(|unit| {
+                unit != actor
+                    && self.units[unit].hp > 0
+                    && !self.units[unit].enemy_state.dormant_summon
+                    && self.units[unit].enemy_state.guarded_by.is_none()
+                    && matches!(
+                        &self.plan.units[unit].kit,
+                        Kit::OfficialEnemy(other) if other.rank_tier <= 3
+                    )
+            });
         if kit.passive == EnemyPassiveKind::DotChargeMonitor
             && self.units[actor].enemy_state.enhanced_state
             && !any_ally_has_dot
@@ -1904,6 +1922,7 @@ impl Battle<'_> {
                 has_unmarked_party_target,
                 any_ally_team_locked,
                 has_vanity_possess_target,
+                has_loyal_guard_target,
             },
             &mut self.rng,
         ) else {
@@ -4093,6 +4112,42 @@ impl Battle<'_> {
                 self.resolve_follow_ups();
                 EnemyTurnFlow::Continue
             }
+            EnemySkillAction::LoyalGuard { punchline_gain } => {
+                self.notify_active_ability(actor);
+                let mut best: Option<(usize, u8)> = None;
+                for unit in self.enemies() {
+                    if unit == actor
+                        || self.units[unit].hp == 0
+                        || self.units[unit].enemy_state.dormant_summon
+                        || self.units[unit].enemy_state.guarded_by.is_some()
+                    {
+                        continue;
+                    }
+                    let rank = match &self.plan.units[unit].kit {
+                        Kit::OfficialEnemy(other) => other.rank_tier,
+                        _ => 1,
+                    };
+                    if rank > 3 {
+                        continue;
+                    }
+                    if best.is_none_or(|(_, best_rank)| rank > best_rank) {
+                        best = Some((unit, rank));
+                    }
+                }
+                if let Some((chosen, _)) = best {
+                    let state = &mut self.units[chosen].enemy_state;
+                    state.guarded_by = Some((actor, punchline_gain));
+                    state.guard_triggered_in_attack = false;
+                    self.emit(
+                        EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                        Some(actor),
+                        Some(chosen),
+                    );
+                }
+                self.finish_enemy_action();
+                self.resolve_follow_ups();
+                EnemyTurnFlow::Continue
+            }
         }
     }
 
@@ -5134,6 +5189,17 @@ impl Battle<'_> {
     fn on_enemies_attacked_by_ally(&mut self, attacker: usize, attacked_enemies: &[usize]) {
         self.cleanse_terrified_on_attack(attacker, attacked_enemies);
         for &enemy in attacked_enemies {
+            if std::mem::take(&mut self.units[enemy].enemy_state.guard_triggered_in_attack)
+                && let Some((guardian, punchline_gain)) =
+                    self.units[enemy].enemy_state.guarded_by.take()
+            {
+                self.emit(
+                    EventKind::StatusExpired(StatusKind::EnemyEnhanced),
+                    Some(guardian),
+                    Some(enemy),
+                );
+                self.grant_punchline_from_enemy(guardian, punchline_gain);
+            }
             if self.units[enemy].hp == 0 {
                 continue;
             }
@@ -5237,8 +5303,103 @@ impl Battle<'_> {
                     // Non-lethal attack resets DeathType so only the lethal attack determines the prize.
                     self.units[enemy].enemy_state.aux_counter = 0;
                 }
+                EnemyPassiveKind::SmileMagic {
+                    punchline_gain,
+                    attack_bonus_bp,
+                    advance_bp,
+                    shake_delay_bp,
+                    weight_attack_bp,
+                    weight_advance_bp,
+                    weight_shake_bp,
+                } if !self.units[enemy].enemy_state.aux_flag
+                    && self.units[enemy].toughness > 0
+                    && !self.is_crowd_controlled(enemy) =>
+                {
+                    self.units[enemy].enemy_state.aux_flag = true;
+                    self.grant_punchline_from_enemy(enemy, punchline_gain);
+                    let total_weight = u64::from(weight_attack_bp)
+                        + u64::from(weight_advance_bp)
+                        + u64::from(weight_shake_bp);
+                    if total_weight > 0 {
+                        let roll = self.rng.below(total_weight);
+                        let w1 = u64::from(weight_attack_bp);
+                        let w2 = w1 + u64::from(weight_advance_bp);
+                        if roll < w1 {
+                            self.units[enemy].enemy_state.attack_bonus_bp = self.units[enemy]
+                                .enemy_state
+                                .attack_bonus_bp
+                                .saturating_add(attack_bonus_bp);
+                            self.emit(
+                                EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                                Some(enemy),
+                                Some(enemy),
+                            );
+                        } else if roll < w2 {
+                            let teammates: Vec<_> = self
+                                .enemies()
+                                .filter(|&unit| self.units[unit].hp > 0)
+                                .collect();
+                            for mate in teammates {
+                                let advanced = self
+                                    .gauge_quanta(mate)
+                                    .saturating_sub(gauge_for(advance_bp));
+                                self.shift_gauge(enemy, mate, advanced, advanced == 0);
+                            }
+                        } else {
+                            let teammates: Vec<_> = self
+                                .enemies()
+                                .filter(|&unit| unit != enemy && self.units[unit].hp > 0)
+                                .collect();
+                            for mate in teammates {
+                                if self.roll_status(enemy, mate, 10_000, true)
+                                    && self.apply_debuff(
+                                        enemy,
+                                        mate,
+                                        DebuffKind::StrongReverberation,
+                                        0,
+                                        1,
+                                    )
+                                {
+                                    self.delay_action(enemy, mate, shake_delay_bp);
+                                }
+                            }
+                        }
+                    }
+                }
                 _ => {}
             }
+        }
+    }
+
+    pub(super) fn on_enemy_punchline_gained(&mut self, source: Option<usize>, current: u32) {
+        let targets: Vec<_> = self
+            .enemies()
+            .filter(|&unit| {
+                self.units[unit].hp > 0
+                    && self.units[unit].enemy_state.enhanced_state
+                    && matches!(
+                        &self.plan.units[unit].kit,
+                        Kit::OfficialEnemy(kit)
+                            if matches!(
+                                kit.passive,
+                                EnemyPassiveKind::CurseOfKnowledge {
+                                    punchline_threshold,
+                                    ..
+                                } if current >= punchline_threshold
+                            )
+                    )
+            })
+            .collect();
+        for unit in targets {
+            let state = &mut self.units[unit].enemy_state;
+            state.enhanced_state = false;
+            state.enhanced_damage_bonus_bp = 0;
+            state.damage_reduction_bp = 0;
+            self.emit(
+                EventKind::StatusExpired(StatusKind::EnemyEnhanced),
+                source,
+                Some(unit),
+            );
         }
     }
 
@@ -5970,6 +6131,27 @@ impl Battle<'_> {
         self.units[dead_enemy].enemy_state.supported_by.clear();
         self.units[dead_enemy].enemy_state.vanity_crown = None;
         self.units[dead_enemy].enemy_state.vanity_attack_damage = 0;
+        self.units[dead_enemy].enemy_state.guarded_by = None;
+        self.units[dead_enemy].enemy_state.guard_triggered_in_attack = false;
+        let guarded_by_dead: Vec<_> = self
+            .enemies()
+            .filter(|&unit| {
+                unit != dead_enemy
+                    && !self.units[unit].enemy_state.guard_triggered_in_attack
+                    && matches!(
+                        self.units[unit].enemy_state.guarded_by,
+                        Some((guardian, _)) if guardian == dead_enemy
+                    )
+            })
+            .collect();
+        for unit in guarded_by_dead {
+            self.units[unit].enemy_state.guarded_by = None;
+            self.emit(
+                EventKind::StatusExpired(StatusKind::EnemyEnhanced),
+                Some(dead_enemy),
+                Some(unit),
+            );
+        }
         self.clear_supporting_fire_from(dead_enemy);
         self.clear_team_target_lock_from(dead_enemy, None);
         self.clear_taunt_from(dead_enemy);
@@ -8037,7 +8219,8 @@ impl Battle<'_> {
                 status.kind == DebuffKind::RestrictedWeakness && allow_source(status.source)
             })
             .map_or(0, |status| {
-                let base_resistance = u32::from(plan.stats.resist_bp[element.index()]);
+                let base_resistance =
+                    u32::try_from(plan.stats.resist_bp[element.index()].max(0)).unwrap_or(0);
                 if base_resistance == 0 {
                     status.bp
                 } else {
@@ -9776,11 +9959,19 @@ impl Battle<'_> {
     fn deal_damage(
         &mut self,
         actor: usize,
-        target: usize,
+        mut target: usize,
         kind: DamageKind,
         amount: u32,
         critical: bool,
     ) {
+        if !matches!(kind, DamageKind::DamageOverTime)
+            && let Some((guardian, _)) = self.units[target].enemy_state.guarded_by
+            && guardian != target
+            && self.units[guardian].hp > 0
+        {
+            self.units[target].enemy_state.guard_triggered_in_attack = true;
+            target = guardian;
+        }
         if self.units[target].enemy_state.barrier_active
             && !matches!(kind, DamageKind::DamageOverTime)
         {
@@ -9884,6 +10075,25 @@ impl Battle<'_> {
                 {
                     self.units[target].enemy_state.aux_flag = true;
                 }
+            }
+            if kind == DamageKind::Elation
+                && self.units[target].hp > 0
+                && self.units[target].enemy_state.enhanced_state
+                && matches!(
+                    &self.plan.units[target].kit,
+                    Kit::OfficialEnemy(kit)
+                        if matches!(kit.passive, EnemyPassiveKind::CurseOfKnowledge { .. })
+                )
+            {
+                let state = &mut self.units[target].enemy_state;
+                state.enhanced_state = false;
+                state.enhanced_damage_bonus_bp = 0;
+                state.damage_reduction_bp = 0;
+                self.emit(
+                    EventKind::StatusExpired(StatusKind::EnemyEnhanced),
+                    Some(actor),
+                    Some(target),
+                );
             }
         }
         if self.units[target].hp == 0 {

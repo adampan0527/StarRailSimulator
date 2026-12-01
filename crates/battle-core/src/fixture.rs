@@ -89,7 +89,7 @@ pub(crate) struct Stats {
     pub base_aggro: u16,
     pub base_speed_micros: u64,
     pub flat_speed_micros: u64,
-    pub resist_bp: [u16; Element::COUNT],
+    pub resist_bp: [i16; Element::COUNT],
     pub crit_rate_bp: u32,
     pub crit_damage_bp: u32,
     pub element_damage_bp: [u32; Element::COUNT],
@@ -276,7 +276,7 @@ const fn ally_stats(attack: u32, speed: u64) -> Stats {
     }
 }
 
-const fn enemy_stats(hp: u32, resist_bp: [u16; Element::COUNT]) -> Stats {
+const fn enemy_stats(hp: u32, resist_bp: [i16; Element::COUNT]) -> Stats {
     Stats {
         level: 32,
         hp,

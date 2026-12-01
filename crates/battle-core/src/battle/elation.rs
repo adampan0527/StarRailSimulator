@@ -81,7 +81,7 @@ impl Battle<'_> {
     }
 
     pub(super) fn current_punchline(&self) -> u32 {
-        self.aha.as_ref().map_or(0, |aha| {
+        self.aha.as_ref().map_or(self.standalone_punchline, |aha| {
             aha.punchline
                 .saturating_add(aha.extra_turn.map_or(0, |extra| extra.punchline))
         })
@@ -440,6 +440,19 @@ impl Battle<'_> {
         self.set_punchline(Some(actor), self.current_punchline().saturating_add(points));
     }
 
+    pub(super) fn grant_punchline_from_enemy(&mut self, source: usize, points: u32) {
+        if points == 0 {
+            return;
+        }
+        if self.aha.is_some() {
+            self.add_punchline(source, points);
+        } else {
+            let before = self.standalone_punchline;
+            self.standalone_punchline = before.saturating_add(points);
+            self.notify_punchline_changed(Some(source), before);
+        }
+    }
+
     fn set_punchline(&mut self, actor: Option<usize>, after: u32) {
         let before = self.current_punchline();
         if let Some(aha) = &mut self.aha {
@@ -472,6 +485,9 @@ impl Battle<'_> {
                     rules.on_punchline_gained(self, owner, after - before);
                 }
             }
+        }
+        if after > before {
+            self.on_enemy_punchline_gained(actor, after);
         }
     }
 

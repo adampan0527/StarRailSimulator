@@ -23,8 +23,9 @@ fn defense_points(level: u16) -> u128 {
 }
 
 fn resist_factor(target: DamageTarget, element: Element) -> u128 {
-    let resistance = u128::from(target.stats.resist_bp[element.index()]);
-    (BP + u128::from(target.resistance_down_bp)).saturating_sub(resistance)
+    let resistance = i128::from(target.stats.resist_bp[element.index()]);
+    let factor = (BP as i128) + i128::from(target.resistance_down_bp) - resistance;
+    u128::try_from(factor.max(0)).unwrap_or(0)
 }
 
 fn defense_factor(source_defense: u128, target: DamageTarget) -> u128 {
