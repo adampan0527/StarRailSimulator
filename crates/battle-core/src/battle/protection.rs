@@ -178,6 +178,7 @@ impl Battle<'_> {
             return false;
         }
         self.units[target].frozen = Some(status);
+        self.abort_black_tide_revenge_if_triggered(target);
         self.record_enemy_debuff(target);
         self.emit(
             EventKind::StatusApplied(StatusKind::Frozen),

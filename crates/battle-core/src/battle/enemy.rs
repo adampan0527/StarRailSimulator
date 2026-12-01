@@ -101,6 +101,10 @@ pub(super) struct EnemyRuntimeState {
     pub performance_points: u8,
     pub performance_point_damage_bp: u32,
     pub performance_point_transferred: bool,
+    pub stealth: bool,
+    pub stealth_break_vuln_pending_clear: bool,
+    pub action_suspended: bool,
+    pub command_mark_cd: u8,
 }
 
 impl EnemyRuntimeState {
@@ -203,6 +207,11 @@ pub(super) struct EnemySelectContext {
     pub has_unmarked_party_target: bool,
     pub any_ally_team_locked: bool,
     pub has_vanity_possess_target: bool,
+    pub living_dark_team_count: usize,
+    pub living_dark_team_stealth_count: usize,
+    pub living_mirage_children: usize,
+    pub any_mirage_command_active: bool,
+    pub any_mirage_command_cd: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -321,6 +330,28 @@ pub(super) enum EnemyPassiveKind {
     PerformancePoint {
         damage_per_stack_bp: u32,
         max_stacks: u8,
+    },
+    BlackTideCorrosion {
+        transfer_ratio_bp: u32,
+        heal_per_target_bp: u32,
+        strongth_damage_bonus_bp: u32,
+    },
+    BlackTideRevenge,
+    BlackTideStealth {
+        break_delay_bp: u16,
+        vulnerability_bp: u32,
+    },
+    WaveBerthAndDeathrattleAll {
+        hit_threshold: u8,
+        element: Element,
+        caster_max_hp_ratio_bp: u32,
+        toughness: u16,
+    },
+    WaveBerthAndDeathrattleAdjacent {
+        hit_threshold: u8,
+        element: Element,
+        caster_max_hp_ratio_bp: u32,
+        toughness: u16,
     },
 }
 
@@ -856,6 +887,39 @@ pub(super) enum EnemySkillAction {
         damage_per_stack_bp: u32,
     },
     TeamLeaderAppraisal,
+    SplitBlastWithCorrosion {
+        element: Element,
+        hit_ratios_bp: [u16; 4],
+        main_multiplier_bp: u32,
+        adjacent_multiplier_bp: u32,
+        sp_hit_milli: u32,
+    },
+    AllAttackWithCorrosion {
+        element: Element,
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+    },
+    SharedSplitAllAttack {
+        element: Element,
+        total_multiplier_bp: u32,
+        sp_hit_milli: u32,
+        reset_revenge: bool,
+    },
+    EnterStealth {
+        vulnerability_bp: u32,
+    },
+    SingleAttackClearStealth {
+        element: Element,
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+    },
+    MirageChildBite {
+        element: Element,
+        base_multiplier_bp: u32,
+        bonus_multiplier_bp: u32,
+        sp_hit_milli: u32,
+    },
+    MirageChildCharge,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -897,6 +961,9 @@ pub(super) enum EliteAiKind {
     WinderGoon,
     InsatiableVanity,
     WoodenLupus,
+    BlackTideAxe,
+    BlackTideScholar,
+    MirageChild,
 }
 
 #[derive(Clone, Debug)]
@@ -1037,6 +1104,10 @@ impl OfficialEnemyKit {
             performance_points: 0,
             performance_point_damage_bp: 0,
             performance_point_transferred: false,
+            stealth: false,
+            stealth_break_vuln_pending_clear: false,
+            action_suspended: false,
+            command_mark_cd: 0,
         }
     }
 
@@ -2048,6 +2119,48 @@ fn select_elite_skill(
                 }
             }
         },
+        // 4032030 黑潮蚀斧: AIFlag=1 -> Skill01 (怒潮炽斧); AIFlag=2 (set by 仇隙 on ally death) -> set AIFlag=1, Skill02 (仇心忿火)
+        EliteAiKind::BlackTideAxe => match state.ai_flag {
+            2 => {
+                state.ai_flag = 1;
+                Some(1) // Skill02 仇心忿火
+            }
+            _ => Some(0), // Skill01 怒潮炽斧
+        },
+        // 4032040 黑潮参议: AIFlag=1 -> if floor(DarkTeamCount/2) - DarkTeamStealthCount >= 1 then AIFlag=2 + Skill01 (潜伏) else Skill02;
+        // AIFlag=2 -> AIFlag=1 + (has Stealth ? Skill03 (阴谋的躁动) : Skill02 (破灭的理性))
+        EliteAiKind::BlackTideScholar => match state.ai_flag {
+            2 => {
+                state.ai_flag = 1;
+                if state.stealth {
+                    Some(2) // Skill03 阴谋的躁动
+                } else {
+                    Some(1) // Skill02 破灭的理性
+                }
+            }
+            _ => {
+                let stealth_limit = ctx.living_dark_team_count / 2;
+                if stealth_limit > ctx.living_dark_team_stealth_count {
+                    state.ai_flag = 2;
+                    Some(0) // Skill01 潜伏
+                } else {
+                    Some(1) // Skill02 破灭的理性
+                }
+            }
+        },
+        // 4052020 泡影稚子: if !CommandMarkLevel && !CommandMarkLevelCD && !CommandMarkDarkTeam && living MirageChild >= 2 -> Skill02 (向蜃楼冲锋),
+        // else Skill01 (反刍腐烂的梦)
+        EliteAiKind::MirageChild => {
+            if !ctx.any_mirage_command_active
+                && !ctx.any_mirage_command_cd
+                && state.command_mark_cd == 0
+                && ctx.living_mirage_children >= 2
+            {
+                Some(1) // Skill02 向蜃楼冲锋
+            } else {
+                Some(0) // Skill01 反刍腐烂的梦
+            }
+        }
     }
 }
 
@@ -2160,7 +2273,7 @@ fn catalog() -> Result<&'static EnemyCatalog, BattleError> {
 /// Xianzhou regular units + Batch 10 of 5 Jarilo-VI / Xianzhou Elites & IPC Performance Point team)
 /// whose AI state machines, skill multipliers, hit splits, passive hooks, and secondary effects
 /// have been verified against `ConfigAI`, `ConfigCharacter`, and `ConfigAbility`.
-const VERIFIED_OFFICIAL_ENEMIES: [&str; 68] = [
+const VERIFIED_OFFICIAL_ENEMIES: [&str; 74] = [
     "8001010", // 炎华造物
     "8001020", // 霜晶造物
     "1002040", // 银鬃近卫
@@ -2229,6 +2342,12 @@ const VERIFIED_OFFICIAL_ENEMIES: [&str; 68] = [
     "8032010", // 基层员工•外勤
     "8032020", // 基层员工•安保
     "8033010", // 资深员工•组长
+    "4032010", // 黑潮蚀刃
+    "4032030", // 黑潮蚀斧
+    "4032040", // 黑潮参议
+    "4032050", // 黑潮朽弓
+    "4052010", // 浪花侍女
+    "4052020", // 泡影稚子
 ];
 
 pub fn supports_official_enemy(enemy_id: &str) -> bool {
@@ -5138,6 +5257,223 @@ fn build_verified_elite_kit(raw: &RawEnemy) -> Result<Option<EliteKitSpec>, Batt
                 skills,
             }))
         }
+        // 4032010 黑潮蚀刃: Sequence [Skill01]. Skill01 (破灭的锋芒): 4-hit Blast (20%/20%/20%/40% of 350% main / 240% adj Physical, SP 10)
+        // + SkillP01 (末路既定): Corrosion (50% HP loss -> RallyHP, 20% per hit target heal, +50% DMG on next attack when cleared).
+        "4032010" => {
+            let s1 = find_skill("403201001")?; // 破灭的锋芒 params=[3.5, 2.4], spHit=10
+            let sp = find_skill("403201002")?; // 末路既定 params=[0.5, 0.2, 0, 0.5]
+            let skills = vec![EnemySkillPlan {
+                id: s1.id.clone(),
+                action: EnemySkillAction::SplitBlastWithCorrosion {
+                    element: Element::Physical,
+                    hit_ratios_bp: [2_000, 2_000, 2_000, 4_000],
+                    main_multiplier_bp: param_bp(s1, 0)?,
+                    adjacent_multiplier_bp: param_bp(s1, 1)?,
+                    sp_hit_milli: sp_milli(s1)?,
+                },
+            }];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Sequence(vec![0]),
+                actions_per_turn: 1,
+                summon_specs: Vec::new(),
+                passive: EnemyPassiveKind::BlackTideCorrosion {
+                    transfer_ratio_bp: param_bp(sp, 0)?,
+                    heal_per_target_bp: param_bp(sp, 1)?,
+                    strongth_damage_bonus_bp: param_bp(sp, 3)?,
+                },
+                skills,
+            }))
+        }
+        // 4032030 黑潮蚀斧: Skill01 (怒潮炽斧 300% Fire Single, SP 10), Skill02 (仇心忿火 1400% Fire AoE split equally, SP 10),
+        // SkillP01 (仇隙): when another enemy dies, at most 1 eligible 黑潮蚀斧 advances immediately (AV=0) & queues Skill02; aborted on Break/CC.
+        "4032030" => {
+            let s1 = find_skill("403203001")?; // 怒潮炽斧 params=[3], spHit=10
+            let s2 = find_skill("403203002")?; // 仇心忿火 params=[14], spHit=10
+            let _sp = find_skill("403203003")?; // 仇隙 params=[]
+            let skills = vec![
+                EnemySkillPlan {
+                    id: s1.id.clone(),
+                    action: EnemySkillAction::SingleAttack {
+                        element: Element::Fire,
+                        multiplier_bp: param_bp(s1, 0)?,
+                        sp_hit_milli: sp_milli(s1)?,
+                        on_hit: None,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s2.id.clone(),
+                    action: EnemySkillAction::SharedSplitAllAttack {
+                        element: Element::Fire,
+                        total_multiplier_bp: param_bp(s2, 0)?,
+                        sp_hit_milli: sp_milli(s2)?,
+                        reset_revenge: true,
+                    },
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::BlackTideAxe),
+                actions_per_turn: 1,
+                summon_specs: Vec::new(),
+                passive: EnemyPassiveKind::BlackTideRevenge,
+                skills,
+            }))
+        }
+        // 4032040 黑潮参议: Skill01 (潜伏: Stealth +50% Vulnerability), Skill02 (破灭的理性 250% Physical Single, SP 10),
+        // Skill03 (阴谋的躁动 450% Physical Single, SP 10, clears Stealth), SkillP01 (破绽: Break during Stealth -> 50% Action Delay + +50% Vuln until next turn).
+        "4032040" => {
+            let s1 = find_skill("403204001")?; // 潜伏 params=[]
+            let s2 = find_skill("403204002")?; // 破灭的理性 params=[2.5], spHit=10
+            let s3 = find_skill("403204003")?; // 阴谋的躁动 params=[4.5], spHit=10
+            let sp = find_skill("403204004")?; // 破绽 params=[0.5, 0.5]
+            let break_delay_bp = param_u16_bp(sp, 0)?;
+            let vulnerability_bp = param_bp(sp, 1)?;
+            let skills = vec![
+                EnemySkillPlan {
+                    id: s1.id.clone(),
+                    action: EnemySkillAction::EnterStealth { vulnerability_bp },
+                },
+                EnemySkillPlan {
+                    id: s2.id.clone(),
+                    action: EnemySkillAction::SingleAttack {
+                        element: Element::Physical,
+                        multiplier_bp: param_bp(s2, 0)?,
+                        sp_hit_milli: sp_milli(s2)?,
+                        on_hit: None,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s3.id.clone(),
+                    action: EnemySkillAction::SingleAttackClearStealth {
+                        element: Element::Physical,
+                        multiplier_bp: param_bp(s3, 0)?,
+                        sp_hit_milli: sp_milli(s3)?,
+                    },
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::BlackTideScholar),
+                actions_per_turn: 1,
+                summon_specs: Vec::new(),
+                passive: EnemyPassiveKind::BlackTideStealth {
+                    break_delay_bp,
+                    vulnerability_bp,
+                },
+                skills,
+            }))
+        }
+        // 4032050 黑潮朽弓: Sequence [Skill01]. Skill01 (恶潮飞矢): 1-hit AoE 250% Physical, SP 10
+        // + SkillP01 (末路既定): Corrosion (50% HP loss -> RallyHP, 20% per hit target heal, +50% DMG on next attack when cleared).
+        "4032050" => {
+            let s1 = find_skill("403205001")?; // 恶潮飞矢 params=[2.5], spHit=10
+            let sp = find_skill("403205002")?; // 末路既定 params=[0.5, 0.2, 0, 0.5]
+            let skills = vec![EnemySkillPlan {
+                id: s1.id.clone(),
+                action: EnemySkillAction::AllAttackWithCorrosion {
+                    element: Element::Physical,
+                    multiplier_bp: param_bp(s1, 0)?,
+                    sp_hit_milli: sp_milli(s1)?,
+                },
+            }];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Sequence(vec![0]),
+                actions_per_turn: 1,
+                summon_specs: Vec::new(),
+                passive: EnemyPassiveKind::BlackTideCorrosion {
+                    transfer_ratio_bp: param_bp(sp, 0)?,
+                    heal_per_target_bp: param_bp(sp, 1)?,
+                    strongth_damage_bonus_bp: param_bp(sp, 3)?,
+                },
+                skills,
+            }))
+        }
+        // 4052010 浪花侍女: Sequence [Skill01]. Skill01 (海的裙摆飘荡): 1-hit AoE 180% Ice, SP 10.
+        // Skill02 (冥河的孤独难耐): Deathrattle Ice 15% Caster Max HP + 10 Toughness (30/3) to all enemy teammates.
+        // PassiveSkill01 (请泊舟暂歇): after 5 hits from ally Basic/Skill/Ult/Memosprite Skill, advance action 100%.
+        "4052010" => {
+            let s1 = find_skill("405201001")?; // 海的裙摆飘荡 params=[1.8, 0.7], spHit=10
+            let s2 = find_skill("405201002")?; // 冥河的孤独难耐 params=[0.15, 30]
+            let p1 = find_skill("405201003")?; // 请泊舟暂歇 params=[5]
+            let stance_raw = s2.params.get(1).copied().ok_or_else(|| {
+                BattleError::InvalidInput(format!(
+                    "enemy {} skill {} missing param[1]",
+                    raw.id, s2.id
+                ))
+            })?;
+            let toughness = u16::try_from(scaled_u32(stance_raw / 3.0, "toughness", &raw.id)?)
+                .map_err(|_| {
+                    BattleError::InvalidInput(format!("enemy {} toughness overflow", raw.id))
+                })?;
+            let hit_threshold = u8::try_from(param_turns(p1, 0)?).unwrap_or(5);
+            let skills = vec![EnemySkillPlan {
+                id: s1.id.clone(),
+                action: EnemySkillAction::AllAttack {
+                    element: Element::Ice,
+                    multiplier_bp: param_bp(s1, 0)?,
+                    sp_hit_milli: sp_milli(s1)?,
+                    on_hit: None,
+                },
+            }];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Sequence(vec![0]),
+                actions_per_turn: 1,
+                summon_specs: Vec::new(),
+                passive: EnemyPassiveKind::WaveBerthAndDeathrattleAll {
+                    hit_threshold,
+                    element: Element::Ice,
+                    caster_max_hp_ratio_bp: param_bp(s2, 0)?,
+                    toughness,
+                },
+                skills,
+            }))
+        }
+        // 4052020 泡影稚子: Skill01 (反刍腐烂的梦: 200% Quantum Single SP 10 + bonus 200% Quantum 0 SP if CommandMark active, prefers locked target),
+        // Skill02 (向蜃楼冲锋: locks party target & suspends action bar while >=2 living 泡影稚子; ends on Break/Death/TargetDeath/alone -> 1-turn CD),
+        // PassiveSkill01 (泡沫的宿命如此: Deathrattle Quantum 20% Caster Max HP + 10 Toughness to adjacent enemy teammates),
+        // PassiveSkill02 (请泊舟暂歇: after 4 hits from ally Basic/Skill/Ult/Memosprite Skill, advance action 100% if not suspended).
+        "4052020" => {
+            let s1 = find_skill("405202001")?; // 反刍腐烂的梦 params=[2, 2], spHit=10
+            let _s2 = find_skill("405202002")?; // 向蜃楼冲锋 params=[1]
+            let p1 = find_skill("405202003")?; // 泡沫的宿命如此 params=[0.2, 30]
+            let p2 = find_skill("405202004")?; // 请泊舟暂歇 params=[4]
+            let stance_raw = p1.params.get(1).copied().ok_or_else(|| {
+                BattleError::InvalidInput(format!(
+                    "enemy {} skill {} missing param[1]",
+                    raw.id, p1.id
+                ))
+            })?;
+            let toughness = u16::try_from(scaled_u32(stance_raw / 3.0, "toughness", &raw.id)?)
+                .map_err(|_| {
+                    BattleError::InvalidInput(format!("enemy {} toughness overflow", raw.id))
+                })?;
+            let hit_threshold = u8::try_from(param_turns(p2, 0)?).unwrap_or(4);
+            let skills = vec![
+                EnemySkillPlan {
+                    id: s1.id.clone(),
+                    action: EnemySkillAction::MirageChildBite {
+                        element: Element::Quantum,
+                        base_multiplier_bp: param_bp(s1, 0)?,
+                        bonus_multiplier_bp: param_bp(s1, 1)?,
+                        sp_hit_milli: sp_milli(s1)?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: _s2.id.clone(),
+                    action: EnemySkillAction::MirageChildCharge,
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::MirageChild),
+                actions_per_turn: 1,
+                summon_specs: Vec::new(),
+                passive: EnemyPassiveKind::WaveBerthAndDeathrattleAdjacent {
+                    hit_threshold,
+                    element: Element::Quantum,
+                    caster_max_hp_ratio_bp: param_bp(p1, 0)?,
+                    toughness,
+                },
+                skills,
+            }))
+        }
         _ => Ok(None),
     }
 }
@@ -5459,6 +5795,11 @@ mod tests {
             has_unmarked_party_target: false,
             any_ally_team_locked: false,
             has_vanity_possess_target: false,
+            living_dark_team_count: 1,
+            living_dark_team_stealth_count: 0,
+            living_mirage_children: 0,
+            any_mirage_command_active: false,
+            any_mirage_command_cd: false,
         };
         let mut rng = Rng::new(1);
         let mut state = kit.init_runtime_state();
@@ -5505,6 +5846,11 @@ mod tests {
             has_unmarked_party_target: false,
             any_ally_team_locked: false,
             has_vanity_possess_target: false,
+            living_dark_team_count: 1,
+            living_dark_team_stealth_count: 0,
+            living_mirage_children: 0,
+            any_mirage_command_active: false,
+            any_mirage_command_cd: false,
         };
         let mut rng = Rng::new(1);
         let mut state = kit.init_runtime_state();

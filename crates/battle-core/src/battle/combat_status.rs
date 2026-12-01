@@ -363,6 +363,9 @@ impl Battle<'_> {
             state.debuffs.push(updated);
         }
         self.record_enemy_debuff(target);
+        if kind.is_control() {
+            self.abort_black_tide_revenge_if_triggered(target);
+        }
         self.emit(
             EventKind::StatusApplied(kind.status()),
             Some(source),
@@ -1344,6 +1347,7 @@ impl Battle<'_> {
             stacks: 1,
             skill_damage_bp: None,
         });
+        self.abort_black_tide_revenge_if_triggered(target);
         self.record_enemy_debuff(target);
         self.emit(
             EventKind::StatusApplied(StatusKind::Entangled),

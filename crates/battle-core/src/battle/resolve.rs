@@ -826,6 +826,21 @@ impl Battle<'_> {
             Some(actor),
             Some(target),
         );
+        if restored > 0 && self.units[target].corrosion_rally_bp > 0 && max_hp > 0 {
+            let current_hp_bp =
+                u32::try_from(u64::from(self.units[target].hp) * 10_000 / u64::from(max_hp))
+                    .unwrap_or(10_000);
+            if current_hp_bp >= self.units[target].corrosion_rally_bp {
+                self.units[target].corrosion_rally_bp = 0;
+                self.units[target].corrosion_strongth_active = true;
+                self.units[target].corrosion_strongth_triggered_in_attack = false;
+                self.emit(
+                    EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                    Some(target),
+                    Some(target),
+                );
+            }
+        }
         restored
     }
 
@@ -1883,6 +1898,26 @@ impl Battle<'_> {
                 && !self.is_official_enemy_id(unit, "3012040")
                 && self.units[unit].enemy_state.vanity_crown.is_none()
         });
+        let living_dark_team_count = self
+            .enemies()
+            .filter(|&unit| self.units[unit].hp > 0)
+            .count();
+        let living_dark_team_stealth_count = self
+            .enemies()
+            .filter(|&unit| self.units[unit].hp > 0 && self.units[unit].enemy_state.stealth)
+            .count();
+        let living_mirage_children = self
+            .enemies()
+            .filter(|&unit| self.units[unit].hp > 0 && self.is_official_enemy_id(unit, "4052020"))
+            .count();
+        let any_mirage_command_active = self.enemies().any(|unit| {
+            self.units[unit].hp > 0
+                && self.is_official_enemy_id(unit, "4052020")
+                && self.units[unit].enemy_state.enhanced_state
+        });
+        let any_mirage_command_cd = self.enemies().any(|unit| {
+            self.units[unit].hp > 0 && self.units[unit].enemy_state.command_mark_cd > 0
+        });
         if kit.passive == EnemyPassiveKind::DotChargeMonitor
             && self.units[actor].enemy_state.enhanced_state
             && !any_ally_has_dot
@@ -1904,6 +1939,11 @@ impl Battle<'_> {
                 has_unmarked_party_target,
                 any_ally_team_locked,
                 has_vanity_possess_target,
+                living_dark_team_count,
+                living_dark_team_stealth_count,
+                living_mirage_children,
+                any_mirage_command_active,
+                any_mirage_command_cd,
             },
             &mut self.rng,
         ) else {
@@ -4093,6 +4133,168 @@ impl Battle<'_> {
                 self.resolve_follow_ups();
                 EnemyTurnFlow::Continue
             }
+            EnemySkillAction::SplitBlastWithCorrosion {
+                element,
+                hit_ratios_bp,
+                main_multiplier_bp,
+                adjacent_multiplier_bp,
+                sp_hit_milli,
+            } => {
+                if let Some(primary) = self.select_official_enemy_target(actor) {
+                    let targets = self.blast_enemy_targets(
+                        primary,
+                        main_multiplier_bp,
+                        adjacent_multiplier_bp,
+                        sp_hit_milli,
+                        sp_hit_milli,
+                    );
+                    let hp_before: Vec<_> = targets
+                        .iter()
+                        .map(|&(unit, _, _)| (unit, self.units[unit].hp))
+                        .collect();
+                    self.resolve_official_enemy_split_blast(
+                        actor,
+                        primary,
+                        &targets,
+                        element,
+                        &hit_ratios_bp,
+                    );
+                    self.apply_black_tide_corrosion(actor, kit, &hp_before);
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::AllAttackWithCorrosion {
+                element,
+                multiplier_bp,
+                sp_hit_milli,
+            } => {
+                let targets: Vec<_> = self
+                    .party_units()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .map(|unit| (unit, multiplier_bp, sp_hit_milli))
+                    .collect();
+                if let Some(&(primary, _, _)) = targets.first() {
+                    let hp_before: Vec<_> = targets
+                        .iter()
+                        .map(|&(unit, _, _)| (unit, self.units[unit].hp))
+                        .collect();
+                    self.resolve_official_enemy_multi_hit(actor, primary, &targets, element, None);
+                    self.apply_black_tide_corrosion(actor, kit, &hp_before);
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::SharedSplitAllAttack {
+                element,
+                total_multiplier_bp,
+                sp_hit_milli,
+                reset_revenge,
+            } => {
+                if reset_revenge {
+                    self.reset_all_black_tide_revenge_flags();
+                }
+                let living: Vec<_> = self
+                    .party_units()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .collect();
+                if let Some(&primary) = living.first() {
+                    let per_target_bp = total_multiplier_bp / (living.len() as u32);
+                    let targets: Vec<_> = living
+                        .into_iter()
+                        .map(|unit| (unit, per_target_bp, sp_hit_milli))
+                        .collect();
+                    self.resolve_official_enemy_multi_hit(actor, primary, &targets, element, None);
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::EnterStealth { vulnerability_bp } => {
+                self.notify_active_ability(actor);
+                let state = &mut self.units[actor].enemy_state;
+                state.stealth = true;
+                state.stealth_break_vuln_pending_clear = false;
+                state.incoming_vulnerability_bp = vulnerability_bp;
+                self.emit(
+                    EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                    Some(actor),
+                    Some(actor),
+                );
+                self.emit(
+                    EventKind::StatusApplied(StatusKind::Vulnerability),
+                    Some(actor),
+                    Some(actor),
+                );
+                self.check_clear_stealth_if_all_stealthed();
+                self.finish_enemy_action();
+                self.resolve_follow_ups();
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::SingleAttackClearStealth {
+                element,
+                multiplier_bp,
+                sp_hit_milli,
+            } => {
+                if let Some(target) = self.select_official_enemy_target(actor) {
+                    self.resolve_official_enemy_single_hit(
+                        actor,
+                        target,
+                        element,
+                        multiplier_bp,
+                        sp_hit_milli,
+                        None,
+                    );
+                }
+                self.clear_enemy_stealth(actor, false);
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::MirageChildBite {
+                element,
+                base_multiplier_bp,
+                bonus_multiplier_bp,
+                sp_hit_milli,
+            } => {
+                let command_target = self.mirage_command_target();
+                let command_active = command_target.is_some()
+                    || self.enemies().any(|unit| {
+                        self.units[unit].hp > 0
+                            && self.is_official_enemy_id(unit, "4052020")
+                            && self.units[unit].enemy_state.enhanced_state
+                    });
+                if let Some(target) =
+                    command_target.or_else(|| self.select_official_enemy_target(actor))
+                {
+                    self.resolve_mirage_child_bite(
+                        actor,
+                        target,
+                        element,
+                        base_multiplier_bp,
+                        bonus_multiplier_bp,
+                        sp_hit_milli,
+                        command_active,
+                    );
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::MirageChildCharge => {
+                self.notify_active_ability(actor);
+                if let Some(target) = self.select_official_enemy_target(actor) {
+                    let state = &mut self.units[actor].enemy_state;
+                    state.enhanced_state = true;
+                    state.action_suspended = true;
+                    state.locked_target = Some(target);
+                    self.emit(
+                        EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                        Some(actor),
+                        Some(actor),
+                    );
+                    self.emit(
+                        EventKind::StatusApplied(StatusKind::TargetLock),
+                        Some(actor),
+                        Some(target),
+                    );
+                }
+                self.finish_enemy_action();
+                self.resolve_follow_ups();
+                EnemyTurnFlow::Continue
+            }
         }
     }
 
@@ -4270,6 +4472,9 @@ impl Battle<'_> {
                 )
         );
         let state = &mut self.units[actor].enemy_state;
+        if state.command_mark_cd > 0 {
+            state.command_mark_cd = state.command_mark_cd.saturating_sub(1);
+        }
         let mut expired = false;
         if state.temp_attack_stacks > 0 && state.temp_attack_expires_after_turn <= turns {
             state.temp_attack_stacks = 0;
@@ -4450,6 +4655,23 @@ impl Battle<'_> {
     }
 
     pub(super) fn on_official_enemy_allow_action(&mut self, actor: usize, kit: &OfficialEnemyKit) {
+        if self.units[actor]
+            .enemy_state
+            .stealth_break_vuln_pending_clear
+        {
+            self.units[actor]
+                .enemy_state
+                .stealth_break_vuln_pending_clear = false;
+            let had_vuln = self.units[actor].enemy_state.incoming_vulnerability_bp > 0;
+            self.units[actor].enemy_state.incoming_vulnerability_bp = 0;
+            if had_vuln {
+                self.emit(
+                    EventKind::StatusExpired(StatusKind::Vulnerability),
+                    Some(actor),
+                    Some(actor),
+                );
+            }
+        }
         if matches!(
             kit.selector,
             EnemyActionSelector::Elite(EliteAiKind::FrigidProwler)
@@ -4749,6 +4971,394 @@ impl Battle<'_> {
                 Some(actor),
                 Some(actor),
             );
+        }
+    }
+
+    pub(super) fn begin_ally_corrosion_attack(&mut self, actor: usize) {
+        let state = &mut self.units[actor];
+        state.corrosion_attack_hit_targets.clear();
+        if state.corrosion_strongth_active {
+            state.corrosion_strongth_triggered_in_attack = true;
+        }
+    }
+
+    pub(super) fn finish_ally_corrosion_attack(&mut self, actor: usize) {
+        if self.units[actor].corrosion_strongth_triggered_in_attack {
+            self.units[actor].corrosion_strongth_active = false;
+            self.units[actor].corrosion_strongth_triggered_in_attack = false;
+            self.emit(
+                EventKind::StatusExpired(StatusKind::EnemyEnhanced),
+                Some(actor),
+                Some(actor),
+            );
+        }
+        let hit_count = self.units[actor].corrosion_attack_hit_targets.len() as u32;
+        self.units[actor].corrosion_attack_hit_targets.clear();
+        if hit_count > 0 && self.units[actor].hp > 0 && self.units[actor].corrosion_rally_bp > 0 {
+            let max_hp = self.effective_max_hp(actor);
+            let current_hp = self.units[actor].hp;
+            let rally_hp = percentage_of(max_hp, self.units[actor].corrosion_rally_bp);
+            let gap_hp = rally_hp.saturating_sub(current_hp);
+            if gap_hp > 0 {
+                let per_target_bp = self.units[actor].corrosion_heal_per_target_bp;
+                let heal_ratio_bp = hit_count.saturating_mul(per_target_bp).min(10_000);
+                let raw_heal = percentage_of(gap_hp, heal_ratio_bp).min(gap_hp);
+                if raw_heal > 0 {
+                    self.heal_unit(actor, actor, raw_heal);
+                }
+            }
+        }
+    }
+
+    fn apply_black_tide_corrosion(
+        &mut self,
+        actor: usize,
+        kit: &OfficialEnemyKit,
+        hp_before: &[(usize, u32)],
+    ) {
+        let EnemyPassiveKind::BlackTideCorrosion {
+            transfer_ratio_bp,
+            heal_per_target_bp,
+            strongth_damage_bonus_bp,
+        } = kit.passive
+        else {
+            return;
+        };
+        for &(target, before_hp) in hp_before {
+            let after_hp = self.units[target].hp;
+            if after_hp == 0 || after_hp >= before_hp {
+                continue;
+            }
+            let max_hp = self.effective_max_hp(target);
+            if max_hp == 0 {
+                continue;
+            }
+            let before_bp =
+                u32::try_from(u64::from(before_hp) * 10_000 / u64::from(max_hp)).unwrap_or(10_000);
+            let after_bp =
+                u32::try_from(u64::from(after_hp) * 10_000 / u64::from(max_hp)).unwrap_or(10_000);
+            if after_bp >= before_bp {
+                continue;
+            }
+            let keep_bp = 10_000_u32.saturating_sub(transfer_ratio_bp);
+            let state = &mut self.units[target];
+            let new_rally_bp = if state.corrosion_rally_bp > 0 {
+                let loss_bp = before_bp - after_bp;
+                let drop_bp = u32::try_from(u64::from(keep_bp) * u64::from(loss_bp) / 10_000)
+                    .unwrap_or(loss_bp);
+                state
+                    .corrosion_rally_bp
+                    .saturating_sub(drop_bp)
+                    .max(after_bp.saturating_add(1))
+                    .min(10_000)
+            } else {
+                let blended = (u64::from(keep_bp) * u64::from(after_bp)
+                    + u64::from(transfer_ratio_bp) * u64::from(before_bp))
+                    / 10_000;
+                u32::try_from(blended)
+                    .unwrap_or(10_000)
+                    .max(after_bp.saturating_add(1))
+                    .min(10_000)
+            };
+            state.corrosion_rally_bp = new_rally_bp;
+            state.corrosion_heal_per_target_bp = heal_per_target_bp;
+            state.corrosion_strongth_bonus_bp = strongth_damage_bonus_bp;
+            self.emit(
+                EventKind::StatusApplied(StatusKind::Vulnerability),
+                Some(actor),
+                Some(target),
+            );
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn resolve_mirage_child_bite(
+        &mut self,
+        actor: usize,
+        target: usize,
+        element: Element,
+        base_multiplier_bp: u32,
+        bonus_multiplier_bp: u32,
+        sp_hit_milli: u32,
+        command_active: bool,
+    ) {
+        let was_shielded = self.shield_amount(target) > 0;
+        if let Some(rules) = self.mechanics(target) {
+            rules.on_enemy_targeted(self, target);
+        }
+        self.notify_active_ability(actor);
+        self.begin_attack();
+        self.emit(EventKind::EnemyAttack, Some(actor), Some(target));
+        self.enemy_action = Some(actor);
+        for owner in self.allies() {
+            if self.units[owner].hp > 0
+                && let Some(mechanics) = self.mechanics(owner)
+            {
+                mechanics.before_enemy_attack_seen(self, owner, target);
+            }
+        }
+        self.strike(
+            actor,
+            target,
+            DamageKind::Direct,
+            Hit {
+                element,
+                multiplier_bp: base_multiplier_bp,
+                toughness: 0,
+                origin: None,
+                scale: DamageScale::Attack,
+            },
+        );
+        if command_active && self.units[target].hp > 0 {
+            self.strike(
+                actor,
+                target,
+                DamageKind::Direct,
+                Hit {
+                    element,
+                    multiplier_bp: bonus_multiplier_bp,
+                    toughness: 0,
+                    origin: None,
+                    scale: DamageScale::Attack,
+                },
+            );
+        }
+        self.on_ally_attacked_by_enemy(target);
+        self.apply_enemy_post_hit_effects(actor, target, None);
+        self.finish_enemy_action();
+        self.on_enemy_attack_completed(actor);
+        let energy_recipient = self.memosprite_owner(target).unwrap_or(target);
+        if self.units[energy_recipient].hp > 0 && sp_hit_milli > 0 {
+            self.gain_energy(actor, energy_recipient, sp_hit_milli);
+        }
+        if self.units[target].hp > 0
+            && let Some(mechanics) = self.mechanics(target)
+        {
+            mechanics.after_enemy_attack(self, target);
+        }
+        for owner in self.allies() {
+            if self.units[owner].hp > 0
+                && let Some(mechanics) = self.mechanics(owner)
+            {
+                mechanics.after_enemy_attack_seen(self, owner, actor, target, was_shielded);
+            }
+        }
+        self.resolve_follow_ups();
+        self.notify_enemies_enemy_attacked();
+        self.trigger_supporting_fire(actor, target);
+    }
+
+    fn reset_all_black_tide_revenge_flags(&mut self) {
+        let enemies: Vec<_> = self.enemies().collect();
+        for enemy in enemies {
+            if matches!(
+                &self.plan.units[enemy].kit,
+                Kit::OfficialEnemy(kit) if kit.passive == EnemyPassiveKind::BlackTideRevenge
+            ) {
+                self.units[enemy].enemy_state.aux_counter = 0;
+            }
+        }
+    }
+
+    pub(super) fn abort_black_tide_revenge_if_triggered(&mut self, target: usize) {
+        if !self.enemies().contains(&target) {
+            return;
+        }
+        let is_revenge = matches!(
+            &self.plan.units[target].kit,
+            Kit::OfficialEnemy(kit) if kit.passive == EnemyPassiveKind::BlackTideRevenge
+        );
+        if !is_revenge || self.units[target].enemy_state.aux_counter != 1 {
+            return;
+        }
+        let enemies: Vec<_> = self.enemies().collect();
+        for enemy in enemies {
+            if matches!(
+                &self.plan.units[enemy].kit,
+                Kit::OfficialEnemy(kit) if kit.passive == EnemyPassiveKind::BlackTideRevenge
+            ) {
+                self.units[enemy].enemy_state.aux_counter = 0;
+                self.units[enemy].enemy_state.ai_flag = 1;
+            }
+        }
+    }
+
+    fn trigger_black_tide_revenge_on_enemy_death(&mut self, dead_enemy: usize) {
+        let dead_was_triggered = matches!(
+            &self.plan.units[dead_enemy].kit,
+            Kit::OfficialEnemy(kit) if kit.passive == EnemyPassiveKind::BlackTideRevenge
+        ) && self.units[dead_enemy].enemy_state.aux_counter == 1;
+        if dead_was_triggered {
+            self.units[dead_enemy].enemy_state.aux_counter = 3;
+            let enemies: Vec<_> = self.enemies().collect();
+            for enemy in enemies {
+                if enemy != dead_enemy
+                    && matches!(
+                        &self.plan.units[enemy].kit,
+                        Kit::OfficialEnemy(kit) if kit.passive == EnemyPassiveKind::BlackTideRevenge
+                    )
+                    && self.units[enemy].enemy_state.aux_counter != 3
+                {
+                    self.units[enemy].enemy_state.aux_counter = 0;
+                }
+            }
+        }
+        let eligible: Vec<_> = self
+            .enemies()
+            .filter(|&enemy| {
+                enemy != dead_enemy
+                    && self.units[enemy].hp > 0
+                    && self.units[enemy].toughness > 0
+                    && !self.is_crowd_controlled(enemy)
+                    && matches!(
+                        &self.plan.units[enemy].kit,
+                        Kit::OfficialEnemy(kit) if kit.passive == EnemyPassiveKind::BlackTideRevenge
+                    )
+                    && self.units[enemy].enemy_state.aux_counter == 0
+            })
+            .collect();
+        if eligible.is_empty() {
+            return;
+        }
+        let chosen = eligible[self.rng.below(eligible.len() as u64) as usize];
+        self.units[chosen].enemy_state.aux_counter = 1;
+        self.units[chosen].enemy_state.ai_flag = 2;
+        self.shift_gauge(dead_enemy, chosen, 0, true);
+        let others: Vec<_> = self.enemies().collect();
+        for enemy in others {
+            if enemy != chosen
+                && self.units[enemy].hp > 0
+                && matches!(
+                    &self.plan.units[enemy].kit,
+                    Kit::OfficialEnemy(kit) if kit.passive == EnemyPassiveKind::BlackTideRevenge
+                )
+                && self.units[enemy].enemy_state.aux_counter != 1
+            {
+                self.units[enemy].enemy_state.aux_counter = 2;
+            }
+        }
+    }
+
+    fn clear_enemy_stealth(&mut self, actor: usize, preserve_vuln: bool) {
+        let state = &mut self.units[actor].enemy_state;
+        if !state.stealth {
+            return;
+        }
+        state.stealth = false;
+        let cleared_vuln = !preserve_vuln && state.incoming_vulnerability_bp > 0;
+        if !preserve_vuln {
+            state.incoming_vulnerability_bp = 0;
+            state.stealth_break_vuln_pending_clear = false;
+        }
+        self.emit(
+            EventKind::StatusExpired(StatusKind::EnemyEnhanced),
+            Some(actor),
+            Some(actor),
+        );
+        if cleared_vuln {
+            self.emit(
+                EventKind::StatusExpired(StatusKind::Vulnerability),
+                Some(actor),
+                Some(actor),
+            );
+        }
+    }
+
+    fn check_clear_stealth_if_all_stealthed(&mut self) {
+        let non_stealthed = self
+            .enemies()
+            .filter(|&enemy| self.units[enemy].hp > 0 && !self.units[enemy].enemy_state.stealth)
+            .count();
+        if non_stealthed == 0 {
+            let stealthed: Vec<_> = self
+                .enemies()
+                .filter(|&enemy| self.units[enemy].hp > 0 && self.units[enemy].enemy_state.stealth)
+                .collect();
+            for enemy in stealthed {
+                self.clear_enemy_stealth(enemy, false);
+            }
+        }
+    }
+
+    fn mirage_command_target(&self) -> Option<usize> {
+        self.enemies().find_map(|enemy| {
+            if self.units[enemy].hp > 0
+                && self.is_official_enemy_id(enemy, "4052020")
+                && self.units[enemy].enemy_state.enhanced_state
+                && let Some(target) = self.units[enemy].enemy_state.locked_target
+                && self.can_enemy_target(target)
+            {
+                Some(target)
+            } else {
+                None
+            }
+        })
+    }
+
+    fn clear_mirage_command(&mut self, caster: usize) {
+        let state = &mut self.units[caster].enemy_state;
+        if !state.enhanced_state && !state.action_suspended {
+            return;
+        }
+        state.enhanced_state = false;
+        state.action_suspended = false;
+        let locked = state.locked_target.take();
+        if self.units[caster].hp > 0 {
+            self.emit(
+                EventKind::StatusExpired(StatusKind::EnemyEnhanced),
+                Some(caster),
+                Some(caster),
+            );
+        }
+        if let Some(target) = locked {
+            self.emit(
+                EventKind::StatusExpired(StatusKind::TargetLock),
+                Some(caster),
+                Some(target),
+            );
+        }
+        let enemies: Vec<_> = self.enemies().collect();
+        for enemy in enemies {
+            if self.units[enemy].hp > 0 {
+                self.units[enemy].enemy_state.command_mark_cd = 1;
+            }
+        }
+    }
+
+    fn check_clear_mirage_command_if_alone(&mut self) {
+        let living_mirage = self
+            .enemies()
+            .filter(|&enemy| {
+                self.units[enemy].hp > 0 && self.is_official_enemy_id(enemy, "4052020")
+            })
+            .count();
+        if living_mirage < 2 {
+            let active: Vec<_> = self
+                .enemies()
+                .filter(|&enemy| {
+                    self.units[enemy].hp > 0
+                        && self.is_official_enemy_id(enemy, "4052020")
+                        && self.units[enemy].enemy_state.enhanced_state
+                })
+                .collect();
+            for enemy in active {
+                self.clear_mirage_command(enemy);
+            }
+        }
+    }
+
+    fn check_clear_mirage_command_for_dead_target(&mut self, dead_party: usize) {
+        let active: Vec<_> = self
+            .enemies()
+            .filter(|&enemy| {
+                self.units[enemy].hp > 0
+                    && self.is_official_enemy_id(enemy, "4052020")
+                    && self.units[enemy].enemy_state.enhanced_state
+                    && self.units[enemy].enemy_state.locked_target == Some(dead_party)
+            })
+            .collect();
+        for enemy in active {
+            self.clear_mirage_command(enemy);
         }
     }
 
@@ -5657,6 +6267,27 @@ impl Battle<'_> {
             Some(EliteAiKind::InsatiableVanity | EliteAiKind::WoodenLupus) => {
                 // Neither Insatiable Vanity nor Wooden Lupus resets AI state on Break.
             }
+            Some(EliteAiKind::BlackTideAxe) => {
+                // OnBeingBreak aborts revenge if triggered (handled via abort_black_tide_revenge_if_triggered below).
+            }
+            Some(EliteAiKind::BlackTideScholar) => {
+                if state.stealth {
+                    had_enhanced = true;
+                    state.stealth = false;
+                    state.stealth_break_vuln_pending_clear = true;
+                    if let EnemyPassiveKind::BlackTideStealth {
+                        break_delay_bp,
+                        vulnerability_bp,
+                    } = passive
+                    {
+                        state.incoming_vulnerability_bp = vulnerability_bp;
+                        extra_break_delay_bp = extra_break_delay_bp.saturating_add(break_delay_bp);
+                    }
+                }
+            }
+            Some(EliteAiKind::MirageChild) => {
+                // OnBeingBreak clears 向蜃楼冲锋 (handled via clear_mirage_command below).
+            }
             _ if matches!(passive, EnemyPassiveKind::PerformancePoint { .. }) => {
                 // IPC Grunts (8032010 / 8032020): Performance Point transfer handled in passive match below.
             }
@@ -5762,6 +6393,12 @@ impl Battle<'_> {
         }
         if extra_break_delay_bp > 0 {
             self.delay_action(actor, target, extra_break_delay_bp);
+        }
+        self.abort_black_tide_revenge_if_triggered(target);
+        if self.is_official_enemy_id(target, "4052020")
+            && self.units[target].enemy_state.enhanced_state
+        {
+            self.clear_mirage_command(target);
         }
     }
 
@@ -5974,6 +6611,19 @@ impl Battle<'_> {
         self.clear_team_target_lock_from(dead_enemy, None);
         self.clear_taunt_from(dead_enemy);
         self.refresh_shape_shifter_draining_hit();
+        self.units[dead_enemy].enemy_state.stealth = false;
+        self.units[dead_enemy]
+            .enemy_state
+            .stealth_break_vuln_pending_clear = false;
+        self.check_clear_stealth_if_all_stealthed();
+        if self.is_official_enemy_id(dead_enemy, "4052020")
+            && self.units[dead_enemy].enemy_state.enhanced_state
+        {
+            self.clear_mirage_command(dead_enemy);
+        } else {
+            self.check_clear_mirage_command_if_alone();
+        }
+        self.trigger_black_tide_revenge_on_enemy_death(dead_enemy);
         let any_living_moon_rage = self.enemies().any(|enemy| {
             self.units[enemy].hp > 0
                 && matches!(
@@ -5994,6 +6644,35 @@ impl Battle<'_> {
             _ => return,
         };
         match passive {
+            EnemyPassiveKind::WaveBerthAndDeathrattleAll {
+                element,
+                caster_max_hp_ratio_bp,
+                toughness,
+                ..
+            } => {
+                self.units[dead_enemy].enemy_state.deathrattle_triggered = true;
+                let teammates: Vec<_> = self
+                    .enemies()
+                    .filter(|&unit| unit != dead_enemy && self.is_targetable(unit))
+                    .collect();
+                for mate in teammates {
+                    if self.units[mate].hp == 0 {
+                        continue;
+                    }
+                    self.strike(
+                        dead_enemy,
+                        mate,
+                        DamageKind::Direct,
+                        Hit {
+                            element,
+                            multiplier_bp: caster_max_hp_ratio_bp,
+                            toughness,
+                            origin: None,
+                            scale: DamageScale::MaxHp,
+                        },
+                    );
+                }
+            }
             EnemyPassiveKind::DeathrattleExplodeAllTeammates {
                 element,
                 caster_max_hp_ratio_bp,
@@ -6090,6 +6769,12 @@ impl Battle<'_> {
                 element,
                 caster_max_hp_ratio_bp,
                 toughness,
+            }
+            | EnemyPassiveKind::WaveBerthAndDeathrattleAdjacent {
+                element,
+                caster_max_hp_ratio_bp,
+                toughness,
+                ..
             } => {
                 self.units[dead_enemy].enemy_state.deathrattle_triggered = true;
                 let neighbors: Vec<_> = self
@@ -8494,10 +9179,39 @@ impl Battle<'_> {
         }
         let is_attack = matches!(kind, DamageKind::Direct | DamageKind::FollowUp)
             || (kind == DamageKind::Elation && assisted_by.is_none());
+        let mut trigger_wave_berth_advance = false;
         if self.enemies().contains(&target)
             && let Kit::OfficialEnemy(kit) = &self.plan.units[target].kit
         {
             match kit.passive {
+                EnemyPassiveKind::WaveBerthAndDeathrattleAll { hit_threshold, .. }
+                | EnemyPassiveKind::WaveBerthAndDeathrattleAdjacent { hit_threshold, .. } => {
+                    let is_eligible_hit = kind == DamageKind::Direct
+                        && self.is_party_unit(actor)
+                        && !self.resolving_follow_up
+                        && (matches!(self.plan.units[actor].kit, Kit::Memosprite { .. })
+                            || matches!(
+                                origin,
+                                Some(
+                                    Action::Basic
+                                        | Action::Skill
+                                        | Action::EnhancedSkill
+                                        | Action::Ultimate
+                                        | Action::EnhancedUltimate
+                                )
+                            ));
+                    if is_eligible_hit
+                        && self.units[target].enemy_state.last_hit_attack_index != self.attack_index
+                    {
+                        let state = &mut self.units[target].enemy_state;
+                        state.last_hit_attack_index = self.attack_index;
+                        state.aux_counter = state.aux_counter.saturating_add(1);
+                        if state.aux_counter >= hit_threshold {
+                            state.aux_counter = 0;
+                            trigger_wave_berth_advance = true;
+                        }
+                    }
+                }
                 EnemyPassiveKind::SoulGladRevelry { max_stacks, .. } => {
                     if kind == DamageKind::DamageOverTime {
                         let state = &mut self.units[target].enemy_state;
@@ -8567,13 +9281,29 @@ impl Battle<'_> {
                 }
             }
         }
+        if is_attack
+            && self.is_party_unit(actor)
+            && self.enemies().contains(&target)
+            && self.units[actor].corrosion_rally_bp > 0
+            && !self.units[actor]
+                .corrosion_attack_hit_targets
+                .contains(&target)
+        {
+            self.units[actor].corrosion_attack_hit_targets.push(target);
+        }
         let mut source = self.plan.units[actor].stats;
         let element_index = element.index();
         let ally_pp_bonus_bp = u32::from(self.units[actor].ipc_performance_points)
             .saturating_mul(self.units[actor].ipc_performance_point_bp);
+        let corrosion_strongth_bp = if self.units[actor].corrosion_strongth_triggered_in_attack {
+            self.units[actor].corrosion_strongth_bonus_bp
+        } else {
+            0
+        };
         source.element_damage_bp[element_index] = source.element_damage_bp[element_index]
             .saturating_add(self.units[actor].active_attack_bonus_bp)
             .saturating_add(ally_pp_bonus_bp)
+            .saturating_add(corrosion_strongth_bp)
             .saturating_add(self.units[actor].enemy_state.total_damage_bonus_bp());
         let mechanics = self.mechanics(actor);
         let follow_up_max_hp_bp = if kind == DamageKind::FollowUp {
@@ -8785,6 +9515,12 @@ impl Battle<'_> {
 
         let revived_on_hit =
             std::mem::take(&mut self.units[target].enemy_state.revived_in_current_hit);
+        if trigger_wave_berth_advance
+            && self.units[target].hp > 0
+            && !self.units[target].enemy_state.action_suspended
+        {
+            self.shift_gauge(target, target, 0, true);
+        }
         if kind == DamageKind::Direct
             && self.enemies().contains(&actor)
             && self.is_party_unit(target)
@@ -10035,6 +10771,8 @@ impl Battle<'_> {
         self.clear_defeated_effects(target);
         if self.enemies().contains(&target) {
             self.on_official_enemy_defeated(target);
+        } else {
+            self.check_clear_mirage_command_for_dead_target(target);
         }
         self.remove_memosprite_of(target);
         self.notify_memosprite_departed(target);
@@ -10057,6 +10795,12 @@ impl Battle<'_> {
         state.ipc_performance_points = 0;
         state.ipc_performance_point_bp = 0;
         state.ipc_performance_points_gained_in_attack = 0;
+        state.corrosion_rally_bp = 0;
+        state.corrosion_heal_per_target_bp = 0;
+        state.corrosion_strongth_bonus_bp = 0;
+        state.corrosion_strongth_active = false;
+        state.corrosion_strongth_triggered_in_attack = false;
+        state.corrosion_attack_hit_targets.clear();
         state.invigoration = None;
         state.ally_buffs.clear();
     }
@@ -10092,6 +10836,7 @@ impl Battle<'_> {
         advanced_to_front: bool,
     ) {
         if self.has_fixed_zero_speed(target)
+            || self.units[target].enemy_state.action_suspended
             || (advanced_to_front || after_quanta < self.gauge_quanta(target))
                 && self.ally_advance_blocked(actor, target)
         {
