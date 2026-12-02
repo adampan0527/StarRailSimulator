@@ -1947,6 +1947,12 @@ impl Battle<'_> {
                 && self.units[unit].hp > 0
                 && !self.units[unit].enemy_state.has_fast_action()
         });
+        let any_ally_corroded = self
+            .party_units()
+            .any(|unit| self.units[unit].hp > 0 && self.units[unit].corrosion_rally_bp > 0);
+        let any_enemy_deadlock = self.enemies().any(|unit| {
+            self.units[unit].hp > 0 && self.units[unit].enemy_state.deadlock_target.is_some()
+        });
         if kit.passive == EnemyPassiveKind::DotChargeMonitor
             && self.units[actor].enemy_state.enhanced_state
             && !any_ally_has_dot
@@ -1976,6 +1982,8 @@ impl Battle<'_> {
                 any_mirage_command_cd,
                 has_scholar_preach_target,
                 has_harpy_fast_action_target,
+                any_ally_corroded,
+                any_enemy_deadlock,
             },
             &mut self.rng,
         ) else {
@@ -4813,6 +4821,450 @@ impl Battle<'_> {
                 self.resolve_follow_ups();
                 EnemyTurnFlow::Continue
             }
+            EnemySkillAction::SingleAttackWithCorrosion {
+                element,
+                multiplier_bp,
+                sp_hit_milli,
+            } => {
+                if let Some(target) = self.select_official_enemy_target(actor) {
+                    let hp_before = vec![(target, self.units[target].hp)];
+                    self.resolve_official_enemy_single_hit(
+                        actor,
+                        target,
+                        element,
+                        multiplier_bp,
+                        sp_hit_milli,
+                        None,
+                    );
+                    self.apply_black_tide_corrosion(actor, kit, &hp_before);
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::BounceAttackWithCorrosion {
+                element,
+                hit_multiplier_bp,
+                total_hits,
+                sp_hit_milli,
+            } => {
+                if let Some(first_target) = self.select_official_enemy_target(actor) {
+                    let mut last_hit: Option<usize> = None;
+                    for hit_idx in 0..total_hits {
+                        let target = if hit_idx == 0 {
+                            if self.can_enemy_target(first_target) {
+                                Some(first_target)
+                            } else {
+                                self.select_official_enemy_target(actor)
+                            }
+                        } else {
+                            let preferred: Vec<_> = self
+                                .party_units()
+                                .filter(|&unit| {
+                                    self.can_enemy_target(unit) && Some(unit) != last_hit
+                                })
+                                .collect();
+                            let pool = if !preferred.is_empty() {
+                                preferred
+                            } else {
+                                self.party_units()
+                                    .filter(|&unit| self.can_enemy_target(unit))
+                                    .collect()
+                            };
+                            if pool.is_empty() {
+                                None
+                            } else {
+                                Some(pool[self.rng.below(pool.len() as u64) as usize])
+                            }
+                        };
+                        let Some(target) = target else {
+                            break;
+                        };
+                        last_hit = Some(target);
+                        let hp_before = vec![(target, self.units[target].hp)];
+                        self.resolve_official_enemy_single_hit(
+                            actor,
+                            target,
+                            element,
+                            hit_multiplier_bp,
+                            sp_hit_milli,
+                            None,
+                        );
+                        self.apply_black_tide_corrosion(actor, kit, &hp_before);
+                    }
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::DevourerAbsorbCorrosion { charge_max } => {
+                self.notify_active_ability(actor);
+                let corroded: Vec<_> = self
+                    .party_units()
+                    .filter(|&unit| {
+                        self.units[unit].hp > 0 && self.units[unit].corrosion_rally_bp > 0
+                    })
+                    .collect();
+                for target in &corroded {
+                    self.units[*target].corrosion_rally_bp = 0;
+                    self.emit(
+                        EventKind::StatusExpired(StatusKind::Vulnerability),
+                        Some(actor),
+                        Some(*target),
+                    );
+                }
+                let gained = u8::try_from(corroded.len()).unwrap_or(u8::MAX);
+                let state = &mut self.units[actor].enemy_state;
+                state.aux_counter = state.aux_counter.saturating_add(gained).min(charge_max);
+                if state.aux_counter >= charge_max && !state.enhanced_state {
+                    state.enhanced_state = true;
+                    self.emit(
+                        EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                        Some(actor),
+                        Some(actor),
+                    );
+                }
+                self.finish_enemy_action();
+                self.resolve_follow_ups();
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::DevourerSelfDefDown { def_down_bp, turns } => {
+                self.notify_active_ability(actor);
+                self.apply_debuff(actor, actor, DebuffKind::DefenseDown, def_down_bp, turns);
+                self.finish_enemy_action();
+                self.resolve_follow_ups();
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::DevourerCharge => {
+                self.notify_active_ability(actor);
+                let state = &mut self.units[actor].enemy_state;
+                state.aux_flag = true;
+                state.extra_action_enabled = false;
+                self.emit(
+                    EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                    Some(actor),
+                    Some(actor),
+                );
+                self.finish_enemy_action();
+                self.resolve_follow_ups();
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::DevourerSurge {
+                element,
+                multiplier_bp,
+                sp_hit_milli,
+                hp_loss_ratio_bp,
+            } => {
+                self.units[actor].enemy_state.aux_flag = false;
+                let ao_targets: Vec<_> = self
+                    .party_units()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .map(|unit| (unit, multiplier_bp, sp_hit_milli))
+                    .collect();
+                if let Some(&(primary, _, _)) = ao_targets.first() {
+                    self.resolve_official_enemy_multi_hit(
+                        actor,
+                        primary,
+                        &ao_targets,
+                        element,
+                        None,
+                    );
+                }
+                let targets: Vec<_> = self
+                    .party_units()
+                    .filter(|&unit| self.units[unit].hp > 0)
+                    .collect();
+                for target in targets {
+                    let max_hp = self.effective_max_hp(target);
+                    if max_hp == 0 {
+                        continue;
+                    }
+                    let hp_before = self.units[target].hp;
+                    let loss = percentage_of(max_hp, hp_loss_ratio_bp);
+                    let new_hp = hp_before.saturating_sub(loss).max(1);
+                    let actual_loss = hp_before.saturating_sub(new_hp);
+                    if self.units[target].corrosion_rally_bp == 0
+                        && let EnemyPassiveKind::BlackTideCorrosion {
+                            heal_per_target_bp,
+                            strongth_damage_bonus_bp,
+                            ..
+                        } = kit.passive
+                    {
+                        let before_bp =
+                            u32::try_from(u64::from(hp_before) * 10_000 / u64::from(max_hp))
+                                .unwrap_or(10_000);
+                        let state = &mut self.units[target];
+                        state.corrosion_rally_bp = before_bp.min(10_000);
+                        state.corrosion_heal_per_target_bp = heal_per_target_bp;
+                        state.corrosion_strongth_bonus_bp = strongth_damage_bonus_bp;
+                        self.emit(
+                            EventKind::StatusApplied(StatusKind::Vulnerability),
+                            Some(actor),
+                            Some(target),
+                        );
+                    }
+                    if actual_loss > 0 {
+                        self.units[target].hp = new_hp;
+                        self.record_team_hp_loss(target, actual_loss, None);
+                    }
+                }
+                let state = &mut self.units[actor].enemy_state;
+                let was_enhanced = state.enhanced_state;
+                state.enhanced_state = false;
+                state.aux_counter = 0;
+                state.extra_action_enabled = true;
+                if was_enhanced {
+                    self.emit(
+                        EventKind::StatusExpired(StatusKind::EnemyEnhanced),
+                        Some(actor),
+                        Some(actor),
+                    );
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::ClaymoreDeadLock {
+                hp_ratio_bp,
+                dr_bp,
+                self_speed_bp,
+                target_speed_bp,
+                powerup_bp,
+                win_bonus_bp,
+            } => {
+                self.notify_active_ability(actor);
+                let mut candidates: Vec<_> = self
+                    .allies()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .collect();
+                if !candidates.is_empty() {
+                    // Shuffle then pick highest buff count (Monster_W4_Claymore_01_Skill02_Target)
+                    for i in (1..candidates.len()).rev() {
+                        let j = self.rng.below((i + 1) as u64) as usize;
+                        candidates.swap(i, j);
+                    }
+                    let chosen = *candidates
+                        .iter()
+                        .max_by_key(|&&unit| self.count_ally_buffs(unit))
+                        .expect("non-empty candidates");
+                    let threshold = percentage_of(self.effective_max_hp(actor), hp_ratio_bp).max(1);
+                    let enemy_state = &mut self.units[actor].enemy_state;
+                    enemy_state.deadlock_target = Some(chosen);
+                    enemy_state.deadlock_hp_remaining = threshold;
+                    enemy_state.deadlock_dr_bp = dr_bp;
+                    enemy_state.deadlock_powerup_bp = powerup_bp;
+                    enemy_state.deadlock_win_bonus_bp = win_bonus_bp;
+                    enemy_state.speed_ratio_bonus_bp = enemy_state
+                        .speed_ratio_bonus_bp
+                        .saturating_add(self_speed_bp);
+                    enemy_state.enhanced_state = true;
+                    let ally_state = &mut self.units[chosen];
+                    ally_state.deadlock_owner = Some(actor);
+                    ally_state.deadlock_speed_bp = target_speed_bp;
+                    ally_state.deadlock_powerup_stacks = 0;
+                    ally_state.deadlock_powerup_bp = powerup_bp;
+                    self.emit(
+                        EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                        Some(actor),
+                        Some(actor),
+                    );
+                    self.emit(
+                        EventKind::StatusApplied(StatusKind::TargetLock),
+                        Some(actor),
+                        Some(chosen),
+                    );
+                }
+                self.finish_enemy_action();
+                self.resolve_follow_ups();
+                EnemyTurnFlow::GrantExtra(1)
+            }
+            EnemySkillAction::ClaymoreDuelStrike {
+                element,
+                multiplier_bp,
+                sp_hit_milli,
+            } => {
+                let target = self.units[actor]
+                    .enemy_state
+                    .deadlock_target
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .or_else(|| self.select_official_enemy_target(actor));
+                if let Some(target) = target {
+                    let hp_before = vec![(target, self.units[target].hp)];
+                    self.resolve_official_enemy_single_hit(
+                        actor,
+                        target,
+                        element,
+                        multiplier_bp,
+                        sp_hit_milli,
+                        None,
+                    );
+                    self.apply_black_tide_corrosion(actor, kit, &hp_before);
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::ClaymoreFinisher {
+                element,
+                multiplier_bp,
+                hit_splits_bp,
+                sp_hit_milli,
+            } => {
+                let targets: Vec<_> = self
+                    .party_units()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .collect();
+                if let Some(&primary) = targets.first() {
+                    let hp_before: Vec<_> = targets
+                        .iter()
+                        .map(|&unit| (unit, self.units[unit].hp))
+                        .collect();
+                    let hit_count = u8::try_from(hit_splits_bp.len()).unwrap_or(1);
+                    let per_hit = hit_splits_bp.first().copied().unwrap_or(10_000);
+                    let final_hit = hit_splits_bp.last().copied().unwrap_or(10_000);
+                    self.resolve_official_enemy_split_all(
+                        actor,
+                        primary,
+                        &targets,
+                        element,
+                        hit_count,
+                        per_hit,
+                        final_hit,
+                        multiplier_bp,
+                        sp_hit_milli,
+                        false,
+                    );
+                    self.apply_black_tide_corrosion(actor, kit, &hp_before);
+                }
+                self.finish_claymore_deadlock(actor, false);
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::GriffinSummonShadows {
+                count,
+                hp_ratio_bp,
+                atk_ratio_bp,
+                death_hp_loss_bp,
+            } => {
+                self.notify_active_ability(actor);
+                let living = self
+                    .enemies()
+                    .filter(|&unit| self.units[unit].hp > 0)
+                    .count();
+                let to_spawn = usize::from(count).min(5_usize.saturating_sub(living));
+                let owner_root = self.units[actor].enemy_state.summon_owner.unwrap_or(actor);
+                let owner_prefix = format!("{}:summon:", self.plan.units[owner_root].id);
+                let candidates: Vec<_> = self
+                    .enemies()
+                    .filter(|&unit| {
+                        unit != actor
+                            && self.units[unit].enemy_state.dormant_summon
+                            && self.units[unit].hp == 0
+                            && self.plan.units[unit].id.starts_with(&owner_prefix)
+                    })
+                    .take(to_spawn)
+                    .collect();
+                for slot in candidates {
+                    self.activate_dormant_summon(actor, slot, false, None);
+                    let scaled_hp =
+                        percentage_of(self.plan.units[slot].stats.hp, hp_ratio_bp).max(1);
+                    let state = &mut self.units[slot];
+                    state.hp = scaled_hp;
+                    state.enemy_state.shadow_archer = true;
+                    state.enemy_state.action_suspended = true;
+                    state.enemy_state.max_hp_scale_bp = hp_ratio_bp;
+                    state.enemy_state.attack_scale_bp = atk_ratio_bp;
+                    state.enemy_state.shadow_death_hp_loss_bp = death_hp_loss_bp;
+                }
+                self.finish_enemy_action();
+                self.resolve_follow_ups();
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::GriffinEclipseCharge => {
+                self.notify_active_ability(actor);
+                let state = &mut self.units[actor].enemy_state;
+                state.enhanced_state = true;
+                state.extra_action_enabled = false;
+                self.emit(
+                    EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                    Some(actor),
+                    Some(actor),
+                );
+                self.finish_enemy_action();
+                self.resolve_follow_ups();
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::GriffinHeatDeath {
+                element,
+                multiplier_bp,
+                hit_splits_bp,
+                sp_hit_milli,
+                rally_detonate_ratio_bp,
+            } => {
+                let was_enhanced = self.units[actor].enemy_state.enhanced_state;
+                self.units[actor].enemy_state.enhanced_state = false;
+                if was_enhanced {
+                    self.emit(
+                        EventKind::StatusExpired(StatusKind::EnemyEnhanced),
+                        Some(actor),
+                        Some(actor),
+                    );
+                }
+                self.resolve_griffin_heat_death(
+                    actor,
+                    element,
+                    multiplier_bp,
+                    hit_splits_bp,
+                    sp_hit_milli,
+                    rally_detonate_ratio_bp,
+                );
+                let targets: Vec<_> = self
+                    .party_units()
+                    .filter(|&unit| {
+                        self.units[unit].hp > 0 && self.units[unit].corrosion_rally_bp > 0
+                    })
+                    .collect();
+                for target in targets {
+                    self.units[target].corrosion_rally_bp = 0;
+                    self.emit(
+                        EventKind::StatusExpired(StatusKind::Vulnerability),
+                        Some(actor),
+                        Some(target),
+                    );
+                }
+                self.units[actor].enemy_state.extra_action_enabled = true;
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::UnicornGestation {
+                summon_count,
+                dr_bp,
+            } => {
+                self.notify_active_ability(actor);
+                let state = &mut self.units[actor].enemy_state;
+                state.unicorn_summon_count = summon_count;
+                state.enhanced_state = true;
+                state.incoming_direct_reduction_bp = dr_bp;
+                state.extra_action_enabled = false;
+                self.emit(
+                    EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                    Some(actor),
+                    Some(actor),
+                );
+                self.finish_enemy_action();
+                self.resolve_follow_ups();
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::UnicornParturition {
+                summon_per_cast,
+                weak_hp_ratio_bp,
+                weak_def_down_bp,
+                weak_delay_bp,
+                self_hp_loss_bp,
+            } => {
+                self.notify_active_ability(actor);
+                self.unicorn_summon_weakened(
+                    actor,
+                    summon_per_cast,
+                    weak_hp_ratio_bp,
+                    weak_def_down_bp,
+                    weak_delay_bp,
+                    self_hp_loss_bp,
+                );
+                self.finish_enemy_action();
+                self.resolve_follow_ups();
+                EnemyTurnFlow::Continue
+            }
         };
         if kit.passive == EnemyPassiveKind::HarpySwiftMonitor {
             let harpies: Vec<_> = self
@@ -5705,6 +6157,10 @@ impl Battle<'_> {
                 }
             }
         }
+        if self.units[actor].hp > 0 && self.units[actor].deadlock_owner.is_some() {
+            self.units[actor].deadlock_powerup_stacks =
+                self.units[actor].deadlock_powerup_stacks.saturating_add(1);
+        }
     }
 
     fn apply_black_tide_corrosion(
@@ -5764,6 +6220,370 @@ impl Battle<'_> {
                 EventKind::StatusApplied(StatusKind::Vulnerability),
                 Some(actor),
                 Some(target),
+            );
+        }
+    }
+
+    fn count_ally_buffs(&self, unit: usize) -> usize {
+        let state = &self.units[unit];
+        let mut count = state.ally_buffs.len() + state.shields.len() + state.heals_over_time.len();
+        if state.attack_bonus.is_some() {
+            count += 1;
+        }
+        if state.invigoration.is_some() {
+            count += 1;
+        }
+        if state.scholar_fire_damage_bp > 0 {
+            count += 1;
+        }
+        if state.deadlock_win_bonus_bp > 0 {
+            count += 1;
+        }
+        if state.corrosion_strongth_active {
+            count += 1;
+        }
+        count
+    }
+
+    fn finish_claymore_deadlock(&mut self, claymore: usize, party_won: bool) {
+        let had_deadlock = self.units[claymore].enemy_state.deadlock_target.is_some();
+        if !had_deadlock {
+            return;
+        }
+        let target = self.units[claymore].enemy_state.deadlock_target.take();
+        let win_bonus_bp = self.units[claymore].enemy_state.deadlock_win_bonus_bp;
+        let enemy_state = &mut self.units[claymore].enemy_state;
+        enemy_state.deadlock_hp_remaining = 0;
+        enemy_state.deadlock_dr_bp = 0;
+        enemy_state.deadlock_powerup_bp = 0;
+        enemy_state.deadlock_win_bonus_bp = 0;
+        enemy_state.speed_ratio_bonus_bp = 0;
+        enemy_state.temp_damage_stacks = 0;
+        enemy_state.temp_damage_per_stack_bp = 0;
+        enemy_state.enhanced_state = false;
+        if party_won {
+            enemy_state.ai_flag = 1;
+        }
+        self.emit(
+            EventKind::StatusExpired(StatusKind::EnemyEnhanced),
+            Some(claymore),
+            Some(claymore),
+        );
+        if let Some(ally) = target
+            && self.units[ally].deadlock_owner == Some(claymore)
+        {
+            self.units[ally].deadlock_owner = None;
+            self.units[ally].deadlock_speed_bp = 0;
+            self.units[ally].deadlock_powerup_stacks = 0;
+            self.units[ally].deadlock_powerup_bp = 0;
+            self.emit(
+                EventKind::StatusExpired(StatusKind::TargetLock),
+                Some(claymore),
+                Some(ally),
+            );
+        }
+        if party_won && win_bonus_bp > 0 {
+            let party: Vec<_> = self
+                .party_units()
+                .filter(|&unit| self.units[unit].hp > 0)
+                .collect();
+            for ally in party {
+                let expires = self.units[ally].normal_turns.saturating_add(2);
+                self.units[ally].deadlock_win_bonus_bp = win_bonus_bp;
+                self.units[ally].deadlock_win_expires_after_turn = expires;
+                self.emit(
+                    EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                    Some(claymore),
+                    Some(ally),
+                );
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn resolve_griffin_heat_death(
+        &mut self,
+        actor: usize,
+        element: Element,
+        multiplier_bp: u32,
+        hit_splits_bp: &[u16],
+        sp_hit_milli: u32,
+        rally_detonate_ratio_bp: u32,
+    ) {
+        let targets: Vec<_> = self
+            .party_units()
+            .filter(|&unit| self.can_enemy_target(unit))
+            .collect();
+        if targets.is_empty() {
+            return;
+        }
+        let shielded: Vec<_> = targets
+            .iter()
+            .map(|&target| (target, self.shield_amount(target) > 0))
+            .collect();
+        for &target in &targets {
+            if let Some(rules) = self.mechanics(target) {
+                rules.on_enemy_targeted(self, target);
+            }
+        }
+        self.notify_active_ability(actor);
+        self.begin_attack();
+        self.emit(
+            EventKind::EnemyAttack,
+            Some(actor),
+            targets.first().copied(),
+        );
+        self.enemy_action = Some(actor);
+        for owner in self.allies() {
+            if self.units[owner].hp > 0
+                && let Some(mechanics) = self.mechanics(owner)
+            {
+                for &target in &targets {
+                    mechanics.before_enemy_attack_seen(self, owner, target);
+                }
+            }
+        }
+        let mut energy_totals = vec![0_u32; targets.len()];
+        for (hit_idx, &split_bp) in hit_splits_bp.iter().enumerate() {
+            let hit_mult = u32::try_from(u64::from(multiplier_bp) * u64::from(split_bp) / 10_000)
+                .unwrap_or(multiplier_bp);
+            let hit_sp = u32::try_from(u64::from(sp_hit_milli) * u64::from(split_bp) / 10_000)
+                .unwrap_or(sp_hit_milli);
+            for (idx, &target) in targets.iter().enumerate() {
+                if self.units[target].hp == 0 {
+                    continue;
+                }
+                let scale = if hit_idx == 0 && self.units[target].corrosion_rally_bp > 0 {
+                    let max_hp = self.effective_max_hp(target);
+                    let cur_bp = if max_hp > 0 {
+                        u32::try_from(u64::from(self.units[target].hp) * 10_000 / u64::from(max_hp))
+                            .unwrap_or(10_000)
+                    } else {
+                        10_000
+                    };
+                    let excess_bp = self.units[target].corrosion_rally_bp.saturating_sub(cur_bp);
+                    let flat_extra = u64::from(percentage_of(
+                        percentage_of(max_hp, excess_bp),
+                        rally_detonate_ratio_bp,
+                    ));
+                    if flat_extra > 0 {
+                        DamageScale::AttackAndMaxHp {
+                            max_hp_bp: 0,
+                            flat_base_bp: flat_extra.saturating_mul(10_000),
+                        }
+                    } else {
+                        DamageScale::Attack
+                    }
+                } else {
+                    DamageScale::Attack
+                };
+                self.strike(
+                    actor,
+                    target,
+                    DamageKind::Direct,
+                    Hit {
+                        element,
+                        multiplier_bp: hit_mult,
+                        toughness: 0,
+                        origin: None,
+                        scale,
+                    },
+                );
+                energy_totals[idx] = energy_totals[idx].saturating_add(hit_sp);
+            }
+        }
+        for &target in &targets {
+            self.on_ally_attacked_by_enemy(target);
+            self.apply_enemy_post_hit_effects(actor, target, None);
+        }
+        self.finish_enemy_action();
+        self.on_enemy_attack_completed(actor);
+        for (idx, &target) in targets.iter().enumerate() {
+            let energy_recipient = self.memosprite_owner(target).unwrap_or(target);
+            let gain = energy_totals[idx];
+            if self.units[energy_recipient].hp > 0 && gain > 0 {
+                self.gain_energy(actor, energy_recipient, gain);
+            }
+        }
+        for (target, was_shielded) in shielded {
+            if self.units[target].hp > 0
+                && let Some(mechanics) = self.mechanics(target)
+            {
+                mechanics.after_enemy_attack(self, target);
+            }
+            for owner in self.allies() {
+                if self.units[owner].hp > 0
+                    && let Some(mechanics) = self.mechanics(owner)
+                {
+                    mechanics.after_enemy_attack_seen(self, owner, actor, target, was_shielded);
+                }
+            }
+        }
+        self.resolve_follow_ups();
+        self.notify_enemies_enemy_attacked();
+    }
+
+    fn trigger_griffin_shadow_followups(&mut self, griffin: usize) {
+        let shadows: Vec<_> = self
+            .enemies()
+            .filter(|&unit| {
+                self.units[unit].hp > 0
+                    && self.units[unit].enemy_state.shadow_archer
+                    && self.units[unit].enemy_state.summon_owner == Some(griffin)
+            })
+            .collect();
+        for shadow in shadows {
+            if self.units[shadow].hp == 0 {
+                continue;
+            }
+            let is_broken = self.units[shadow].toughness == 0;
+            let is_controlled = self.units[shadow].frozen.is_some()
+                || self.units[shadow].entanglement.is_some()
+                || self.units[shadow]
+                    .debuffs
+                    .iter()
+                    .any(|d| d.kind.is_control());
+            if is_broken || is_controlled {
+                // Monster_W4_Shooter_01_Skill01_Abort: dispels control & exits Break state
+                self.units[shadow].frozen = None;
+                self.units[shadow].entanglement = None;
+                self.units[shadow].debuffs.retain(|d| !d.kind.is_control());
+                if is_broken {
+                    let max_t = self.plan.units[shadow].kit.max_toughness();
+                    self.units[shadow].toughness = max_t;
+                }
+                continue;
+            }
+            // Monster_W4_Shooter_01_Skill01_Phase02_Insert:
+            // +10 Energy to all living allies, then 1-hit AoE 250% Physical + Corrosion
+            let Kit::OfficialEnemy(shadow_kit) = self.plan.units[shadow].kit.clone() else {
+                continue;
+            };
+            let party: Vec<_> = self
+                .party_units()
+                .filter(|&unit| self.can_enemy_target(unit))
+                .collect();
+            for ally in &party {
+                let recipient = self.memosprite_owner(*ally).unwrap_or(*ally);
+                if self.units[recipient].hp > 0 {
+                    self.restore_energy_flat(shadow, recipient, 10_000);
+                }
+            }
+            if let Some(first_skill) = shadow_kit.skills.first()
+                && let EnemySkillAction::AllAttackWithCorrosion {
+                    element,
+                    multiplier_bp,
+                    sp_hit_milli,
+                } = first_skill.action
+            {
+                let targets: Vec<_> = party
+                    .iter()
+                    .map(|&unit| (unit, multiplier_bp, sp_hit_milli))
+                    .collect();
+                if let Some(&(primary, _, _)) = targets.first() {
+                    let hp_before: Vec<_> = party
+                        .iter()
+                        .map(|&unit| (unit, self.units[unit].hp))
+                        .collect();
+                    self.resolve_official_enemy_multi_hit(shadow, primary, &targets, element, None);
+                    self.apply_black_tide_corrosion(shadow, &shadow_kit, &hp_before);
+                }
+            }
+        }
+    }
+
+    fn unicorn_summon_weakened(
+        &mut self,
+        actor: usize,
+        max_to_summon: u8,
+        weak_hp_ratio_bp: u32,
+        weak_def_down_bp: u32,
+        weak_delay_bp: u32,
+        self_hp_loss_bp: u32,
+    ) {
+        let count_avail = self.units[actor].enemy_state.unicorn_summon_count;
+        let attempts = usize::from(max_to_summon.min(count_avail));
+        let owner_root = self.units[actor].enemy_state.summon_owner.unwrap_or(actor);
+        let owner_prefix = format!("{}:summon:", self.plan.units[owner_root].id);
+        for _ in 0..attempts {
+            let living_teammates = self
+                .enemies()
+                .filter(|&unit| unit != actor && self.units[unit].hp > 0)
+                .count();
+            if living_teammates < 4
+                && let Some(slot) = self.enemies().find(|&unit| {
+                    unit != actor
+                        && self.units[unit].enemy_state.dormant_summon
+                        && self.units[unit].hp == 0
+                        && self.plan.units[unit].id.starts_with(&owner_prefix)
+                })
+            {
+                self.activate_dormant_summon(actor, slot, false, Some(weak_delay_bp));
+                let max_hp = self.effective_max_hp(slot);
+                let start_hp = percentage_of(max_hp, weak_hp_ratio_bp).max(1);
+                self.units[slot].hp = start_hp;
+                self.apply_debuff(actor, slot, DebuffKind::DefenseDown, weak_def_down_bp, 99);
+            }
+            self.units[actor].enemy_state.unicorn_summon_count = self.units[actor]
+                .enemy_state
+                .unicorn_summon_count
+                .saturating_sub(1);
+        }
+        // Lose 5% of Unicorn's Max HP (non-lethal floor 1)
+        let max_hp = self.effective_max_hp(actor);
+        let loss = percentage_of(max_hp, self_hp_loss_bp);
+        if loss > 0 && self.units[actor].hp > 1 {
+            self.units[actor].hp = self.units[actor].hp.saturating_sub(loss).max(1);
+        }
+        if self.units[actor].enemy_state.unicorn_summon_count == 0 {
+            let state = &mut self.units[actor].enemy_state;
+            state.enhanced_state = false;
+            state.incoming_direct_reduction_bp = 0;
+            let any_mirage = self
+                .enemies()
+                .any(|unit| self.units[unit].hp > 0 && self.is_official_enemy_id(unit, "4052020"));
+            if any_mirage {
+                let state = &mut self.units[actor].enemy_state;
+                state.ai_flag = 6;
+                state.toughness_locked = true;
+            } else {
+                let state = &mut self.units[actor].enemy_state;
+                state.ai_flag = 1;
+                state.toughness_locked = false;
+                state.extra_action_enabled = true;
+                self.emit(
+                    EventKind::StatusExpired(StatusKind::EnemyEnhanced),
+                    Some(actor),
+                    Some(actor),
+                );
+            }
+        }
+    }
+
+    fn check_unicorn_ultra_ready_clear(&mut self) {
+        let any_mirage = self
+            .enemies()
+            .any(|unit| self.units[unit].hp > 0 && self.is_official_enemy_id(unit, "4052020"));
+        if any_mirage {
+            return;
+        }
+        let unicorns: Vec<_> = self
+            .enemies()
+            .filter(|&unit| {
+                self.units[unit].hp > 0
+                    && self.is_official_enemy_id(unit, "4053020")
+                    && self.units[unit].enemy_state.toughness_locked
+            })
+            .collect();
+        for unicorn in unicorns {
+            let state = &mut self.units[unicorn].enemy_state;
+            state.toughness_locked = false;
+            state.ai_flag = 1;
+            state.extra_action_enabled = true;
+            self.emit(
+                EventKind::StatusExpired(StatusKind::EnemyEnhanced),
+                Some(unicorn),
+                Some(unicorn),
             );
         }
     }
@@ -7196,6 +8016,31 @@ impl Battle<'_> {
             Some(EliteAiKind::MirageChild) => {
                 // OnBeingBreak clears 向蜃楼冲锋 (handled via clear_mirage_command below).
             }
+            Some(EliteAiKind::BlackTideDevourer) => {
+                // OnBeingBreak: Charge_Enhance clears; Charge_Complete resets AIFlag=4.
+                if state.aux_flag {
+                    had_enhanced = true;
+                    state.aux_flag = false;
+                }
+                if state.enhanced_state {
+                    state.ai_flag = 4;
+                }
+            }
+            Some(EliteAiKind::BlackTideClaymore) => {
+                // OnBeingBreak during Duel triggers Skill02_InsertAbility (handled below via finish_claymore_deadlock).
+            }
+            Some(EliteAiKind::BlackSunGriffin) => {
+                // OnBeingBreak: resets AIFlag=1, clears Skill03_Enhance, restores OneMorePerTurn.
+                if state.enhanced_state {
+                    had_enhanced = true;
+                    state.enhanced_state = false;
+                }
+                state.ai_flag = 1;
+                state.extra_action_enabled = true;
+            }
+            Some(EliteAiKind::HurricaneMother) => {
+                // OnBeingBreak during Gestation triggers Skill05_Insert (handled below).
+            }
             _ if matches!(
                 passive,
                 EnemyPassiveKind::PerformancePoint { .. }
@@ -7313,6 +8158,32 @@ impl Battle<'_> {
             && self.units[target].enemy_state.enhanced_state
         {
             self.clear_mirage_command(target);
+        }
+        if self.is_official_enemy_id(target, "4033020")
+            && self.units[target].enemy_state.deadlock_target.is_some()
+        {
+            self.finish_claymore_deadlock(target, true);
+        }
+        if self.is_official_enemy_id(target, "4053020")
+            && self.units[target].enemy_state.enhanced_state
+            && let Kit::OfficialEnemy(kit) = &self.plan.units[target].kit
+            && let EnemyPassiveKind::HurricaneMother {
+                weak_hp_ratio_bp,
+                weak_def_down_bp,
+                weak_delay_bp,
+                self_hp_loss_bp,
+                ..
+            } = kit.passive
+        {
+            let remaining = self.units[target].enemy_state.unicorn_summon_count;
+            self.unicorn_summon_weakened(
+                target,
+                remaining,
+                weak_hp_ratio_bp,
+                weak_def_down_bp,
+                weak_delay_bp,
+                self_hp_loss_bp,
+            );
         }
     }
 
@@ -7438,6 +8309,18 @@ impl Battle<'_> {
         {
             let amount = percentage_of(self.effective_max_hp(actor), after_attack_heal_max_hp_bp);
             self.heal_unit(actor, actor, amount);
+        }
+        if self.units[actor].hp > 0
+            && self.units[actor].enemy_state.deadlock_target.is_some()
+            && self.units[actor].enemy_state.deadlock_powerup_bp > 0
+        {
+            let per_stack = self.units[actor].enemy_state.deadlock_powerup_bp;
+            self.units[actor]
+                .enemy_state
+                .add_temp_damage_stack(per_stack, u8::MAX, u32::MAX);
+        }
+        if self.units[actor].hp > 0 && self.is_official_enemy_id(actor, "4033030") {
+            self.trigger_griffin_shadow_followups(actor);
         }
         if self.enemy_moon_rage_active {
             return;
@@ -7677,6 +8560,29 @@ impl Battle<'_> {
             self.clear_mirage_command(dead_enemy);
         } else {
             self.check_clear_mirage_command_if_alone();
+        }
+        if self.is_official_enemy_id(dead_enemy, "4052020") {
+            self.check_unicorn_ultra_ready_clear();
+        }
+        if self.units[dead_enemy].enemy_state.deadlock_target.is_some() {
+            self.finish_claymore_deadlock(dead_enemy, false);
+        }
+        if self.units[dead_enemy].enemy_state.shadow_archer
+            && let Some(owner) = self.units[dead_enemy].enemy_state.summon_owner
+            && self.units[owner].hp > 0
+        {
+            let loss_bp = self.units[dead_enemy].enemy_state.shadow_death_hp_loss_bp;
+            let loss = percentage_of(self.effective_max_hp(owner), loss_bp);
+            if loss > 0 {
+                let hp_before = self.units[owner].hp;
+                let hp_after = hp_before.saturating_sub(loss);
+                self.units[owner].hp = hp_after;
+                if hp_after == 0 {
+                    self.clear_defeated_effects(owner);
+                    self.emit(EventKind::UnitDefeated, Some(dead_enemy), Some(owner));
+                    self.on_official_enemy_defeated(owner, killer);
+                }
+            }
         }
         self.trigger_black_tide_revenge_on_enemy_death(dead_enemy);
         let any_living_moon_rage = self.enemies().any(|enemy| {
@@ -10433,7 +11339,8 @@ impl Battle<'_> {
         {
             match kit.passive {
                 EnemyPassiveKind::WaveBerthAndDeathrattleAll { hit_threshold, .. }
-                | EnemyPassiveKind::WaveBerthAndDeathrattleAdjacent { hit_threshold, .. } => {
+                | EnemyPassiveKind::WaveBerthAndDeathrattleAdjacent { hit_threshold, .. }
+                | EnemyPassiveKind::HurricaneMother { hit_threshold, .. } => {
                     let is_eligible_hit = kind == DamageKind::Direct
                         && self.is_party_unit(actor)
                         && !self.resolving_follow_up
@@ -10564,10 +11471,14 @@ impl Battle<'_> {
         } else {
             0
         };
+        let deadlock_bonus_bp = u32::from(self.units[actor].deadlock_powerup_stacks)
+            .saturating_mul(self.units[actor].deadlock_powerup_bp)
+            .saturating_add(self.units[actor].deadlock_win_bonus_bp);
         source.element_damage_bp[element_index] = source.element_damage_bp[element_index]
             .saturating_add(self.units[actor].active_attack_bonus_bp)
             .saturating_add(ally_pp_bonus_bp)
             .saturating_add(corrosion_strongth_bp)
+            .saturating_add(deadlock_bonus_bp)
             .saturating_add(self.units[actor].scholar_fire_damage_bp)
             .saturating_add(self.units[actor].enemy_state.total_damage_bonus_bp());
         let mechanics = self.mechanics(actor);
@@ -11738,6 +12649,23 @@ impl Battle<'_> {
                 remaining_bp = remaining_bp * 10_000_u32.saturating_sub(enemy_direct_red) / 10_000;
             }
         }
+        // 4033020 黑潮斗将 Duel (DeadLock): 50% DR from outsiders on both Claymore and Dueled ally
+        if let Some(duelist) = self.units[target].enemy_state.deadlock_target {
+            let actual_actor = self.memosprite_owner(actor).unwrap_or(actor);
+            let dr_bp = self.units[target].enemy_state.deadlock_dr_bp;
+            if actual_actor != duelist && dr_bp > 0 {
+                remaining_bp = remaining_bp * 10_000_u32.saturating_sub(dr_bp) / 10_000;
+            }
+        }
+        if let Some(claymore) = self.units[target].deadlock_owner
+            && actor != claymore
+            && self.units[claymore].hp > 0
+        {
+            let dr_bp = self.units[claymore].enemy_state.deadlock_dr_bp;
+            if dr_bp > 0 {
+                remaining_bp = remaining_bp * 10_000_u32.saturating_sub(dr_bp) / 10_000;
+            }
+        }
         let enemy_source = self.enemies().contains(&actor);
         let ally_target = self.is_party_unit(target);
         if !enemy_source && !ally_target {
@@ -11891,6 +12819,21 @@ impl Battle<'_> {
                 state.limao_attack_damage = state.limao_attack_damage.saturating_add(amount);
                 if let Some(candidate) = killer_candidate {
                     state.limao_killer = Some(candidate);
+                }
+            }
+            if self.enemies().contains(&target)
+                && let Some(duelist) = self.units[target].enemy_state.deadlock_target
+            {
+                let actual_actor = self.memosprite_owner(actor).unwrap_or(actor);
+                if actual_actor == duelist {
+                    let rem = self.units[target]
+                        .enemy_state
+                        .deadlock_hp_remaining
+                        .saturating_sub(amount);
+                    self.units[target].enemy_state.deadlock_hp_remaining = rem;
+                    if rem == 0 && self.units[target].hp > 0 {
+                        self.finish_claymore_deadlock(target, true);
+                    }
                 }
             }
         }
@@ -12140,8 +13083,17 @@ impl Battle<'_> {
         state.outrage_target = None;
         state.scholar_fire_damage_bp = 0;
         state.scholar_fire_expires_after_turn = 0;
+        let deadlock_owner = state.deadlock_owner.take();
+        state.deadlock_speed_bp = 0;
+        state.deadlock_powerup_stacks = 0;
+        state.deadlock_powerup_bp = 0;
+        state.deadlock_win_bonus_bp = 0;
+        state.deadlock_win_expires_after_turn = 0;
         state.invigoration = None;
         state.ally_buffs.clear();
+        if let Some(claymore) = deadlock_owner {
+            self.finish_claymore_deadlock(claymore, false);
+        }
     }
 
     fn try_team_rescue(&mut self, attacker: usize, target: usize) -> bool {
@@ -12311,6 +13263,12 @@ impl Battle<'_> {
         {
             state.scholar_fire_damage_bp = 0;
             state.scholar_fire_expires_after_turn = 0;
+        }
+        if state.deadlock_win_bonus_bp > 0
+            && state.deadlock_win_expires_after_turn <= state.normal_turns
+        {
+            state.deadlock_win_bonus_bp = 0;
+            state.deadlock_win_expires_after_turn = 0;
         }
         if state
             .attack_bonus

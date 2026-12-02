@@ -122,6 +122,16 @@ pub(super) struct EnemyRuntimeState {
     pub war_armor_halo_active: bool,
     pub war_armor_broken_this_attack: bool,
     pub harpy_skill_used: bool,
+    pub deadlock_target: Option<usize>,
+    pub deadlock_hp_remaining: u32,
+    pub deadlock_dr_bp: u32,
+    pub deadlock_powerup_bp: u32,
+    pub deadlock_win_bonus_bp: u32,
+    pub shadow_archer: bool,
+    pub max_hp_scale_bp: u32,
+    pub attack_scale_bp: u32,
+    pub shadow_death_hp_loss_bp: u32,
+    pub unicorn_summon_count: u8,
 }
 
 impl EnemyRuntimeState {
@@ -264,6 +274,8 @@ pub(super) struct EnemySelectContext {
     pub any_mirage_command_cd: bool,
     pub has_scholar_preach_target: bool,
     pub has_harpy_fast_action_target: bool,
+    pub any_ally_corroded: bool,
+    pub any_enemy_deadlock: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -473,6 +485,13 @@ pub(super) enum EnemyPassiveKind {
         element: Element,
         caster_max_hp_ratio_bp: u32,
         toughness: u16,
+    },
+    HurricaneMother {
+        hit_threshold: u8,
+        weak_hp_ratio_bp: u32,
+        weak_def_down_bp: u32,
+        weak_delay_bp: u32,
+        self_hp_loss_bp: u32,
     },
 }
 
@@ -1098,6 +1117,75 @@ pub(super) enum EnemySkillAction {
         bonus_layers: u8,
     },
     HarpyFastAction,
+    SingleAttackWithCorrosion {
+        element: Element,
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+    },
+    BounceAttackWithCorrosion {
+        element: Element,
+        hit_multiplier_bp: u32,
+        total_hits: u8,
+        sp_hit_milli: u32,
+    },
+    DevourerAbsorbCorrosion {
+        charge_max: u8,
+    },
+    DevourerSelfDefDown {
+        def_down_bp: u32,
+        turns: u32,
+    },
+    DevourerCharge,
+    DevourerSurge {
+        element: Element,
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+        hp_loss_ratio_bp: u32,
+    },
+    ClaymoreDeadLock {
+        hp_ratio_bp: u32,
+        dr_bp: u32,
+        self_speed_bp: u32,
+        target_speed_bp: u32,
+        powerup_bp: u32,
+        win_bonus_bp: u32,
+    },
+    ClaymoreDuelStrike {
+        element: Element,
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+    },
+    ClaymoreFinisher {
+        element: Element,
+        multiplier_bp: u32,
+        hit_splits_bp: &'static [u16],
+        sp_hit_milli: u32,
+    },
+    GriffinSummonShadows {
+        count: u8,
+        hp_ratio_bp: u32,
+        atk_ratio_bp: u32,
+        death_hp_loss_bp: u32,
+    },
+    GriffinEclipseCharge,
+    GriffinHeatDeath {
+        element: Element,
+        multiplier_bp: u32,
+        hit_splits_bp: &'static [u16],
+        sp_hit_milli: u32,
+        rally_detonate_ratio_bp: u32,
+    },
+    UnicornGestation {
+        summon_count: u8,
+        dr_bp: u32,
+    },
+    UnicornParturition {
+        summon_per_cast: u8,
+        weak_hp_ratio_bp: u32,
+        weak_def_down_bp: u32,
+        weak_delay_bp: u32,
+        self_hp_loss_bp: u32,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1149,6 +1237,10 @@ pub(super) enum EliteAiKind {
     Scholar,
     Choir,
     Harpy,
+    BlackTideDevourer,
+    BlackTideClaymore,
+    BlackSunGriffin,
+    HurricaneMother,
 }
 
 #[derive(Clone, Debug)]
@@ -1319,6 +1411,16 @@ impl OfficialEnemyKit {
             war_armor_halo_active: false,
             war_armor_broken_this_attack: false,
             harpy_skill_used: false,
+            deadlock_target: None,
+            deadlock_hp_remaining: 0,
+            deadlock_dr_bp: 0,
+            deadlock_powerup_bp: 0,
+            deadlock_win_bonus_bp: 0,
+            shadow_archer: false,
+            max_hp_scale_bp: 0,
+            attack_scale_bp: 0,
+            shadow_death_hp_loss_bp: 0,
+            unicorn_summon_count: 0,
         }
     }
 
@@ -2440,6 +2542,150 @@ fn select_elite_skill(
                 Some(0) // Skill01 划破夜空
             }
         }
+        // 4033010 黑潮蚀魔: AIFlag 1->Skill01(->2), 2->Skill02(->3), 3->(any_ally_corroded ? Skill03 : Skill06)(->4),
+        // 4->if Charge_Complete (enhanced_state): (OneMore ? Skill01 : Skill04(->5)), else Skill02(->3),
+        // 5->Skill05(->3).
+        EliteAiKind::BlackTideDevourer => match state.ai_flag {
+            1 => {
+                state.ai_flag = 2;
+                Some(0) // Skill01 凋敝岩流
+            }
+            2 => {
+                state.ai_flag = 3;
+                Some(1) // Skill02 腐败骤陨
+            }
+            3 => {
+                state.ai_flag = 4;
+                if ctx.any_ally_corroded {
+                    Some(2) // Skill03 吞浊纳污 (Absorb Corrosion)
+                } else {
+                    Some(5) // Skill06 吞浊纳污 (Fail -> -30% DEF 1t)
+                }
+            }
+            4 => {
+                if state.enhanced_state {
+                    if ctx.has_more_actions {
+                        Some(0) // Skill01 凋敝岩流 (keeps AIFlag=4)
+                    } else {
+                        state.ai_flag = 5;
+                        Some(3) // Skill04 堕化
+                    }
+                } else {
+                    state.ai_flag = 3;
+                    Some(1) // Skill02 腐败骤陨
+                }
+            }
+            5 => {
+                state.ai_flag = 3;
+                Some(4) // Skill05 浑流奔涌
+            }
+            _ => {
+                state.ai_flag = 2;
+                Some(0)
+            }
+        },
+        // 4033020 黑潮斗将: AIFlag 1->Skill01(->2), 2->(!any_enemy_deadlock ? Skill02(->3) : Skill01(->2)),
+        // 3/4/5->Skill03(+=1), 6->Skill04(->1).
+        EliteAiKind::BlackTideClaymore => match state.ai_flag {
+            1 => {
+                state.ai_flag = 2;
+                Some(0) // Skill01 慑敌怖军
+            }
+            2 if !ctx.any_enemy_deadlock => {
+                state.ai_flag = 3;
+                Some(1) // Skill02 死斗绝命
+            }
+            2 => {
+                state.ai_flag = 2;
+                Some(0) // Skill01 慑敌怖军
+            }
+            3..=5 => {
+                state.ai_flag = state.ai_flag.saturating_add(1);
+                Some(2) // Skill03 力拔云石
+            }
+            6 => {
+                state.ai_flag = 1;
+                Some(3) // Skill04 破心灭道
+            }
+            _ => {
+                state.ai_flag = 2;
+                Some(0)
+            }
+        },
+        // 4033030 黑日狮鹫: AIFlag 1->Skill01(->2),
+        // 2->if OneMore: Skill01 (keep 2), else (->3, living_teammates >= 4 ? Skill01 : Skill02),
+        // 3->Skill01(->4),
+        // 4->if OneMore: Skill01 (keep 4), else (->5, Skill03),
+        // 5->Skill04(->1).
+        EliteAiKind::BlackSunGriffin => match state.ai_flag {
+            1 => {
+                state.ai_flag = 2;
+                Some(0) // Skill01 黑光透射
+            }
+            2 => {
+                if ctx.has_more_actions {
+                    Some(0) // Skill01 黑光透射
+                } else {
+                    state.ai_flag = 3;
+                    if ctx.living_teammates >= 4 {
+                        Some(0) // Skill01 黑光透射
+                    } else {
+                        Some(1) // Skill02 永夜颁示
+                    }
+                }
+            }
+            3 => {
+                state.ai_flag = 4;
+                Some(0) // Skill01 黑光透射
+            }
+            4 => {
+                if ctx.has_more_actions {
+                    Some(0) // Skill01 黑光透射
+                } else {
+                    state.ai_flag = 5;
+                    Some(2) // Skill03 日蚀预言
+                }
+            }
+            5 => {
+                state.ai_flag = 1;
+                Some(3) // Skill04 热寂颂歌
+            }
+            _ => {
+                state.ai_flag = 2;
+                Some(0)
+            }
+        },
+        // 4053020 飓风大母: AIFlag 1->Skill01(->2), 2->Skill02(->3), 3->Skill01(->4),
+        // 4->if OneMore: Skill01(->4), else Skill03(->5),
+        // 5->Skill05(->5), 6->Skill04(->6).
+        EliteAiKind::HurricaneMother => match state.ai_flag {
+            1 => {
+                state.ai_flag = 2;
+                Some(0) // Skill01 唾弃深渊的黑
+            }
+            2 => {
+                state.ai_flag = 3;
+                Some(1) // Skill02 啼哭落在岸上
+            }
+            3 => {
+                state.ai_flag = 4;
+                Some(0) // Skill01 唾弃深渊的黑
+            }
+            4 => {
+                if ctx.has_more_actions {
+                    Some(0) // Skill01 唾弃深渊的黑
+                } else {
+                    state.ai_flag = 5;
+                    Some(2) // Skill03 风雨雷的妊娠
+                }
+            }
+            5 => Some(4), // Skill05 洪潮浪的分娩
+            6 => Some(3), // Skill04 雨自初生便落坠
+            _ => {
+                state.ai_flag = 2;
+                Some(0)
+            }
+        },
     }
 }
 
@@ -2552,7 +2798,7 @@ fn catalog() -> Result<&'static EnemyCatalog, BattleError> {
 /// Xianzhou regular units + Batch 10 of 5 Jarilo-VI / Xianzhou Elites & IPC Performance Point team)
 /// whose AI state machines, skill multipliers, hit splits, passive hooks, and secondary effects
 /// have been verified against `ConfigAI`, `ConfigCharacter`, and `ConfigAbility`.
-const VERIFIED_OFFICIAL_ENEMIES: [&str; 91] = [
+const VERIFIED_OFFICIAL_ENEMIES: [&str; 95] = [
     "8001010", // 炎华造物
     "8001020", // 霜晶造物
     "1002040", // 银鬃近卫
@@ -2647,6 +2893,11 @@ const VERIFIED_OFFICIAL_ENEMIES: [&str; 91] = [
     "4012030", // 天谴猎手
     "4012040", // 天谴歌队
     "4022010", // 流星铁鹰
+    // Batch 16: Amphoreus Black Tide & Sea Elites
+    "4033010", // 黑潮蚀魔
+    "4033020", // 黑潮斗将
+    "4033030", // 黑日狮鹫
+    "4053020", // 飓风大母
 ];
 
 pub fn supports_official_enemy(enemy_id: &str) -> bool {
@@ -6398,6 +6649,302 @@ fn build_verified_elite_kit(raw: &RawEnemy) -> Result<Option<EliteKitSpec>, Batt
                 skills,
             }))
         }
+        // 4033010 黑潮蚀魔 (Monster_XP_Elite01_02):
+        // 2 actions/turn (OneMorePerTurn). Corrosion (50% transfer, 20% per hit target heal, +50% DMG on clear).
+        // Skill01 凋敝岩流 (300% Physical Single, SP 10, Corrosion),
+        // Skill02 腐败骤陨 (5-hit Bounce 240% Physical, SP 10, Corrosion),
+        // Skill03 吞浊纳污 (absorb all party Corrosion -> +1 Charge stack per ally, max 3 -> Charge_Complete),
+        // Skill04 堕化 (Charge_Enhance + disable OneMorePerTurn),
+        // Skill05 浑流奔涌 (450% Physical AoE, SP 15, all allies lose 20% Max HP floor 1 + Corrosion if uncorroded; resets Charge & restores OneMorePerTurn),
+        // Skill06 吞浊纳污 (fail when 0 corroded allies: self -30% DEF for 1 turn).
+        "4033010" => {
+            let s1 = find_skill("403301001")?; // 凋敝岩流 params=[3], spHit=10
+            let s2 = find_skill("403301002")?; // 腐败骤陨 params=[2.4, 4], spHit=10
+            let s3 = find_skill("403301003")?; // 吞浊纳污 params=[]
+            let s4 = find_skill("403301004")?; // 堕化 params=[]
+            let s5 = find_skill("403301005")?; // 浑流奔涌 params=[4.5, 0.2], spHit=15
+            let sp = find_skill("403301006")?; // 浊染 params=[3, 0.5, 0.2, 0, 0.5]
+            let s6 = find_skill("403301007")?; // 吞浊纳污(fail) params=[0.3, 1]
+            let charge_max = u8::try_from(param_turns(sp, 0)?).unwrap_or(3);
+            let extra_bounces = u8::try_from(param_turns(s2, 1)?).unwrap_or(4);
+            let skills = vec![
+                EnemySkillPlan {
+                    id: s1.id.clone(),
+                    action: EnemySkillAction::SingleAttackWithCorrosion {
+                        element: Element::Physical,
+                        multiplier_bp: param_bp(s1, 0)?,
+                        sp_hit_milli: sp_milli(s1)?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s2.id.clone(),
+                    action: EnemySkillAction::BounceAttackWithCorrosion {
+                        element: Element::Physical,
+                        hit_multiplier_bp: param_bp(s2, 0)?,
+                        total_hits: extra_bounces.saturating_add(1),
+                        sp_hit_milli: sp_milli(s2)?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s3.id.clone(),
+                    action: EnemySkillAction::DevourerAbsorbCorrosion { charge_max },
+                },
+                EnemySkillPlan {
+                    id: s4.id.clone(),
+                    action: EnemySkillAction::DevourerCharge,
+                },
+                EnemySkillPlan {
+                    id: s5.id.clone(),
+                    action: EnemySkillAction::DevourerSurge {
+                        element: Element::Physical,
+                        multiplier_bp: param_bp(s5, 0)?,
+                        sp_hit_milli: sp_milli(s5)?,
+                        hp_loss_ratio_bp: param_bp(s5, 1)?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s6.id.clone(),
+                    action: EnemySkillAction::DevourerSelfDefDown {
+                        def_down_bp: param_bp(s6, 0)?,
+                        turns: param_turns(s6, 1)?,
+                    },
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::BlackTideDevourer),
+                actions_per_turn: 2,
+                summon_specs: Vec::new(),
+                passive: EnemyPassiveKind::BlackTideCorrosion {
+                    transfer_ratio_bp: param_bp(sp, 1)?,
+                    heal_per_target_bp: param_bp(sp, 2)?,
+                    strongth_damage_bonus_bp: param_bp(sp, 4)?,
+                },
+                skills,
+            }))
+        }
+        // 4033020 黑潮斗将 (Monster_W4_Claymore_01):
+        // Corrosion (50% / 20% / +50%).
+        // Skill01 慑敌怖军 (Blast 350%/300% Physical, SP 10/10, Corrosion),
+        // Skill02 死斗绝命 (Duel highest-buff ally: 30% Max HP threshold, 50% DR from outsiders, +50% SPD to both, +20% DMG stack on attack, grants 1 extra action; Break or HP threshold depleted -> party +20% DMG 2t & reset AIFlag=1),
+        // Skill03 力拔云石 (Single 400% Physical on Dueled target, SP 10, Corrosion),
+        // Skill04 破心灭道 (3-hit AoE 500% Physical [25/25/50], SP 10, Corrosion, ends Duel).
+        "4033020" => {
+            const CLAYMORE_S4_SPLITS: [u16; 3] = [2_500, 2_500, 5_000];
+            let s1 = find_skill("403302001")?; // 慑敌怖军 params=[3.5, 3], spHit=10
+            let s2 = find_skill("403302002")?; // 死斗绝命 params=[0.3, 0.5, 0.5, 0.5, 0.2, 0.2]
+            let s3 = find_skill("403302003")?; // 力拔云石 params=[4], spHit=10
+            let s4 = find_skill("403302004")?; // 破心灭道 params=[5], spHit=10
+            let sp = find_skill("403302005")?; // 末路既定 params=[0.5, 0.2, 0, 0.5]
+            let s1_sp = sp_milli(s1)?;
+            let skills = vec![
+                EnemySkillPlan {
+                    id: s1.id.clone(),
+                    action: EnemySkillAction::SplitBlastWithCorrosion {
+                        element: Element::Physical,
+                        main_multiplier_bp: param_bp(s1, 0)?,
+                        adjacent_multiplier_bp: param_bp(s1, 1)?,
+                        hit_ratios_bp: [10_000, 0, 0, 0],
+                        sp_hit_milli: s1_sp,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s2.id.clone(),
+                    action: EnemySkillAction::ClaymoreDeadLock {
+                        hp_ratio_bp: param_bp(s2, 0)?,
+                        dr_bp: param_bp(s2, 1)?,
+                        self_speed_bp: param_bp(s2, 2)?,
+                        target_speed_bp: param_bp(s2, 3)?,
+                        powerup_bp: param_bp(s2, 4)?,
+                        win_bonus_bp: param_bp(s2, 5)?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s3.id.clone(),
+                    action: EnemySkillAction::ClaymoreDuelStrike {
+                        element: Element::Physical,
+                        multiplier_bp: param_bp(s3, 0)?,
+                        sp_hit_milli: sp_milli(s3)?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s4.id.clone(),
+                    action: EnemySkillAction::ClaymoreFinisher {
+                        element: Element::Physical,
+                        multiplier_bp: param_bp(s4, 0)?,
+                        hit_splits_bp: &CLAYMORE_S4_SPLITS,
+                        sp_hit_milli: sp_milli(s4)?,
+                    },
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::BlackTideClaymore),
+                actions_per_turn: 1,
+                summon_specs: Vec::new(),
+                passive: EnemyPassiveKind::BlackTideCorrosion {
+                    transfer_ratio_bp: param_bp(sp, 0)?,
+                    heal_per_target_bp: param_bp(sp, 1)?,
+                    strongth_damage_bonus_bp: param_bp(sp, 3)?,
+                },
+                skills,
+            }))
+        }
+        // 4033030 黑日狮鹫 (Monster_W4_Griffin_01):
+        // 2 actions/turn (OneMorePerTurn). Corrosion (50% / 20% / +50%).
+        // Skill01 黑光透射 (300% Wind AoE, SP 10, Corrosion),
+        // Skill02 永夜颁示 (Summon up to 2x 4032050 Shadow Archers at 70% Max HP / 80% ATK, MuteSpeed, follow-up on Griffin attack, 12% Griffin Max HP loss on death),
+        // Skill03 日蚀预言 (Charge Enhance + disable OneMorePerTurn; Break resets AIFlag=1 & restores OneMorePerTurn),
+        // Skill04 热寂颂歌 (4-hit AoE 450% Wind [55/15/15/15], SP 10, hit 1 adds 100% of excess RallyHP * target MaxHP, clears all party Corrosion, restores OneMorePerTurn).
+        "4033030" => {
+            const GRIFFIN_S4_SPLITS: [u16; 4] = [5_500, 1_500, 1_500, 1_500];
+            let s1 = find_skill("403303001")?; // 黑光透射 params=[3, 0.5, 0.2, 0, 0.5], spHit=10
+            let s2 = find_skill("403303002")?; // 永夜颁示 params=[0.7, 0.8, 0.12]
+            let s3 = find_skill("403303003")?; // 日蚀预言 params=[]
+            let s4 = find_skill("403303004")?; // 热寂颂歌 params=[4.5, 1], spHit=10
+            let skills = vec![
+                EnemySkillPlan {
+                    id: s1.id.clone(),
+                    action: EnemySkillAction::AllAttackWithCorrosion {
+                        element: Element::Wind,
+                        multiplier_bp: param_bp(s1, 0)?,
+                        sp_hit_milli: sp_milli(s1)?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s2.id.clone(),
+                    action: EnemySkillAction::GriffinSummonShadows {
+                        count: 2,
+                        hp_ratio_bp: param_bp(s2, 0)?,
+                        atk_ratio_bp: param_bp(s2, 1)?,
+                        death_hp_loss_bp: param_bp(s2, 2)?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s3.id.clone(),
+                    action: EnemySkillAction::GriffinEclipseCharge,
+                },
+                EnemySkillPlan {
+                    id: s4.id.clone(),
+                    action: EnemySkillAction::GriffinHeatDeath {
+                        element: Element::Wind,
+                        multiplier_bp: param_bp(s4, 0)?,
+                        hit_splits_bp: &GRIFFIN_S4_SPLITS,
+                        sp_hit_milli: sp_milli(s4)?,
+                        rally_detonate_ratio_bp: param_bp(s4, 1)?,
+                    },
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::BlackSunGriffin),
+                actions_per_turn: 2,
+                summon_specs: vec![
+                    "4032050".to_string(),
+                    "4032050".to_string(),
+                    "4032050".to_string(),
+                    "4032050".to_string(),
+                ],
+                passive: EnemyPassiveKind::BlackTideCorrosion {
+                    transfer_ratio_bp: param_bp(s1, 1)?,
+                    heal_per_target_bp: param_bp(s1, 2)?,
+                    strongth_damage_bonus_bp: param_bp(s1, 4)?,
+                },
+                skills,
+            }))
+        }
+        // 4053020 飓风大母 (Monster_W4_Unicorn_01):
+        // 2 actions/turn (OneMorePerTurn). Passive 请泊舟暂歇 (4 hits -> 100% action advance).
+        // Skill01 唾弃深渊的黑 (350% Quantum Single, SP 10),
+        // Skill02 啼哭落在岸上 (300%/300% Quantum Blast, SP 10/10),
+        // Skill03 风雨雷的妊娠 (Gestation: SummonCount=4, -30% incoming direct DMG, disable OneMorePerTurn),
+        // Skill04 雨自初生便落坠 (5-hit AoE 420% Quantum [20/20/20/20/20], SP 10),
+        // Skill05 洪潮浪的分娩 (summon up to 2 weakened 4052020 at 50% HP / -30% DEF / 0.25 DelayRatio, lose 5% Max HP; when SummonCount==0 -> UltraReady Toughness Lock + AIFlag=6 if any 4052020 lives, else AIFlag=1 + restore OneMorePerTurn; Break during Gestation summons all remaining weakened 4052020).
+        "4053020" => {
+            let s1 = find_skill("405302001")?; // 唾弃深渊的黑 params=[3.5], spHit=10
+            let s2 = find_skill("405302002")?; // 啼哭落在岸上 params=[3], spHit=10
+            let s3 = find_skill("405302003")?; // 风雨雷的妊娠 params=[0.25, 0.5, 0.1, 4, 0.05, 0.3, 0.3]
+            let s4 = find_skill("405302004")?; // 雨自初生便落坠 params=[4.2], spHit=10
+            let s5 = find_skill("405302005")?; // 洪潮浪的分娩 params=[]
+            let p1 = find_skill("405302006")?; // 请泊舟暂歇 params=[4, 2]
+            let hit_threshold = u8::try_from(param_turns(p1, 0)?).unwrap_or(4);
+            let summon_per_cast = u8::try_from(param_turns(p1, 1)?).unwrap_or(2);
+            let total_summon_count = u8::try_from(param_turns(s3, 3)?).unwrap_or(4);
+            let weak_delay_bp = param_bp(s3, 0)?;
+            let weak_hp_ratio_bp = param_bp(s3, 1)?;
+            let self_hp_loss_bp = param_bp(s3, 4)?;
+            let gestation_dr_bp = param_bp(s3, 5)?;
+            let weak_def_down_bp = param_bp(s3, 6)?;
+            let s2_mult = param_bp(s2, 0)?;
+            let s2_sp = sp_milli(s2)?;
+            let skills = vec![
+                EnemySkillPlan {
+                    id: s1.id.clone(),
+                    action: EnemySkillAction::SingleAttack {
+                        element: Element::Quantum,
+                        multiplier_bp: param_bp(s1, 0)?,
+                        sp_hit_milli: sp_milli(s1)?,
+                        on_hit: None,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s2.id.clone(),
+                    action: EnemySkillAction::BlastAttack {
+                        element: Element::Quantum,
+                        main_multiplier_bp: s2_mult,
+                        adjacent_multiplier_bp: s2_mult,
+                        sp_hit_milli: s2_sp,
+                        adjacent_sp_hit_milli: s2_sp,
+                        on_hit: None,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s3.id.clone(),
+                    action: EnemySkillAction::UnicornGestation {
+                        summon_count: total_summon_count,
+                        dr_bp: gestation_dr_bp,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s4.id.clone(),
+                    action: EnemySkillAction::SplitAllAttack {
+                        element: Element::Quantum,
+                        multiplier_bp: param_bp(s4, 0)?,
+                        hit_count: 5,
+                        per_hit_split_bp: 2_000,
+                        final_hit_split_bp: 2_000,
+                        sp_hit_milli: sp_milli(s4)?,
+                        end_turn: false,
+                        clear_enhanced_after: false,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s5.id.clone(),
+                    action: EnemySkillAction::UnicornParturition {
+                        summon_per_cast,
+                        weak_hp_ratio_bp,
+                        weak_def_down_bp,
+                        weak_delay_bp,
+                        self_hp_loss_bp,
+                    },
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::HurricaneMother),
+                actions_per_turn: 2,
+                summon_specs: vec![
+                    "4052020".to_string(),
+                    "4052020".to_string(),
+                    "4052020".to_string(),
+                    "4052020".to_string(),
+                ],
+                passive: EnemyPassiveKind::HurricaneMother {
+                    hit_threshold,
+                    weak_hp_ratio_bp,
+                    weak_def_down_bp,
+                    weak_delay_bp,
+                    self_hp_loss_bp,
+                },
+                skills,
+            }))
+        }
         _ => Ok(None),
     }
 }
@@ -6737,6 +7284,8 @@ mod tests {
             any_mirage_command_cd: false,
             has_scholar_preach_target: false,
             has_harpy_fast_action_target: false,
+            any_ally_corroded: false,
+            any_enemy_deadlock: false,
         };
         let mut rng = Rng::new(1);
         let mut state = kit.init_runtime_state();
@@ -6791,6 +7340,8 @@ mod tests {
             any_mirage_command_cd: false,
             has_scholar_preach_target: false,
             has_harpy_fast_action_target: false,
+            any_ally_corroded: false,
+            any_enemy_deadlock: false,
         };
         let mut rng = Rng::new(1);
         let mut state = kit.init_runtime_state();

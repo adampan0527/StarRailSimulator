@@ -295,7 +295,12 @@ impl Battle<'_> {
             .unwrap_or(self.plan.units[actor].stats.hp)
             .saturating_add(self.ally_buff_total(actor, AllyBuffKind::MaxHpFlat));
         if !self.is_party_unit(actor) {
-            return max_hp.saturating_sub(self.units[actor].elation_debt);
+            let scaled = if self.units[actor].enemy_state.max_hp_scale_bp > 0 {
+                percentage_of(max_hp, self.units[actor].enemy_state.max_hp_scale_bp).max(1)
+            } else {
+                max_hp
+            };
+            return scaled.saturating_sub(self.units[actor].elation_debt);
         }
         let total = self
             .allies()
@@ -339,7 +344,8 @@ impl Battle<'_> {
     pub(super) fn support_speed(&self, actor: usize) -> (u64, u64) {
         let buff_speed = (
             u64::from(self.ally_buff_total(actor, AllyBuffKind::SpeedFlat)),
-            u64::from(self.ally_buff_total(actor, AllyBuffKind::SpeedPercent)),
+            u64::from(self.ally_buff_total(actor, AllyBuffKind::SpeedPercent))
+                .saturating_add(u64::from(self.units[actor].deadlock_speed_bp)),
         );
         self.allies()
             .filter(|&owner| self.units[owner].hp > 0)
@@ -669,7 +675,12 @@ impl Battle<'_> {
                     .map(|rules| rules.attack_reduction_bp(self, owner, actor))
             })
             .fold(self.attack_down_bp(actor), u32::saturating_add);
-        attack.saturating_sub(percentage_of(stats.base_attack, reduction))
+        let scaled_attack = if self.units[actor].enemy_state.attack_scale_bp > 0 {
+            percentage_of(attack, self.units[actor].enemy_state.attack_scale_bp)
+        } else {
+            attack
+        };
+        scaled_attack.saturating_sub(percentage_of(stats.base_attack, reduction))
     }
 
     pub(super) fn defense_with_buff(&self, actor: usize, buff_bp: u32) -> u32 {

@@ -242,6 +242,12 @@ struct UnitState {
     outrage_target: Option<usize>,
     scholar_fire_damage_bp: u32,
     scholar_fire_expires_after_turn: u32,
+    deadlock_owner: Option<usize>,
+    deadlock_speed_bp: u32,
+    deadlock_powerup_stacks: u8,
+    deadlock_powerup_bp: u32,
+    deadlock_win_bonus_bp: u32,
+    deadlock_win_expires_after_turn: u32,
     enemy_state: enemy::EnemyRuntimeState,
 }
 
@@ -460,6 +466,12 @@ impl<'a> Battle<'a> {
                     outrage_target: None,
                     scholar_fire_damage_bp: 0,
                     scholar_fire_expires_after_turn: 0,
+                    deadlock_owner: None,
+                    deadlock_speed_bp: 0,
+                    deadlock_powerup_stacks: 0,
+                    deadlock_powerup_bp: 0,
+                    deadlock_win_bonus_bp: 0,
+                    deadlock_win_expires_after_turn: 0,
                     enemy_state: match &unit.kit {
                         Kit::OfficialEnemy(kit) => kit.init_runtime_state(),
                         _ => enemy::EnemyRuntimeState::default(),
@@ -668,6 +680,12 @@ impl<'a> Battle<'a> {
             .outrage_target
             .filter(|&unit| self.is_targetable(unit))
             .or_else(|| self.taunted_enemy_source(actor))
+            .or_else(|| {
+                matches!(ability.target, Target::Enemy)
+                    .then(|| self.units[actor].deadlock_owner)
+                    .flatten()
+                    .filter(|&unit| self.is_targetable(unit))
+            })
             .or_else(|| {
                 mechanics
                     .as_ref()
@@ -1028,6 +1046,12 @@ impl<'a> Battle<'a> {
             .outrage_target
             .filter(|&unit| self.is_targetable(unit))
             .or_else(|| self.taunted_enemy_source(actor))
+            .or_else(|| {
+                matches!(ability.target, Target::Enemy)
+                    .then(|| self.units[actor].deadlock_owner)
+                    .flatten()
+                    .filter(|&unit| self.is_targetable(unit))
+            })
             .or_else(|| {
                 self.mechanics(actor)
                     .and_then(|rules| rules.forced_action_target(self, actor, action))

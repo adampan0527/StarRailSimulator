@@ -87,7 +87,7 @@ impl DebuffKind {
         matches!(self, Self::ThunderwoeMark | Self::DeepFreeze { .. })
     }
 
-    fn is_control(self) -> bool {
+    pub(super) fn is_control(self) -> bool {
         matches!(
             self,
             Self::BreakImprisonment
