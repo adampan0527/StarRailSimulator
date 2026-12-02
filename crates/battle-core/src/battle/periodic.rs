@@ -382,6 +382,43 @@ impl Battle<'_> {
             dot.rule.turns = dot.rule.turns.saturating_sub(1);
             dot.rule.turns > 0
         });
+        if self.units[target].hp > 0
+            && self.units[target].manta_virus_turns > 0
+            && self.units[target].manta_virus_pool > 0
+        {
+            let pool = self.units[target].manta_virus_pool;
+            let trigger_bp = self.units[target].manta_virus_trigger_bp;
+            let source = self.units[target].manta_virus_source;
+            let total_tick =
+                u32::try_from(u64::from(pool) * u64::from(trigger_bp) / 10_000).unwrap_or(u32::MAX);
+            let per_element = (total_tick / 4).max(1);
+            for element in [
+                Element::Fire,
+                Element::Wind,
+                Element::Thunder,
+                Element::Physical,
+            ] {
+                if self.units[target].hp == 0 {
+                    break;
+                }
+                self.periodic_hit(
+                    source,
+                    target,
+                    PeriodicHit {
+                        element,
+                        damage: DotScale::FixedBaseDamage(per_element),
+                        stacks: 1,
+                        ratio_bp: 10_000,
+                        origin: Action::Skill,
+                    },
+                );
+            }
+            self.units[target].manta_virus_turns =
+                self.units[target].manta_virus_turns.saturating_sub(1);
+            if self.units[target].manta_virus_turns == 0 {
+                self.units[target].manta_virus_pool = 0;
+            }
+        }
     }
 
     pub(super) fn detonate_dots(

@@ -91,6 +91,7 @@ enum TurnSlot {
     Summon(usize),
     Countdown(usize),
     EnemyCountdown,
+    EnemyMantaCountdown,
     Aha,
 }
 
@@ -242,6 +243,12 @@ struct UnitState {
     outrage_target: Option<usize>,
     scholar_fire_damage_bp: u32,
     scholar_fire_expires_after_turn: u32,
+    sun_mark_owner: Option<usize>,
+    moon_mark_owner: Option<usize>,
+    manta_virus_pool: u32,
+    manta_virus_turns: u32,
+    manta_virus_trigger_bp: u32,
+    manta_virus_source: usize,
     enemy_state: enemy::EnemyRuntimeState,
 }
 
@@ -308,6 +315,12 @@ pub struct Battle<'a> {
     enemy_bloodlust_stacks: u8,
     enemy_moon_rage_active: bool,
     enemy_moon_rage_countdown: Option<SummonTurn>,
+    enemy_manta_countdown: Option<SummonTurn>,
+    manta_passive_up_threshold_reduction: u8,
+    manta_passive_up_transfer_bp: u32,
+    manta_passive_up_virus_turns: u32,
+    manta_passive_up_virus_trigger_bp: u32,
+    active_manta_virus_transfer: Option<(u32, u32, u32)>,
 }
 
 impl<'a> Battle<'a> {
@@ -460,6 +473,12 @@ impl<'a> Battle<'a> {
                     outrage_target: None,
                     scholar_fire_damage_bp: 0,
                     scholar_fire_expires_after_turn: 0,
+                    sun_mark_owner: None,
+                    moon_mark_owner: None,
+                    manta_virus_pool: 0,
+                    manta_virus_turns: 0,
+                    manta_virus_trigger_bp: 0,
+                    manta_virus_source: 0,
                     enemy_state: match &unit.kit {
                         Kit::OfficialEnemy(kit) => kit.init_runtime_state(),
                         _ => enemy::EnemyRuntimeState::default(),
@@ -533,6 +552,12 @@ impl<'a> Battle<'a> {
             enemy_bloodlust_stacks: 0,
             enemy_moon_rage_active: false,
             enemy_moon_rage_countdown: None,
+            enemy_manta_countdown: None,
+            manta_passive_up_threshold_reduction: 0,
+            manta_passive_up_transfer_bp: 0,
+            manta_passive_up_virus_turns: 0,
+            manta_passive_up_virus_trigger_bp: 0,
+            active_manta_virus_transfer: None,
         };
         battle.emit(EventKind::WaveStarted, None, None);
         battle.setup_aha();
@@ -692,6 +717,13 @@ impl<'a> Battle<'a> {
                 .is_some_and(|rules| rules.ends_turn_without_ability(command.action))
         {
             self.emit(EventKind::Action(command.action), Some(actor), target);
+            if command.action.is_ultimate() && self.units[actor].moon_mark_owner.take().is_some() {
+                self.emit(
+                    EventKind::StatusExpired(StatusKind::TargetLock),
+                    Some(actor),
+                    Some(actor),
+                );
+            }
             self.end_retained_turn(actor);
             self.resolve_aha_extra_turn();
             self.resolve_wave_or_end();
@@ -709,6 +741,13 @@ impl<'a> Battle<'a> {
         let parent_debuff_targets = self.begin_debuff_action();
         self.begin_attack();
         self.emit(EventKind::Action(command.action), Some(actor), target);
+        if command.action.is_ultimate() && self.units[actor].moon_mark_owner.take().is_some() {
+            self.emit(
+                EventKind::StatusExpired(StatusKind::TargetLock),
+                Some(actor),
+                Some(actor),
+            );
+        }
         match skill_points {
             SkillPoints::Generate => {
                 self.restore_skill_points(actor, 1);
@@ -906,6 +945,10 @@ impl<'a> Battle<'a> {
                     }
                     TurnSlot::EnemyCountdown => {
                         let countdown = self.enemy_moon_rage_countdown?;
+                        format!("countdown:{}", countdown.name)
+                    }
+                    TurnSlot::EnemyMantaCountdown => {
+                        let countdown = self.enemy_manta_countdown?;
                         format!("countdown:{}", countdown.name)
                     }
                 };
@@ -1438,6 +1481,13 @@ impl<'a> Battle<'a> {
                 TurnSlot::EnemyCountdown,
             )
         });
+        let enemy_manta_countdown = self.enemy_manta_countdown.map(|countdown| {
+            (
+                countdown.gauge_quanta.div_ceil(countdown.speed_micros),
+                !countdown.advanced_to_front,
+                TurnSlot::EnemyMantaCountdown,
+            )
+        });
         let aha = self
             .aha
             .as_ref()
@@ -1447,6 +1497,7 @@ impl<'a> Battle<'a> {
             .chain(summons)
             .chain(countdowns)
             .chain(enemy_countdown)
+            .chain(enemy_manta_countdown)
             .chain(aha)
     }
 
@@ -1490,6 +1541,11 @@ impl<'a> Battle<'a> {
                     .gauge_quanta
                     .saturating_sub(delta * countdown.speed_micros);
             }
+            if let Some(countdown) = &mut self.enemy_manta_countdown {
+                countdown.gauge_quanta = countdown
+                    .gauge_quanta
+                    .saturating_sub(delta * countdown.speed_micros);
+            }
             for unit in self.allies().chain(self.enemies()) {
                 if self.available_for_ordinary_turn(unit) && self.territory_owner != Some(unit) {
                     let consumed = delta * self.speed_micros(unit);
@@ -1499,6 +1555,12 @@ impl<'a> Battle<'a> {
             }
             self.normal_turns += 1;
             self.turn_sequence += 1;
+            for enemy in self.enemies() {
+                self.units[enemy]
+                    .enemy_state
+                    .serpent_retaliated_this_turn
+                    .clear();
+            }
             for owner in self.allies() {
                 if !self.in_territory(owner) {
                     continue;
@@ -1531,6 +1593,11 @@ impl<'a> Battle<'a> {
                 TurnSlot::EnemyCountdown => {
                     self.end_enemy_moon_rage();
                     self.resolve_moon_rage_countdown_end();
+                    self.resolve_wave_or_end();
+                    continue;
+                }
+                TurnSlot::EnemyMantaCountdown => {
+                    self.end_manta_passive_up_countdown();
                     self.resolve_wave_or_end();
                     continue;
                 }
@@ -1781,6 +1848,12 @@ impl<'a> Battle<'a> {
             self.enemy_bloodlust_stacks = 0;
             self.enemy_moon_rage_active = false;
             self.enemy_moon_rage_countdown = None;
+            self.enemy_manta_countdown = None;
+            self.manta_passive_up_threshold_reduction = 0;
+            self.manta_passive_up_transfer_bp = 0;
+            self.manta_passive_up_virus_turns = 0;
+            self.manta_passive_up_virus_trigger_bp = 0;
+            self.active_manta_virus_transfer = None;
             self.emit(EventKind::WaveStarted, None, None);
             self.notify_wave_start();
         }

@@ -778,6 +778,12 @@ impl Battle<'_> {
             rules.after_healing(self, target, restored);
         }
         if amount > 0 && self.is_targetable(target) && self.is_party_unit(target) {
+            if self.units[target].manta_virus_turns > 0
+                && self.units[target].hp >= self.effective_max_hp(target)
+            {
+                self.units[target].manta_virus_pool = 0;
+                self.units[target].manta_virus_turns = 0;
+            }
             self.notify_ally_sustain(actor, target);
             for owner in self.allies() {
                 if self.is_targetable(owner)
@@ -1947,6 +1953,16 @@ impl Battle<'_> {
                 && self.units[unit].hp > 0
                 && !self.units[unit].enemy_state.has_fast_action()
         });
+        let party_order: Vec<_> = self.party_units().collect();
+        let has_left_three_ally = party_order
+            .iter()
+            .take(3)
+            .any(|&unit| self.units[unit].hp > 0);
+        let has_right_three_ally = party_order
+            .iter()
+            .rev()
+            .take(3)
+            .any(|&unit| self.units[unit].hp > 0);
         if kit.passive == EnemyPassiveKind::DotChargeMonitor
             && self.units[actor].enemy_state.enhanced_state
             && !any_ally_has_dot
@@ -1976,6 +1992,8 @@ impl Battle<'_> {
                 any_mirage_command_cd,
                 has_scholar_preach_target,
                 has_harpy_fast_action_target,
+                has_left_three_ally,
+                has_right_three_ally,
             },
             &mut self.rng,
         ) else {
@@ -4813,6 +4831,591 @@ impl Battle<'_> {
                 self.resolve_follow_ups();
                 EnemyTurnFlow::Continue
             }
+            EnemySkillAction::FormationBlast {
+                element,
+                multiplier_bp,
+                sp_hit_milli,
+                from_right,
+            } => {
+                let mut living: Vec<_> = self
+                    .party_units()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .collect();
+                if from_right {
+                    living.reverse();
+                }
+                if !living.is_empty() {
+                    let center_pos = if living.len() >= 2 { 1 } else { 0 };
+                    let center = living[center_pos];
+                    let mut targets = Vec::with_capacity(3);
+                    if center_pos > 0 {
+                        targets.push(living[center_pos - 1]);
+                    }
+                    targets.push(center);
+                    if center_pos + 1 < living.len() {
+                        targets.push(living[center_pos + 1]);
+                    }
+                    self.resolve_official_enemy_split_aoe(
+                        actor,
+                        center,
+                        &targets,
+                        element,
+                        &[10_000],
+                        multiplier_bp,
+                        sp_hit_milli,
+                        None,
+                    );
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::ClaymoreEnterCharge => {
+                self.notify_active_ability(actor);
+                let state = &mut self.units[actor].enemy_state;
+                state.enhanced_state = true;
+                state.extra_action_enabled = false;
+                self.emit(
+                    EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                    Some(actor),
+                    Some(actor),
+                );
+                self.finish_enemy_action();
+                EnemyTurnFlow::EndTurn
+            }
+            EnemySkillAction::ClaymoreSharedBloodbath {
+                element,
+                base_total_multiplier_bp,
+                per_summon_multiplier_bp,
+                max_sacrificed_summons,
+                vuln_total_bp,
+                vuln_turns,
+                sp_hit_milli,
+            } => {
+                let mut own_summons: Vec<_> = self
+                    .enemies()
+                    .filter(|&unit| {
+                        unit != actor
+                            && self.units[unit].hp > 0
+                            && self.units[unit].enemy_state.summon_owner == Some(actor)
+                    })
+                    .collect();
+                let mut sacrificed = Vec::new();
+                while sacrificed.len() < usize::from(max_sacrificed_summons)
+                    && !own_summons.is_empty()
+                {
+                    let idx = self.rng.below(own_summons.len() as u64) as usize;
+                    sacrificed.push(own_summons.swap_remove(idx));
+                }
+                let summon_count = sacrificed.len() as u32;
+                let targets: Vec<_> = self
+                    .party_units()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .collect();
+                let target_count = targets.len().max(1) as u32;
+                let total_mult = base_total_multiplier_bp
+                    .saturating_add(per_summon_multiplier_bp.saturating_mul(summon_count));
+                let per_target_mult = total_mult / target_count;
+                let per_target_vuln = vuln_total_bp / target_count;
+                if let Some(&primary) = targets.first() {
+                    self.resolve_official_enemy_split_aoe(
+                        actor,
+                        primary,
+                        &targets,
+                        element,
+                        &[10_000],
+                        per_target_mult,
+                        sp_hit_milli,
+                        None,
+                    );
+                }
+                for target in targets {
+                    if self.units[target].hp > 0 && per_target_vuln > 0 {
+                        self.apply_vulnerability(actor, target, per_target_vuln, vuln_turns);
+                    }
+                }
+                for summon in sacrificed {
+                    if self.units[summon].hp > 0 {
+                        self.units[summon].hp = 0;
+                        self.units[summon].toughness = 0;
+                        self.units[summon].enemy_state.deathrattle_triggered = true;
+                        self.emit(EventKind::UnitDefeated, Some(actor), Some(summon));
+                    }
+                }
+                let state = &mut self.units[actor].enemy_state;
+                let was_enhanced = std::mem::replace(&mut state.enhanced_state, false);
+                state.extra_action_enabled = true;
+                if was_enhanced {
+                    self.emit(
+                        EventKind::StatusExpired(StatusKind::EnemyEnhanced),
+                        Some(actor),
+                        Some(actor),
+                    );
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::SummonClaymoreSoldiers => {
+                self.notify_active_ability(actor);
+                let living = self
+                    .enemies()
+                    .filter(|&unit| self.units[unit].hp > 0)
+                    .count();
+                let count = if living <= 3 {
+                    2
+                } else if living <= 4 {
+                    1
+                } else {
+                    0
+                };
+                if count > 0 {
+                    self.summon_official_enemies(actor, count, false, &[]);
+                }
+                self.finish_enemy_action();
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::GriffinDawnSweep {
+                element,
+                multiplier_bp,
+                sp_hit_milli,
+                summon_delays_bp,
+            } => {
+                let old_summons: Vec<_> = self
+                    .enemies()
+                    .filter(|&unit| {
+                        unit != actor
+                            && self.units[unit].hp > 0
+                            && self.units[unit].enemy_state.summon_owner == Some(actor)
+                    })
+                    .collect();
+                for summon in old_summons {
+                    self.units[summon].hp = 0;
+                    self.units[summon].toughness = 0;
+                    self.units[summon].enemy_state.deathrattle_triggered = true;
+                    self.emit(EventKind::UnitDefeated, Some(actor), Some(summon));
+                }
+                self.summon_official_enemies(actor, 4, false, &summon_delays_bp);
+                let targets: Vec<_> = self
+                    .party_units()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .take(3)
+                    .collect();
+                if let Some(&primary) = targets.first() {
+                    self.resolve_official_enemy_split_aoe(
+                        actor,
+                        primary,
+                        &targets,
+                        element,
+                        &[10_000],
+                        multiplier_bp,
+                        sp_hit_milli,
+                        None,
+                    );
+                    for target in targets {
+                        if self.units[target].hp > 0 {
+                            self.apply_sun_mark(actor, target);
+                        }
+                    }
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::GriffinLockTarget => {
+                self.notify_active_ability(actor);
+                let marked: Vec<_> = self
+                    .party_units()
+                    .filter(|&unit| {
+                        self.can_enemy_target(unit) && self.units[unit].sun_mark_owner.is_some()
+                    })
+                    .collect();
+                let pool = if marked.is_empty() {
+                    self.party_units()
+                        .filter(|&unit| self.can_enemy_target(unit))
+                        .collect()
+                } else {
+                    marked
+                };
+                if !pool.is_empty() {
+                    let chosen = pool[self.rng.below(pool.len() as u64) as usize];
+                    self.units[actor].enemy_state.locked_target = Some(chosen);
+                    self.emit(
+                        EventKind::StatusApplied(StatusKind::TargetLock),
+                        Some(actor),
+                        Some(chosen),
+                    );
+                }
+                let state = &mut self.units[actor].enemy_state;
+                state.enhanced_state = true;
+                state.extra_action_enabled = false;
+                self.emit(
+                    EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                    Some(actor),
+                    Some(actor),
+                );
+                self.finish_enemy_action();
+                EnemyTurnFlow::EndTurn
+            }
+            EnemySkillAction::GriffinPraiseAquila {
+                element,
+                main_multiplier_bp,
+                adjacent_multiplier_bp,
+                sp_hit_milli,
+            } => {
+                let locked = self.units[actor]
+                    .enemy_state
+                    .locked_target
+                    .take()
+                    .filter(|&unit| self.can_enemy_target(unit));
+                let target = locked.or_else(|| self.select_official_enemy_target(actor));
+                let was_enhanced =
+                    std::mem::replace(&mut self.units[actor].enemy_state.enhanced_state, false);
+                if was_enhanced {
+                    self.emit(
+                        EventKind::StatusExpired(StatusKind::EnemyEnhanced),
+                        Some(actor),
+                        Some(actor),
+                    );
+                }
+                if let Some(primary) = target {
+                    let weighted = self.blast_enemy_targets(
+                        primary,
+                        main_multiplier_bp,
+                        adjacent_multiplier_bp,
+                        sp_hit_milli,
+                        sp_hit_milli,
+                    );
+                    self.resolve_official_enemy_split_blast(
+                        actor,
+                        primary,
+                        &weighted,
+                        element,
+                        &[2_500, 2_500, 2_500, 2_500],
+                    );
+                    for (unit, _, _) in weighted {
+                        if self.units[unit].hp > 0 {
+                            self.apply_sun_mark(actor, unit);
+                        }
+                    }
+                }
+                if let Some(prev) = locked {
+                    self.emit(
+                        EventKind::StatusExpired(StatusKind::TargetLock),
+                        Some(actor),
+                        Some(prev),
+                    );
+                }
+                self.units[actor].enemy_state.extra_action_enabled = true;
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::UnicornCrescentSweep {
+                element,
+                multiplier_bp,
+                sp_hit_milli,
+            } => {
+                let mut living: Vec<_> = self
+                    .party_units()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .collect();
+                living.reverse();
+                let targets: Vec<_> = living.into_iter().take(3).collect();
+                if let Some(&primary) = targets.first() {
+                    self.resolve_official_enemy_split_aoe(
+                        actor,
+                        primary,
+                        &targets,
+                        element,
+                        &[10_000],
+                        multiplier_bp,
+                        sp_hit_milli,
+                        None,
+                    );
+                    for target in targets {
+                        if self.units[target].hp > 0 {
+                            self.apply_moon_mark(actor, target);
+                        }
+                    }
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::UnicornLockTargets => {
+                self.notify_active_ability(actor);
+                let mut marked: Vec<_> = self
+                    .party_units()
+                    .filter(|&unit| {
+                        self.can_enemy_target(unit) && self.units[unit].moon_mark_owner.is_some()
+                    })
+                    .collect();
+                let mut chosen = Vec::with_capacity(2);
+                while chosen.len() < 2 && !marked.is_empty() {
+                    let idx = self.rng.below(marked.len() as u64) as usize;
+                    chosen.push(marked.swap_remove(idx));
+                }
+                if chosen.len() < 2 {
+                    let mut rest: Vec<_> = self
+                        .party_units()
+                        .filter(|&unit| self.can_enemy_target(unit) && !chosen.contains(&unit))
+                        .collect();
+                    while chosen.len() < 2 && !rest.is_empty() {
+                        let idx = self.rng.below(rest.len() as u64) as usize;
+                        chosen.push(rest.swap_remove(idx));
+                    }
+                }
+                chosen.sort_unstable();
+                for &unit in &chosen {
+                    self.emit(
+                        EventKind::StatusApplied(StatusKind::TargetLock),
+                        Some(actor),
+                        Some(unit),
+                    );
+                }
+                let state = &mut self.units[actor].enemy_state;
+                state.multi_locked_targets = chosen;
+                state.enhanced_state = true;
+                state.extra_action_enabled = false;
+                self.emit(
+                    EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                    Some(actor),
+                    Some(actor),
+                );
+                self.finish_enemy_action();
+                EnemyTurnFlow::EndTurn
+            }
+            EnemySkillAction::UnicornFullMoon {
+                element,
+                multiplier_bp,
+                sp_hit_milli,
+            } => {
+                let prev_locked =
+                    std::mem::take(&mut self.units[actor].enemy_state.multi_locked_targets);
+                let mut targets: Vec<_> = prev_locked
+                    .iter()
+                    .copied()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .collect();
+                if targets.is_empty() {
+                    let mut pool: Vec<_> = self
+                        .party_units()
+                        .filter(|&unit| self.can_enemy_target(unit))
+                        .collect();
+                    while targets.len() < 2 && !pool.is_empty() {
+                        let idx = self.rng.below(pool.len() as u64) as usize;
+                        targets.push(pool.swap_remove(idx));
+                    }
+                    targets.sort_unstable();
+                }
+                let was_enhanced =
+                    std::mem::replace(&mut self.units[actor].enemy_state.enhanced_state, false);
+                if was_enhanced {
+                    self.emit(
+                        EventKind::StatusExpired(StatusKind::EnemyEnhanced),
+                        Some(actor),
+                        Some(actor),
+                    );
+                }
+                if !targets.is_empty() {
+                    let primary = targets[0];
+                    if targets.len() >= 2 {
+                        let pair = [targets[0], targets[1]];
+                        self.resolve_official_enemy_split_aoe(
+                            actor,
+                            primary,
+                            &pair,
+                            element,
+                            &[3_333, 3_333, 3_334],
+                            multiplier_bp,
+                            sp_hit_milli,
+                            None,
+                        );
+                    } else {
+                        self.resolve_official_enemy_split_aoe(
+                            actor,
+                            primary,
+                            &[primary],
+                            element,
+                            &[1_667, 1_667, 1_666, 1_667, 1_667, 1_666],
+                            multiplier_bp,
+                            sp_hit_milli,
+                            None,
+                        );
+                    }
+                    for &unit in &targets {
+                        if self.units[unit].hp > 0 {
+                            self.apply_moon_mark(actor, unit);
+                        }
+                    }
+                }
+                for unit in prev_locked {
+                    self.emit(
+                        EventKind::StatusExpired(StatusKind::TargetLock),
+                        Some(actor),
+                        Some(unit),
+                    );
+                }
+                self.units[actor].enemy_state.extra_action_enabled = true;
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::MantaDefResDownAll {
+                element,
+                multiplier_bp,
+                sp_hit_milli,
+                chance_bp,
+                def_down_bp,
+                all_res_down_bp,
+                turns,
+            } => {
+                let targets: Vec<_> = self
+                    .party_units()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .collect();
+                if let Some(&primary) = targets.first() {
+                    self.resolve_official_enemy_split_aoe(
+                        actor,
+                        primary,
+                        &targets,
+                        element,
+                        &[10_000],
+                        multiplier_bp,
+                        sp_hit_milli,
+                        None,
+                    );
+                    for target in targets {
+                        if self.units[target].hp > 0 && self.roll_effect(actor, target, chance_bp) {
+                            self.apply_debuff(
+                                actor,
+                                target,
+                                DebuffKind::DefenseDown,
+                                def_down_bp,
+                                turns,
+                            );
+                            self.apply_debuff(
+                                actor,
+                                target,
+                                DebuffKind::AllResistanceDown,
+                                all_res_down_bp,
+                                turns,
+                            );
+                        }
+                    }
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::MantaSeaGift {
+                threshold_reduction,
+                transfer_ratio_bp,
+                virus_turns,
+                virus_trigger_ratio_bp,
+            } => {
+                self.notify_active_ability(actor);
+                let state = &mut self.units[actor].enemy_state;
+                state.enhanced_state = true;
+                state.extra_action_enabled = false;
+                self.emit(
+                    EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                    Some(actor),
+                    Some(actor),
+                );
+                if self.enemy_manta_countdown.is_none() {
+                    let speed_micros = self.speed_micros(actor).max(1);
+                    self.enemy_manta_countdown = Some(SummonTurn {
+                        name: "manta_sea_gift",
+                        speed_micros,
+                        gauge_quanta: GAUGE_FULL,
+                        advanced_to_front: false,
+                        can_advance: false,
+                    });
+                    self.manta_passive_up_threshold_reduction = threshold_reduction;
+                    self.manta_passive_up_transfer_bp = transfer_ratio_bp;
+                    self.manta_passive_up_virus_turns = virus_turns;
+                    self.manta_passive_up_virus_trigger_bp = virus_trigger_ratio_bp;
+                }
+                self.finish_enemy_action();
+                EnemyTurnFlow::EndTurn
+            }
+            EnemySkillAction::MantaWaveEmbrace {
+                element,
+                multiplier_bp,
+                sp_hit_milli,
+                transfer_ratio_bp,
+                virus_turns,
+                virus_trigger_ratio_bp,
+            } => {
+                let targets: Vec<_> = self
+                    .party_units()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .collect();
+                if let Some(&primary) = targets.first() {
+                    self.active_manta_virus_transfer =
+                        Some((transfer_ratio_bp, virus_turns, virus_trigger_ratio_bp));
+                    self.resolve_official_enemy_split_aoe(
+                        actor,
+                        primary,
+                        &targets,
+                        element,
+                        &[10_000],
+                        multiplier_bp,
+                        sp_hit_milli,
+                        None,
+                    );
+                    self.active_manta_virus_transfer = None;
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::SerpentCoiledCharge {
+                stacks,
+                delay_ratio_bp,
+            } => {
+                self.notify_active_ability(actor);
+                let state = &mut self.units[actor].enemy_state;
+                state.enhanced_state = true;
+                state.aux_counter = stacks;
+                state.extra_action_enabled = false;
+                state.next_turn_delay_ratio_bp = Some(delay_ratio_bp);
+                self.emit(
+                    EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                    Some(actor),
+                    Some(actor),
+                );
+                self.finish_enemy_action();
+                EnemyTurnFlow::EndTurn
+            }
+            EnemySkillAction::SerpentSinbloodVortex {
+                element,
+                base_multiplier_bp,
+                per_stack_multiplier_bp,
+                sp_hit_milli,
+                corrosion_transfer_bp,
+                corrosion_heal_bp,
+                corrosion_strongth_bp,
+            } => {
+                let stacks = u32::from(self.units[actor].enemy_state.aux_counter);
+                let total_mult = base_multiplier_bp
+                    .saturating_add(per_stack_multiplier_bp.saturating_mul(stacks));
+                let targets: Vec<_> = self
+                    .party_units()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .collect();
+                let hp_before: Vec<_> = targets
+                    .iter()
+                    .map(|&unit| (unit, self.units[unit].hp))
+                    .collect();
+                if let Some(&primary) = targets.first() {
+                    self.resolve_official_enemy_split_aoe(
+                        actor,
+                        primary,
+                        &targets,
+                        element,
+                        &[1_000, 1_000, 1_000, 1_000, 1_000, 1_000, 4_000],
+                        total_mult,
+                        sp_hit_milli,
+                        None,
+                    );
+                }
+                self.apply_corrosion_with_params(
+                    actor,
+                    &hp_before,
+                    corrosion_transfer_bp,
+                    corrosion_heal_bp,
+                    corrosion_strongth_bp,
+                );
+                self.clear_serpent_charge(actor);
+                EnemyTurnFlow::Continue
+            }
         };
         if kit.passive == EnemyPassiveKind::HarpySwiftMonitor {
             let harpies: Vec<_> = self
@@ -5276,6 +5879,16 @@ impl Battle<'_> {
                 Some(actor),
             );
         }
+        if let Some(delay_ratio_bp) = self.units[actor]
+            .enemy_state
+            .next_turn_delay_ratio_bp
+            .take()
+            && self.units[actor].hp > 0
+        {
+            let gauge = u64::try_from(u128::from(GAUGE_FULL) * u128::from(delay_ratio_bp) / 10_000)
+                .unwrap_or(GAUGE_FULL);
+            self.units[actor].gauge_quanta = gauge;
+        }
     }
 
     pub(super) fn notify_enemies_elation_skill_used(&mut self) {
@@ -5721,6 +6334,23 @@ impl Battle<'_> {
         else {
             return;
         };
+        self.apply_corrosion_with_params(
+            actor,
+            hp_before,
+            transfer_ratio_bp,
+            heal_per_target_bp,
+            strongth_damage_bonus_bp,
+        );
+    }
+
+    fn apply_corrosion_with_params(
+        &mut self,
+        actor: usize,
+        hp_before: &[(usize, u32)],
+        transfer_ratio_bp: u32,
+        heal_per_target_bp: u32,
+        strongth_damage_bonus_bp: u32,
+    ) {
         for &(target, before_hp) in hp_before {
             let after_hp = self.units[target].hp;
             if after_hp == 0 || after_hp >= before_hp {
@@ -6933,6 +7563,329 @@ impl Battle<'_> {
                 None,
             );
         }
+        self.trigger_serpent_retaliations(attacker, attacked_enemies);
+    }
+
+    fn trigger_serpent_retaliations(&mut self, attacker: usize, attacked_enemies: &[usize]) {
+        if !self.is_party_unit(attacker) {
+            return;
+        }
+        for &enemy in attacked_enemies {
+            if self.units[enemy].hp == 0
+                || self.units[enemy].toughness == 0
+                || self.is_crowd_controlled(enemy)
+                || !self.units[enemy].enemy_state.enhanced_state
+                || self.units[enemy].enemy_state.aux_counter == 0
+            {
+                continue;
+            }
+            let (counter_mult, counter_sp, transfer_bp, heal_bp, strongth_bp) =
+                match &self.plan.units[enemy].kit {
+                    Kit::OfficialEnemy(kit) => match kit.passive {
+                        EnemyPassiveKind::GoldenBloodSerpent {
+                            counter_multiplier_bp,
+                            counter_sp_hit_milli,
+                            corrosion_transfer_bp,
+                            corrosion_heal_bp,
+                            corrosion_strongth_bp,
+                        } => (
+                            counter_multiplier_bp,
+                            counter_sp_hit_milli,
+                            corrosion_transfer_bp,
+                            corrosion_heal_bp,
+                            corrosion_strongth_bp,
+                        ),
+                        _ => continue,
+                    },
+                    _ => continue,
+                };
+            let marker = self.memosprite_owner(attacker).unwrap_or(attacker);
+            if self.units[enemy]
+                .enemy_state
+                .serpent_retaliated_this_turn
+                .contains(&marker)
+            {
+                continue;
+            }
+            self.units[enemy]
+                .enemy_state
+                .serpent_retaliated_this_turn
+                .push(marker);
+            self.units[enemy].enemy_state.aux_counter =
+                self.units[enemy].enemy_state.aux_counter.saturating_sub(1);
+            let targets: Vec<_> = self
+                .party_units()
+                .filter(|&unit| self.can_enemy_target(unit))
+                .collect();
+            let hp_before: Vec<_> = targets
+                .iter()
+                .map(|&unit| (unit, self.units[unit].hp))
+                .collect();
+            if let Some(&primary) = targets.first() {
+                self.resolve_official_enemy_split_aoe(
+                    enemy,
+                    primary,
+                    &targets,
+                    Element::Imaginary,
+                    &[10_000],
+                    counter_mult,
+                    counter_sp,
+                    None,
+                );
+            }
+            self.apply_corrosion_with_params(enemy, &hp_before, transfer_bp, heal_bp, strongth_bp);
+            if self.units[enemy].enemy_state.aux_counter == 0 {
+                self.clear_serpent_charge(enemy);
+            }
+        }
+    }
+
+    fn clear_serpent_charge(&mut self, enemy: usize) {
+        let state = &mut self.units[enemy].enemy_state;
+        let was_enhanced = std::mem::replace(&mut state.enhanced_state, false);
+        state.aux_counter = 0;
+        state.extra_action_enabled = true;
+        state.ai_flag = if matches!(state.ai_flag, 3 | 4) { 4 } else { 1 };
+        if was_enhanced {
+            self.emit(
+                EventKind::StatusExpired(StatusKind::EnemyEnhanced),
+                Some(enemy),
+                Some(enemy),
+            );
+        }
+    }
+
+    fn apply_sun_mark(&mut self, caster: usize, target: usize) {
+        if self.units[target].hp == 0 || !self.is_party_unit(target) {
+            return;
+        }
+        let (
+            sp_cost_milli,
+            sun_detonate_bp,
+            mix_lose_hp_bp,
+            entangle_chance_bp,
+            entangle_turns,
+            entangle_delay_bp,
+            entangle_dot_bp,
+        ) = match &self.plan.units[caster].kit {
+            Kit::OfficialEnemy(kit) => match kit.passive {
+                EnemyPassiveKind::SunGriffinMark {
+                    sp_cost_milli,
+                    sun_detonate_bp,
+                    mix_lose_hp_bp,
+                    entangle_chance_bp,
+                    entangle_turns,
+                    entangle_delay_bp,
+                    entangle_dot_bp,
+                } => (
+                    sp_cost_milli,
+                    sun_detonate_bp,
+                    mix_lose_hp_bp,
+                    entangle_chance_bp,
+                    entangle_turns,
+                    entangle_delay_bp,
+                    entangle_dot_bp,
+                ),
+                _ => return,
+            },
+            _ => return,
+        };
+        if self.units[target].moon_mark_owner.is_some() {
+            self.units[target].sun_mark_owner = None;
+            self.units[target].moon_mark_owner = None;
+            self.apply_mixed_sun_moon_detonation(
+                caster,
+                target,
+                sp_cost_milli,
+                mix_lose_hp_bp,
+                entangle_chance_bp,
+                entangle_turns,
+                entangle_delay_bp,
+                entangle_dot_bp,
+            );
+        } else if self.units[target].sun_mark_owner.is_some() {
+            self.units[target].sun_mark_owner = None;
+            let energy_target = self.memosprite_owner(target).unwrap_or(target);
+            self.units[energy_target].energy_milli = self.units[energy_target]
+                .energy_milli
+                .saturating_sub(sp_cost_milli);
+            self.strike(
+                caster,
+                target,
+                DamageKind::FollowUp,
+                Hit {
+                    element: Element::Fire,
+                    multiplier_bp: sun_detonate_bp,
+                    toughness: 0,
+                    origin: None,
+                    scale: DamageScale::Attack,
+                },
+            );
+            self.emit(
+                EventKind::StatusExpired(StatusKind::TargetLock),
+                Some(caster),
+                Some(target),
+            );
+        } else {
+            self.units[target].sun_mark_owner = Some(caster);
+            self.emit(
+                EventKind::StatusApplied(StatusKind::TargetLock),
+                Some(caster),
+                Some(target),
+            );
+        }
+    }
+
+    fn apply_moon_mark(&mut self, caster: usize, target: usize) {
+        if self.units[target].hp == 0 || !self.is_party_unit(target) {
+            return;
+        }
+        let (
+            sp_cost_milli,
+            mix_lose_hp_bp,
+            entangle_chance_bp,
+            entangle_turns,
+            entangle_delay_bp,
+            entangle_dot_bp,
+            moon_detonate_bp,
+        ) = match &self.plan.units[caster].kit {
+            Kit::OfficialEnemy(kit) => match kit.passive {
+                EnemyPassiveKind::MoonUnicornMark {
+                    sp_cost_milli,
+                    mix_lose_hp_bp,
+                    entangle_chance_bp,
+                    entangle_turns,
+                    entangle_delay_bp,
+                    entangle_dot_bp,
+                    moon_detonate_bp,
+                } => (
+                    sp_cost_milli,
+                    mix_lose_hp_bp,
+                    entangle_chance_bp,
+                    entangle_turns,
+                    entangle_delay_bp,
+                    entangle_dot_bp,
+                    moon_detonate_bp,
+                ),
+                _ => return,
+            },
+            _ => return,
+        };
+        if self.units[target].sun_mark_owner.is_some() {
+            self.units[target].sun_mark_owner = None;
+            self.units[target].moon_mark_owner = None;
+            self.apply_mixed_sun_moon_detonation(
+                caster,
+                target,
+                sp_cost_milli,
+                mix_lose_hp_bp,
+                entangle_chance_bp,
+                entangle_turns,
+                entangle_delay_bp,
+                entangle_dot_bp,
+            );
+        } else if self.units[target].moon_mark_owner.is_some() {
+            self.units[target].moon_mark_owner = None;
+            self.strike(
+                caster,
+                target,
+                DamageKind::FollowUp,
+                Hit {
+                    element: Element::Quantum,
+                    multiplier_bp: moon_detonate_bp,
+                    toughness: 0,
+                    origin: None,
+                    scale: DamageScale::Attack,
+                },
+            );
+            if self.units[target].hp > 0 && self.roll_effect(caster, target, entangle_chance_bp) {
+                self.apply_enemy_entanglement(caster, target, entangle_delay_bp, entangle_dot_bp);
+            }
+            self.emit(
+                EventKind::StatusExpired(StatusKind::TargetLock),
+                Some(caster),
+                Some(target),
+            );
+        } else {
+            self.units[target].moon_mark_owner = Some(caster);
+            self.emit(
+                EventKind::StatusApplied(StatusKind::TargetLock),
+                Some(caster),
+                Some(target),
+            );
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn apply_mixed_sun_moon_detonation(
+        &mut self,
+        caster: usize,
+        target: usize,
+        sp_cost_milli: u32,
+        mix_lose_hp_bp: u32,
+        entangle_chance_bp: u32,
+        _entangle_turns: u32,
+        entangle_delay_bp: u16,
+        entangle_dot_bp: u16,
+    ) {
+        let max_hp = self.effective_max_hp(target);
+        let true_dmg = percentage_of(max_hp, mix_lose_hp_bp);
+        if true_dmg > 0 {
+            self.strike(
+                caster,
+                target,
+                DamageKind::TrueDamage,
+                Hit {
+                    element: Element::Quantum,
+                    multiplier_bp: 10_000,
+                    toughness: 0,
+                    origin: None,
+                    scale: DamageScale::FixedDirectDamage(true_dmg),
+                },
+            );
+        }
+        let energy_target = self.memosprite_owner(target).unwrap_or(target);
+        self.units[energy_target].energy_milli = self.units[energy_target]
+            .energy_milli
+            .saturating_sub(sp_cost_milli);
+        if self.units[target].hp > 0 && self.roll_effect(caster, target, entangle_chance_bp) {
+            self.apply_enemy_entanglement(caster, target, entangle_delay_bp, entangle_dot_bp);
+        }
+        self.emit(
+            EventKind::StatusExpired(StatusKind::TargetLock),
+            Some(caster),
+            Some(target),
+        );
+    }
+
+    pub(super) fn end_manta_passive_up_countdown(&mut self) {
+        self.enemy_manta_countdown = None;
+        self.manta_passive_up_threshold_reduction = 0;
+        self.manta_passive_up_transfer_bp = 0;
+        self.manta_passive_up_virus_turns = 0;
+        self.manta_passive_up_virus_trigger_bp = 0;
+        let enemies: Vec<_> = self.enemies().collect();
+        for enemy in enemies {
+            // Remove Virus_Monster DoT when PassiveUp_Sub is destroyed.
+            self.units[enemy].manta_virus_pool = 0;
+            self.units[enemy].manta_virus_turns = 0;
+            let is_manta = matches!(
+                &self.plan.units[enemy].kit,
+                Kit::OfficialEnemy(kit)
+                    if matches!(kit.passive, EnemyPassiveKind::LadyOfCrashingWaves { .. })
+            );
+            if is_manta && self.units[enemy].enemy_state.enhanced_state {
+                let state = &mut self.units[enemy].enemy_state;
+                state.enhanced_state = false;
+                state.ai_flag = 1;
+                state.extra_action_enabled = true;
+                self.emit(
+                    EventKind::StatusExpired(StatusKind::EnemyEnhanced),
+                    Some(enemy),
+                    Some(enemy),
+                );
+            }
+        }
     }
 
     fn on_enemy_weakness_broken(&mut self, actor: usize, target: usize) {
@@ -7195,6 +8148,61 @@ impl Battle<'_> {
             }
             Some(EliteAiKind::MirageChild) => {
                 // OnBeingBreak clears 向蜃楼冲锋 (handled via clear_mirage_command below).
+            }
+            Some(EliteAiKind::StrifeClaymore) => {
+                // MModifier_Monster_W4_Claymore_00_Skill03_Aim: OnBeingBreak resets AIFlag=1, restores OneMorePerTurn.
+                if state.enhanced_state {
+                    had_enhanced = true;
+                    state.enhanced_state = false;
+                    state.ai_flag = 1;
+                    state.extra_action_enabled = true;
+                }
+            }
+            Some(EliteAiKind::SunGriffin) => {
+                // MMonster_W4_Griffin_00_Status: OnBeingBreak decrements AIFlag if 2|4, resets to 1 if 5,
+                // restores OneMorePerTurn, clears UltraReady & SignOnAvatar.
+                if matches!(state.ai_flag, 2 | 4) {
+                    state.ai_flag -= 1;
+                } else if state.ai_flag == 5 {
+                    state.ai_flag = 1;
+                }
+                had_enhanced = state.enhanced_state;
+                state.enhanced_state = false;
+                state.extra_action_enabled = true;
+                locked = state.locked_target.take();
+            }
+            Some(EliteAiKind::MoonUnicorn) => {
+                // MMonster_W4_Unicorn_00_Status: OnBeingBreak decrements AIFlag if 2|5, sets 4 if 3,
+                // restores OneMorePerTurn, clears UltraReady & SignOnAvatar/SignOnAvatar2.
+                if matches!(state.ai_flag, 2 | 5) {
+                    state.ai_flag -= 1;
+                } else if state.ai_flag == 3 {
+                    state.ai_flag = 4;
+                }
+                had_enhanced = state.enhanced_state;
+                state.enhanced_state = false;
+                state.extra_action_enabled = true;
+                multi_locked = std::mem::take(&mut state.multi_locked_targets);
+            }
+            Some(EliteAiKind::LadyOfCrashingWaves) => {
+                // MMonster_W4_Manta_00_Charge: OnBeingBreak -> OnDestroy restores OneMorePerTurn & resets AIFlag=1.
+                if state.enhanced_state {
+                    had_enhanced = true;
+                    state.enhanced_state = false;
+                    state.ai_flag = 1;
+                    state.extra_action_enabled = true;
+                }
+            }
+            Some(EliteAiKind::GoldenBloodSerpent) => {
+                // MMonster_W4_Serpent_00_Charge: OnBeingBreak -> OnDestroy sets AIFlag = (3|4 => 4, else 1),
+                // restores OneMorePerTurn, clears charge stacks.
+                if state.enhanced_state {
+                    had_enhanced = true;
+                    state.enhanced_state = false;
+                    state.aux_counter = 0;
+                    state.extra_action_enabled = true;
+                    state.ai_flag = if matches!(state.ai_flag, 3 | 4) { 4 } else { 1 };
+                }
             }
             _ if matches!(
                 passive,
@@ -7679,6 +8687,71 @@ impl Battle<'_> {
             self.check_clear_mirage_command_if_alone();
         }
         self.trigger_black_tide_revenge_on_enemy_death(dead_enemy);
+        // Sun Griffin Debuff_Avatar_Status: when an ally defeats an enemy, dispel 1 Sun Mark
+        // (preferring the killer, else 1 random marked ally).
+        if self.is_party_unit(killer) {
+            if self.units[killer].sun_mark_owner.take().is_some() {
+                self.emit(
+                    EventKind::StatusExpired(StatusKind::TargetLock),
+                    Some(killer),
+                    Some(killer),
+                );
+            } else {
+                let marked: Vec<_> = self
+                    .party_units()
+                    .filter(|&unit| {
+                        self.units[unit].hp > 0 && self.units[unit].sun_mark_owner.is_some()
+                    })
+                    .collect();
+                if !marked.is_empty() {
+                    let chosen = marked[self.rng.below(marked.len() as u64) as usize];
+                    self.units[chosen].sun_mark_owner = None;
+                    self.emit(
+                        EventKind::StatusExpired(StatusKind::TargetLock),
+                        Some(killer),
+                        Some(chosen),
+                    );
+                }
+            }
+        }
+        // Clear Sun/Moon marks owned by the defeated Griffin/Unicorn (RemoveWhenCasterDead).
+        let party_units: Vec<_> = self.party_units().collect();
+        for unit in party_units {
+            if self.units[unit].sun_mark_owner == Some(dead_enemy) {
+                self.units[unit].sun_mark_owner = None;
+                self.emit(
+                    EventKind::StatusExpired(StatusKind::TargetLock),
+                    Some(dead_enemy),
+                    Some(unit),
+                );
+            }
+            if self.units[unit].moon_mark_owner == Some(dead_enemy) {
+                self.units[unit].moon_mark_owner = None;
+                self.emit(
+                    EventKind::StatusExpired(StatusKind::TargetLock),
+                    Some(dead_enemy),
+                    Some(unit),
+                );
+            }
+        }
+        if self.enemy_manta_countdown.is_some() {
+            let any_living_wave_berth = self.enemies().any(|enemy| {
+                self.units[enemy].hp > 0
+                    && matches!(
+                        &self.plan.units[enemy].kit,
+                        Kit::OfficialEnemy(kit)
+                            if matches!(
+                                kit.passive,
+                                EnemyPassiveKind::LadyOfCrashingWaves { .. }
+                                    | EnemyPassiveKind::WaveBerthAndDeathrattleAll { .. }
+                                    | EnemyPassiveKind::WaveBerthAndDeathrattleAdjacent { .. }
+                            )
+                    )
+            });
+            if !any_living_wave_berth {
+                self.end_manta_passive_up_countdown();
+            }
+        }
         let any_living_moon_rage = self.enemies().any(|enemy| {
             self.units[enemy].hp > 0
                 && matches!(
@@ -10433,7 +11506,11 @@ impl Battle<'_> {
         {
             match kit.passive {
                 EnemyPassiveKind::WaveBerthAndDeathrattleAll { hit_threshold, .. }
-                | EnemyPassiveKind::WaveBerthAndDeathrattleAdjacent { hit_threshold, .. } => {
+                | EnemyPassiveKind::WaveBerthAndDeathrattleAdjacent { hit_threshold, .. }
+                | EnemyPassiveKind::LadyOfCrashingWaves { hit_threshold, .. } => {
+                    let effective_threshold = hit_threshold
+                        .saturating_sub(self.manta_passive_up_threshold_reduction)
+                        .max(1);
                     let is_eligible_hit = kind == DamageKind::Direct
                         && self.is_party_unit(actor)
                         && !self.resolving_follow_up
@@ -10454,7 +11531,7 @@ impl Battle<'_> {
                         let state = &mut self.units[target].enemy_state;
                         state.last_hit_attack_index = self.attack_index;
                         state.aux_counter = state.aux_counter.saturating_add(1);
-                        if state.aux_counter >= hit_threshold {
+                        if state.aux_counter >= effective_threshold {
                             state.aux_counter = 0;
                             trigger_wave_berth_advance = true;
                         }
@@ -11505,7 +12582,7 @@ impl Battle<'_> {
         let ultimate = (kind == DamageKind::Direct && origin.is_some_and(Action::is_ultimate))
             .then(|| self.mechanics(actor))
             .flatten();
-        let (amount, critical) = damage_with(main_recipient, applied_buffs, &|_| true);
+        let (mut amount, critical) = damage_with(main_recipient, applied_buffs, &|_| true);
         let distributed_damage = distributed_recipient.map(|recipient| {
             let (amount, _) = damage_with(recipient, applied_buffs, &|_| true);
             (recipient.unit, amount)
@@ -11589,6 +12666,46 @@ impl Battle<'_> {
                 action: origin.unwrap_or(Action::Basic),
             });
         } else {
+            if kind != DamageKind::DamageOverTime && kind != DamageKind::TrueDamage {
+                if let Some((transfer_bp, virus_turns, virus_trigger_bp)) =
+                    self.active_manta_virus_transfer
+                    && self.is_party_unit(target)
+                    && amount > 0
+                {
+                    let transferred = percentage_of(amount, transfer_bp);
+                    if transferred > 0 {
+                        amount = amount.saturating_sub(transferred);
+                        let state = &mut self.units[target];
+                        state.manta_virus_pool = state.manta_virus_pool.saturating_add(transferred);
+                        state.manta_virus_turns = virus_turns;
+                        state.manta_virus_trigger_bp = virus_trigger_bp;
+                        state.manta_virus_source = actor;
+                    }
+                } else if self.manta_passive_up_transfer_bp > 0
+                    && self.enemies().contains(&target)
+                    && amount > 0
+                    && matches!(
+                        &self.plan.units[target].kit,
+                        Kit::OfficialEnemy(kit)
+                            if matches!(
+                                kit.passive,
+                                EnemyPassiveKind::LadyOfCrashingWaves { .. }
+                                    | EnemyPassiveKind::WaveBerthAndDeathrattleAll { .. }
+                                    | EnemyPassiveKind::WaveBerthAndDeathrattleAdjacent { .. }
+                            )
+                    )
+                {
+                    let transferred = percentage_of(amount, self.manta_passive_up_transfer_bp);
+                    if transferred > 0 {
+                        amount = amount.saturating_sub(transferred);
+                        let state = &mut self.units[target];
+                        state.manta_virus_pool = state.manta_virus_pool.saturating_add(transferred);
+                        state.manta_virus_turns = self.manta_passive_up_virus_turns;
+                        state.manta_virus_trigger_bp = self.manta_passive_up_virus_trigger_bp;
+                        state.manta_virus_source = actor;
+                    }
+                }
+            }
             if let Some(rules) = ultimate {
                 rules.capture_ultimate_damage(self, actor, target, amount, &[]);
             }
