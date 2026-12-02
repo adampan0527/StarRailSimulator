@@ -80,6 +80,11 @@ pub(super) enum DebuffKind {
         heal_ratio_bp: u16,
     },
     Outrage,
+    ElationControl {
+        sp_chance_bp: u32,
+    },
+    BeastVenom,
+    BeastParalyze,
 }
 
 impl DebuffKind {
@@ -96,6 +101,7 @@ impl DebuffKind {
                 | Self::Fear
                 | Self::AlienDream { .. }
                 | Self::Outrage
+                | Self::BeastParalyze
                 | Self::Sublimation {
                     blocks_action: true
                 }
@@ -157,6 +163,9 @@ impl DebuffKind {
             Self::DeepFreeze { .. } => StatusKind::Slow,
             Self::AlienDream { .. } => StatusKind::AlienDream,
             Self::Outrage => StatusKind::Taunt,
+            Self::ElationControl { .. } => StatusKind::Edict,
+            Self::BeastVenom => StatusKind::Weaken,
+            Self::BeastParalyze => StatusKind::Imprisoned,
         }
     }
 
@@ -1439,5 +1448,185 @@ impl Battle<'_> {
             Some(status.source),
             Some(target),
         );
+    }
+
+    pub(super) fn apply_elation_control(
+        &mut self,
+        source: usize,
+        target: usize,
+        sp_chance_bp: u32,
+    ) -> bool {
+        // Replace any existing ElationControl on target (single active instance).
+        let existing: Vec<_> = self.units[target]
+            .debuffs
+            .iter()
+            .filter_map(|status| match status.kind {
+                DebuffKind::ElationControl { sp_chance_bp } => Some((status.source, sp_chance_bp)),
+                _ => None,
+            })
+            .collect();
+        for (old_source, old_chance) in existing {
+            self.remove_debuff(
+                old_source,
+                target,
+                DebuffKind::ElationControl {
+                    sp_chance_bp: old_chance,
+                },
+            );
+        }
+        self.store_debuff(
+            source,
+            target,
+            DebuffKind::ElationControl { sp_chance_bp },
+            0,
+            None,
+        )
+    }
+
+    pub(super) fn has_elation_control(&self, target: usize) -> bool {
+        self.units[target]
+            .debuffs
+            .iter()
+            .any(|status| matches!(status.kind, DebuffKind::ElationControl { .. }))
+    }
+
+    pub(super) fn remove_elation_control(&mut self, target: usize) -> bool {
+        let matches: Vec<_> = self.units[target]
+            .debuffs
+            .iter()
+            .filter_map(|status| match status.kind {
+                DebuffKind::ElationControl { sp_chance_bp } => Some((status.source, sp_chance_bp)),
+                _ => None,
+            })
+            .collect();
+        if matches.is_empty() {
+            return false;
+        }
+        for (source, sp_chance_bp) in matches {
+            self.remove_debuff(source, target, DebuffKind::ElationControl { sp_chance_bp });
+        }
+        true
+    }
+
+    pub(super) fn clear_elation_control_from(&mut self, source: usize) {
+        let targets: Vec<_> = self.party_units().collect();
+        for target in targets {
+            let matches: Vec<_> = self.units[target]
+                .debuffs
+                .iter()
+                .filter_map(|status| match status.kind {
+                    DebuffKind::ElationControl { sp_chance_bp } if status.source == source => {
+                        Some(sp_chance_bp)
+                    }
+                    _ => None,
+                })
+                .collect();
+            for sp_chance_bp in matches {
+                self.remove_debuff(source, target, DebuffKind::ElationControl { sp_chance_bp });
+            }
+        }
+    }
+
+    pub(super) fn trigger_elation_control_on_basic(&mut self, actor: usize) {
+        let matches: Vec<_> = self.units[actor]
+            .debuffs
+            .iter()
+            .filter_map(|status| match status.kind {
+                DebuffKind::ElationControl { sp_chance_bp } => Some((status.source, sp_chance_bp)),
+                _ => None,
+            })
+            .collect();
+        for (source, sp_chance_bp) in matches {
+            if sp_chance_bp >= 10_000 || self.rng.below(10_000) < u64::from(sp_chance_bp) {
+                self.restore_skill_points(actor, 1);
+            }
+            self.remove_debuff(source, actor, DebuffKind::ElationControl { sp_chance_bp });
+        }
+    }
+
+    pub(super) fn apply_beast_venom(
+        &mut self,
+        source: usize,
+        target: usize,
+        fatigue_bp: u32,
+        turns: u32,
+    ) -> bool {
+        self.apply_debuff(source, target, DebuffKind::BeastVenom, fatigue_bp, turns)
+    }
+
+    pub(super) fn has_beast_venom(&self, target: usize) -> bool {
+        self.units[target]
+            .debuffs
+            .iter()
+            .any(|status| status.kind == DebuffKind::BeastVenom)
+    }
+
+    pub(super) fn remove_beast_venom(&mut self, target: usize) -> bool {
+        let sources: Vec<_> = self.units[target]
+            .debuffs
+            .iter()
+            .filter(|status| status.kind == DebuffKind::BeastVenom)
+            .map(|status| status.source)
+            .collect();
+        if sources.is_empty() {
+            return false;
+        }
+        for source in sources {
+            self.remove_debuff(source, target, DebuffKind::BeastVenom);
+        }
+        true
+    }
+
+    pub(super) fn clear_beast_venom_from(&mut self, source: usize, advance_action: bool) {
+        let targets: Vec<_> = self.party_units().collect();
+        for target in targets {
+            let has_from = self.units[target]
+                .debuffs
+                .iter()
+                .any(|status| status.kind == DebuffKind::BeastVenom && status.source == source);
+            if has_from {
+                self.remove_debuff(source, target, DebuffKind::BeastVenom);
+                if advance_action && self.units[target].hp > 0 {
+                    self.advance(target, 10_000);
+                }
+            }
+        }
+    }
+
+    pub(super) fn cleanse_beast_venom_on_elation(&mut self, actor: usize) {
+        if self.remove_beast_venom(actor) && self.units[actor].hp > 0 {
+            self.advance(actor, 10_000);
+        }
+    }
+
+    pub(super) fn apply_beast_paralyze(
+        &mut self,
+        source: usize,
+        target: usize,
+        turns: u32,
+    ) -> bool {
+        self.apply_debuff(source, target, DebuffKind::BeastParalyze, 0, turns)
+    }
+
+    pub(super) fn consume_beast_paralyze(&mut self, target: usize) -> bool {
+        let Some(source) = self.units[target]
+            .debuffs
+            .iter()
+            .find(|status| status.kind == DebuffKind::BeastParalyze)
+            .map(|status| status.source)
+        else {
+            return false;
+        };
+        self.remove_debuff(source, target, DebuffKind::BeastParalyze);
+        true
+    }
+
+    pub(super) fn is_ultimate_disabled_by_debuff(&self, actor: usize) -> bool {
+        self.units[actor].debuffs.iter().any(|status| {
+            matches!(
+                status.kind,
+                DebuffKind::BeastVenom | DebuffKind::BeastParalyze
+            )
+        })
     }
 }

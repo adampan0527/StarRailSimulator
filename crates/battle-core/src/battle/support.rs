@@ -315,7 +315,10 @@ impl Battle<'_> {
                 hp.saturating_add(bonus)
             });
         let scaled = percentage_of(total, self.max_hp_multiplier_bp(actor));
-        let siphon_bp = self.prana_siphon_reduction_bp(actor).min(9_000);
+        let siphon_bp = self
+            .prana_siphon_reduction_bp(actor)
+            .saturating_add(self.eater_dirty_hp_ratio_bp(actor))
+            .min(9_000);
         if siphon_bp > 0 {
             percentage_of(scaled, 10_000 - siphon_bp).max(1)
         } else {
@@ -665,7 +668,7 @@ impl Battle<'_> {
             .saturating_add(flat)
             .saturating_add(buffs.attack_flat);
         if actor < self.plan.ally_count {
-            return attack;
+            return attack.saturating_sub(self.eater_stolen_attack_from(actor));
         }
         let reduction = self
             .allies()

@@ -233,11 +233,18 @@ impl PreparedBattle {
                 });
             }
             let remaining_slots = 5_usize.saturating_sub(wave.len());
-            for (slot, (owner_id, summon_enemy_id, level)) in pending_summons
-                .into_iter()
-                .take(remaining_slots)
-                .enumerate()
+            let mut normal_slots_used = 0_usize;
+            for (slot, (owner_id, summon_enemy_id, level)) in
+                pending_summons.into_iter().enumerate()
             {
+                let is_death_split_clone =
+                    summon_enemy_id == "5023011" || summon_enemy_id == "5023012";
+                if !is_death_split_clone {
+                    if normal_slots_used >= remaining_slots {
+                        continue;
+                    }
+                    normal_slots_used += 1;
+                }
                 let summon_input = OfficialEnemy {
                     unit_id: format!("{owner_id}:summon:{}", slot + 1),
                     enemy_id: summon_enemy_id,

@@ -304,6 +304,7 @@ pub struct Battle<'a> {
     attack_index: u32,
     enemy_turn: Option<usize>,
     enemy_action: Option<usize>,
+    enemy_attacked_party_in_action: bool,
     dot_timing: DotTiming,
     pending_dot_batch: bool,
     resolving_dot_echoes: bool,
@@ -533,6 +534,7 @@ impl<'a> Battle<'a> {
             attack_index: 0,
             enemy_turn: None,
             enemy_action: None,
+            enemy_attacked_party_in_action: false,
             dot_timing: DotTiming::Other,
             pending_dot_batch: false,
             resolving_dot_echoes: false,
@@ -780,6 +782,9 @@ impl<'a> Battle<'a> {
         self.notify_ally_action_started(actor, target, ability);
         self.resolve_ability(actor, target, ability);
         self.gain_energy(actor, actor, ability.energy_milli);
+        if command.action == Action::Basic {
+            self.trigger_elation_control_on_basic(actor);
+        }
         if let Some(mechanics) = &mechanics {
             mechanics.after_action(self, actor, command.action, target);
         }
@@ -979,6 +984,9 @@ impl<'a> Battle<'a> {
             return Err(BattleError::IllegalTiming);
         }
         let ultimate_cost_milli = if action.is_ultimate() {
+            if self.is_ultimate_disabled_by_debuff(actor) {
+                return Err(BattleError::IllegalTiming);
+            }
             if self
                 .mechanics(actor)
                 .is_some_and(|rules| !rules.can_use_ultimate(self, actor))
@@ -1616,6 +1624,7 @@ impl<'a> Battle<'a> {
                     self.notify_ally_turn_opening(actor, false);
                     if self.thaw(actor)
                         || self.consume_strong_reverberation(actor)
+                        || self.consume_beast_paralyze(actor)
                         || self.process_ally_fear_turn_start(actor)
                         || self.process_ally_alien_dream_turn_start(actor)
                     {
