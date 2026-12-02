@@ -535,6 +535,7 @@ impl Battle<'_> {
         else {
             return;
         };
+        self.cleanse_beast_venom_on_elation(actor);
         let previous_action = self.action.replace(Action::ElationSkill);
         let previous_follow_up = self.resolving_follow_up;
         if rules.primary_attack_counts_as_follow_up(self, actor, Action::ElationSkill) {
