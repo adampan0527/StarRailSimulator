@@ -168,6 +168,8 @@ pub(super) struct EnemyRuntimeState {
     pub beacon_max_honor_layers: u8,
     pub beacon_in_skill04: bool,
     pub beacon_enhanced_dr_bp: u32,
+    pub serpent_retaliated_this_turn: Vec<usize>,
+    pub next_turn_delay_ratio_bp: Option<u32>,
 }
 
 impl EnemyRuntimeState {
@@ -315,6 +317,8 @@ pub(super) struct EnemySelectContext {
     pub any_enemy_deadlock: bool,
     pub any_rock_rebel_charging: bool,
     pub has_eater_devour_target: bool,
+    pub has_left_three_ally: bool,
+    pub has_right_three_ally: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -572,6 +576,37 @@ pub(super) enum EnemyPassiveKind {
     W5GuardianJustice {
         followup_multiplier_bp: u32,
         followup_sp_hit_milli: u32,
+    },
+    SunGriffinMark {
+        sp_cost_milli: u32,
+        sun_detonate_bp: u32,
+        mix_lose_hp_bp: u32,
+        entangle_chance_bp: u32,
+        entangle_turns: u32,
+        entangle_delay_bp: u16,
+        entangle_dot_bp: u16,
+    },
+    MoonUnicornMark {
+        sp_cost_milli: u32,
+        mix_lose_hp_bp: u32,
+        entangle_chance_bp: u32,
+        entangle_turns: u32,
+        entangle_delay_bp: u16,
+        entangle_dot_bp: u16,
+        moon_detonate_bp: u32,
+    },
+    LadyOfCrashingWaves {
+        hit_threshold: u8,
+        enhanced_threshold_reduction: u8,
+        virus_turns: u32,
+        virus_trigger_ratio_bp: u32,
+    },
+    GoldenBloodSerpent {
+        counter_multiplier_bp: u32,
+        counter_sp_hit_milli: u32,
+        corrosion_transfer_bp: u32,
+        corrosion_heal_bp: u32,
+        corrosion_strongth_bp: u32,
     },
 }
 
@@ -1394,6 +1429,83 @@ pub(super) enum EnemySkillAction {
         multiplier_bp: u32,
         sp_hit_milli: u32,
     },
+    FormationBlast {
+        element: Element,
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+        from_right: bool,
+    },
+    ClaymoreEnterCharge,
+    ClaymoreSharedBloodbath {
+        element: Element,
+        base_total_multiplier_bp: u32,
+        per_summon_multiplier_bp: u32,
+        max_sacrificed_summons: u8,
+        vuln_total_bp: u32,
+        vuln_turns: u32,
+        sp_hit_milli: u32,
+    },
+    SummonClaymoreSoldiers,
+    GriffinDawnSweep {
+        element: Element,
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+        summon_delays_bp: [u32; 4],
+    },
+    GriffinLockTarget,
+    GriffinPraiseAquila {
+        element: Element,
+        main_multiplier_bp: u32,
+        adjacent_multiplier_bp: u32,
+        sp_hit_milli: u32,
+    },
+    UnicornCrescentSweep {
+        element: Element,
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+    },
+    UnicornLockTargets,
+    UnicornFullMoon {
+        element: Element,
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+    },
+    MantaDefResDownAll {
+        element: Element,
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+        chance_bp: u32,
+        def_down_bp: u32,
+        all_res_down_bp: u32,
+        turns: u32,
+    },
+    MantaSeaGift {
+        threshold_reduction: u8,
+        transfer_ratio_bp: u32,
+        virus_turns: u32,
+        virus_trigger_ratio_bp: u32,
+    },
+    MantaWaveEmbrace {
+        element: Element,
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+        transfer_ratio_bp: u32,
+        virus_turns: u32,
+        virus_trigger_ratio_bp: u32,
+    },
+    SerpentCoiledCharge {
+        stacks: u8,
+        delay_ratio_bp: u32,
+    },
+    SerpentSinbloodVortex {
+        element: Element,
+        base_multiplier_bp: u32,
+        per_stack_multiplier_bp: u32,
+        sp_hit_milli: u32,
+        corrosion_transfer_bp: u32,
+        corrosion_heal_bp: u32,
+        corrosion_strongth_bp: u32,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1457,6 +1569,11 @@ pub(super) enum EliteAiKind {
     W5Snakeman,
     W4Claymore04,
     W5Guardian,
+    StrifeClaymore,
+    SunGriffin,
+    MoonUnicorn,
+    LadyOfCrashingWaves,
+    GoldenBloodSerpent,
 }
 
 #[derive(Clone, Debug)]
@@ -1665,6 +1782,8 @@ impl OfficialEnemyKit {
             beacon_max_honor_layers: 0,
             beacon_in_skill04: false,
             beacon_enhanced_dr_bp: 0,
+            serpent_retaliated_this_turn: Vec::new(),
+            next_turn_delay_ratio_bp: None,
         }
     }
 
@@ -3140,6 +3259,163 @@ fn select_elite_skill(
         },
         // 8032040 千星戍卫: always casts Skill01 何物从天而降？ (SkillP01 toggles 正义执行 and follows up with Skill02).
         EliteAiKind::W5Guardian => Some(0),
+        // 4013010 天谴先锋: 2 actions/turn. AIFlag 1: Skill01(or 02)->5; 5: Skill05(Summon)->2;
+        // 2: Skill02(or 01)->3; 3: if OneMore: Skill01(or 02) else Skill03(Charge, disables OneMore)->4;
+        // 4: Skill04(Shared Bloodbath, restores OneMore)->1.
+        EliteAiKind::StrifeClaymore => match state.ai_flag {
+            1 => {
+                state.ai_flag = 5;
+                Some(if ctx.has_left_three_ally { 0 } else { 1 })
+            }
+            5 => {
+                state.ai_flag = 2;
+                Some(4) // Skill05 快从坟墓中苏生
+            }
+            2 => {
+                state.ai_flag = 3;
+                Some(if ctx.has_right_three_ally { 1 } else { 0 })
+            }
+            3 => {
+                if ctx.has_more_actions {
+                    Some(if ctx.has_left_three_ally { 0 } else { 1 })
+                } else {
+                    state.ai_flag = 4;
+                    state.extra_action_enabled = false;
+                    Some(2) // Skill03 像威猛暴怒的雄狮
+                }
+            }
+            _ => {
+                state.ai_flag = 1;
+                Some(3) // Skill04 在滔滔血海中沉溺
+            }
+        },
+        // 4023010 正阳狮鹫: 2 actions/turn. AIFlag 1: Skill01->2; 2: Skill02(Summon+Sweep)->3;
+        // 3: Skill01->4; 4: Skill03(Lock+Charge, disables OneMore)->5; 5: Skill04(Praise Aquila, restores OneMore)->1.
+        EliteAiKind::SunGriffin => match state.ai_flag {
+            1 => {
+                state.ai_flag = 2;
+                Some(0) // Skill01 穿透黑暗
+            }
+            2 => {
+                state.ai_flag = 3;
+                Some(1) // Skill02 降示黎明
+            }
+            3 => {
+                state.ai_flag = 4;
+                Some(0) // Skill01 穿透黑暗
+            }
+            4 => {
+                state.ai_flag = 5;
+                state.extra_action_enabled = false;
+                Some(2) // Skill03 点亮未来
+            }
+            _ => {
+                state.ai_flag = 1;
+                Some(3) // Skill04 赞美艾格勒
+            }
+        },
+        // 4023020 月夜天马: 2 actions/turn. AIFlag 1: Skill01->2; 2: Skill03(Lock2+Charge, disables OneMore)->3;
+        // 3: Skill04(Sixfold Full Moon, restores OneMore)->4; 4: Skill01->5; 5: Skill02(Sweep)->1.
+        EliteAiKind::MoonUnicorn => match state.ai_flag {
+            1 => {
+                state.ai_flag = 2;
+                Some(0) // Skill01 创造月光
+            }
+            2 => {
+                state.ai_flag = 3;
+                state.extra_action_enabled = false;
+                Some(2) // Skill03 两倍上弦月
+            }
+            3 => {
+                state.ai_flag = 4;
+                Some(3) // Skill04 六倍满月
+            }
+            4 => {
+                state.ai_flag = 5;
+                Some(0) // Skill01 创造月光
+            }
+            _ => {
+                state.ai_flag = 1;
+                Some(1) // Skill02 三倍下弦月
+            }
+        },
+        // 4053010 波涛夫人: 2 actions/turn. AIFlag 1: Skill01->2; 2: Skill02->3;
+        // 3: (dark<5? Skill03: Skill01)->4; 4: (OneMore? Skill01: Skill04+disable OneMore->5);
+        // 5: (OneMore? Skill02: Skill05, stays 5 until BattleEvent 20020 or Break resets to 1).
+        EliteAiKind::LadyOfCrashingWaves => match state.ai_flag {
+            1 => {
+                state.ai_flag = 2;
+                Some(0) // Skill01 摆袖醉意袭人
+            }
+            2 => {
+                state.ai_flag = 3;
+                Some(1) // Skill02 蜜酿泼洒如星
+            }
+            3 => {
+                state.ai_flag = 4;
+                if ctx.living_dark_team_count < 5 {
+                    Some(2) // Skill03 高歌邀客入席
+                } else {
+                    Some(0) // Skill01 摆袖醉意袭人
+                }
+            }
+            4 => {
+                if ctx.has_more_actions {
+                    Some(0) // Skill01 摆袖醉意袭人
+                } else {
+                    state.ai_flag = 5;
+                    state.extra_action_enabled = false;
+                    Some(3) // Skill04 聆听海的礼赠
+                }
+            }
+            _ => {
+                if ctx.has_more_actions {
+                    Some(1) // Skill02 蜜酿泼洒如星
+                } else {
+                    state.ai_flag = 5;
+                    Some(4) // Skill05 波涛与你相拥
+                }
+            }
+        },
+        // 4063010 金血忆灵•翼蛇形: 2 actions/turn.
+        // 1: Skill02->2; 2: (OneMore? Skill01: Skill03 Charge->3); 3: Skill04->4;
+        // 4: Skill01->5; 5: (OneMore? Skill02: Skill03 Charge->6); 6: Skill04->1.
+        EliteAiKind::GoldenBloodSerpent => match state.ai_flag {
+            1 => {
+                state.ai_flag = 2;
+                Some(1) // Skill02 罪血呛吐
+            }
+            2 => {
+                if ctx.has_more_actions {
+                    Some(0) // Skill01 罪血鞭笞
+                } else {
+                    state.ai_flag = 3;
+                    state.extra_action_enabled = false;
+                    Some(2) // Skill03 威慑警戒
+                }
+            }
+            3 => {
+                state.ai_flag = 4;
+                Some(3) // Skill04 罪血涡旋
+            }
+            4 => {
+                state.ai_flag = 5;
+                Some(0) // Skill01 罪血鞭笞
+            }
+            5 => {
+                if ctx.has_more_actions {
+                    Some(1) // Skill02 罪血呛吐
+                } else {
+                    state.ai_flag = 6;
+                    state.extra_action_enabled = false;
+                    Some(2) // Skill03 威慑警戒
+                }
+            }
+            _ => {
+                state.ai_flag = 1;
+                Some(3) // Skill04 罪血涡旋
+            }
+        },
     }
 }
 
@@ -3200,6 +3476,8 @@ struct RawCombatStats {
 struct RawSkill {
     id: String,
     sp_hit_base: Option<f64>,
+    #[serde(default)]
+    delay_ratio: Option<f64>,
     params: Vec<f64>,
 }
 
@@ -3252,7 +3530,7 @@ fn catalog() -> Result<&'static EnemyCatalog, BattleError> {
 /// Xianzhou regular units + Batch 10 of 5 Jarilo-VI / Xianzhou Elites & IPC Performance Point team)
 /// whose AI state machines, skill multipliers, hit splits, passive hooks, and secondary effects
 /// have been verified against `ConfigAI`, `ConfigCharacter`, and `ConfigAbility`.
-const VERIFIED_OFFICIAL_ENEMIES: [&str; 105] = [
+const VERIFIED_OFFICIAL_ENEMIES: [&str; 110] = [
     "8001010", // 炎华造物
     "8001020", // 霜晶造物
     "1002040", // 银鬃近卫
@@ -3364,6 +3642,12 @@ const VERIFIED_OFFICIAL_ENEMIES: [&str; 105] = [
     "5023020", // 吞神子嗣
     "5033010", // 渊兽原体
     "8033020", // 「灯塔」
+    // Batch 15: Amphoreus Strife / Sky / Sea / Golden-Blood Elites
+    "4013010", // 天谴先锋
+    "4023010", // 正阳狮鹫
+    "4023020", // 月夜天马
+    "4053010", // 波涛夫人
+    "4063010", // 金血忆灵•翼蛇形
 ];
 
 pub fn supports_official_enemy(enemy_id: &str) -> bool {
@@ -8031,6 +8315,370 @@ fn build_verified_elite_kit(raw: &RawEnemy) -> Result<Option<EliteKitSpec>, Batt
                 skills,
             }))
         }
+        // 4013010 天谴先锋: 2 actions/turn, War Armor 6 layers (-10% DMG taken; break deals 15% Max HP Imaginary,
+        // 20% delay, +15% Max Energy to breaker; +3% Max HP Imaginary per hit while broken; restores at turn end).
+        // Skill01 从天帷斩向黎明 (left-3 formation blast 280% Imaginary, SP 10); Skill02 从黎明杀往天帷 (right-3 formation blast 280% Imaginary, SP 10);
+        // Skill03 像威猛暴怒的雄狮 (Charge, ends OneMorePerTurn, interrupted by Break);
+        // Skill04 在滔滔血海中沉溺 (Shared AoE Imaginary (1200% + 400%*sacrificed)/targets, SP 20, Vulnerability 120%/targets for 2t, sacrifices up to 2 summoned 4012010, restores OneMorePerTurn);
+        // Skill05 快从坟墓中苏生 (Summons up to 2x 4012010 天谴斗士 when <=3 enemies, 1 when 4).
+        "4013010" => {
+            let s1 = find_skill("401301001")?; // 从天帷斩向黎明 params=[2.8], spHit=10
+            let s2 = find_skill("401301002")?; // 从黎明杀往天帷 params=[2.8], spHit=10
+            let s3 = find_skill("401301003")?; // 像威猛暴怒的雄狮 params=[]
+            let s4 = find_skill("401301004")?; // 在滔滔血海中沉溺 params=[12, 1.2, 4, 2], spHit=20
+            let s5 = find_skill("401301005")?; // 快从坟墓中苏生 params=[]
+            let sp = find_skill("401301006")?; // 城邦守护者 params=[6, 0.2, 0.1, 0.03, 0.15, 0.15]
+            let max_layers = u8::try_from(param_turns(sp, 0)?).unwrap_or(6);
+            let skills = vec![
+                EnemySkillPlan {
+                    id: s1.id.clone(),
+                    action: EnemySkillAction::FormationBlast {
+                        element: Element::Imaginary,
+                        multiplier_bp: param_bp(s1, 0)?,
+                        sp_hit_milli: sp_milli(s1)?,
+                        from_right: false,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s2.id.clone(),
+                    action: EnemySkillAction::FormationBlast {
+                        element: Element::Imaginary,
+                        multiplier_bp: param_bp(s2, 0)?,
+                        sp_hit_milli: sp_milli(s2)?,
+                        from_right: true,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s3.id.clone(),
+                    action: EnemySkillAction::ClaymoreEnterCharge,
+                },
+                EnemySkillPlan {
+                    id: s4.id.clone(),
+                    action: EnemySkillAction::ClaymoreSharedBloodbath {
+                        element: Element::Imaginary,
+                        base_total_multiplier_bp: param_bp(s4, 0)?,
+                        per_summon_multiplier_bp: param_bp(s4, 2)?,
+                        max_sacrificed_summons: 2,
+                        vuln_total_bp: param_bp(s4, 1)?,
+                        vuln_turns: param_turns(s4, 3)?,
+                        sp_hit_milli: sp_milli(s4)?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s5.id.clone(),
+                    action: EnemySkillAction::SummonClaymoreSoldiers,
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::StrifeClaymore),
+                actions_per_turn: 2,
+                summon_specs: vec!["4012010".into(), "4012010".into()],
+                passive: EnemyPassiveKind::WarArmor {
+                    max_layers,
+                    dr_bp: param_bp(sp, 2)?,
+                    break_damage_max_hp_bp: param_bp(sp, 5)?,
+                    break_delay_bp: param_u16_bp(sp, 1)?,
+                    break_energy_ratio_bp: param_bp(sp, 4)?,
+                    post_break_damage_max_hp_bp: param_bp(sp, 3)?,
+                    scholar_death_buff: None,
+                    choir_halo_bonus_layers: 0,
+                },
+                skills,
+            }))
+        }
+        // 4023010 正阳狮鹫: 2 actions/turn, initialDelayRatio 0.5.
+        // Skill01 穿透黑暗 (300% Fire Single, SP 5);
+        // Skill02 降示黎明 (kills own summons, summons up to 4x 4022010 流星铁鹰 with delays 0.5/0.8/1.1/1.5, sweeps up to 3 leftmost allies 260% Fire SP 10 + Sun Mark);
+        // Skill03 点亮未来 (locks 1 random Sun-marked ally or random ally, Charge, ends OneMorePerTurn);
+        // Skill04 赞美艾格勒 (4-hit 25%x4 Blast 400%/300% Fire SP 20 on locked target + Sun Mark, restores OneMorePerTurn).
+        // Passive: Sun Mark (2 stacks -> -40 Energy + 150% Fire; Sun+Moon -> 25% Max HP True DMG + -40 Energy + 120% Entangle 1t 40% delay 100% Quantum; dispelled on enemy kill).
+        "4023010" => {
+            let s1 = find_skill("402301001")?; // 穿透黑暗 params=[3], spHit=5
+            let s2 = find_skill("402301002")?; // 降示黎明 params=[2.6, 0.5, 0.8, 1.1, 1.5], spHit=10
+            let s3 = find_skill("402301003")?; // 点亮未来 params=[]
+            let s4 = find_skill("402301004")?; // 赞美艾格勒 params=[4, 3], spHit=20
+            let p1 = find_skill("402301005")?; // PassiveSkill01 params=[40, 1.5, 0.25]
+            let p2 = find_skill("402301006")?; // PassiveSkill02 params=[1.2, 1, 0.4, 1, 1.5]
+            let skills = vec![
+                EnemySkillPlan {
+                    id: s1.id.clone(),
+                    action: EnemySkillAction::SingleAttack {
+                        element: Element::Fire,
+                        multiplier_bp: param_bp(s1, 0)?,
+                        sp_hit_milli: sp_milli(s1)?,
+                        on_hit: None,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s2.id.clone(),
+                    action: EnemySkillAction::GriffinDawnSweep {
+                        element: Element::Fire,
+                        multiplier_bp: param_bp(s2, 0)?,
+                        sp_hit_milli: sp_milli(s2)?,
+                        summon_delays_bp: [
+                            param_bp(s2, 1)?,
+                            param_bp(s2, 2)?,
+                            param_bp(s2, 3)?,
+                            param_bp(s2, 4)?,
+                        ],
+                    },
+                },
+                EnemySkillPlan {
+                    id: s3.id.clone(),
+                    action: EnemySkillAction::GriffinLockTarget,
+                },
+                EnemySkillPlan {
+                    id: s4.id.clone(),
+                    action: EnemySkillAction::GriffinPraiseAquila {
+                        element: Element::Fire,
+                        main_multiplier_bp: param_bp(s4, 0)?,
+                        adjacent_multiplier_bp: param_bp(s4, 1)?,
+                        sp_hit_milli: sp_milli(s4)?,
+                    },
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::SunGriffin),
+                actions_per_turn: 2,
+                summon_specs: vec![
+                    "4022010".into(),
+                    "4022010".into(),
+                    "4022010".into(),
+                    "4022010".into(),
+                ],
+                passive: EnemyPassiveKind::SunGriffinMark {
+                    sp_cost_milli: param_turns(p1, 0)? * 1_000,
+                    sun_detonate_bp: param_bp(p1, 1)?,
+                    mix_lose_hp_bp: param_bp(p1, 2)?,
+                    entangle_chance_bp: param_bp(p2, 0)?,
+                    entangle_turns: param_turns(p2, 1)?,
+                    entangle_delay_bp: param_u16_bp(p2, 2)?,
+                    entangle_dot_bp: param_u16_bp(p2, 3)?,
+                },
+                skills,
+            }))
+        }
+        // 4023020 月夜天马: 2 actions/turn.
+        // Skill01 创造月光 (300% Quantum Single, SP 5);
+        // Skill02 三倍下弦月 (sweeps up to 3 rightmost allies 260% Quantum SP 10 + Moon Mark);
+        // Skill03 两倍上弦月 (locks up to 2 allies prioritizing Moon-marked, Charge, ends OneMorePerTurn);
+        // Skill04 六倍满月 (450% Quantum split across 6 hits on locked targets: 3x 1/3 each for 2 targets, 6x 1/6 for 1 target, SP 20 + Moon Mark, restores OneMorePerTurn).
+        // Passive: Moon Mark (2 stacks -> 150% Quantum + 120% Entangle 1t 40% delay 100% Quantum; Sun+Moon -> Mixed detonation; dispelled when marked ally casts Ultimate).
+        "4023020" => {
+            let s1 = find_skill("402302001")?; // 创造月光 params=[3], spHit=5
+            let s2 = find_skill("402302002")?; // 三倍下弦月 params=[2.6], spHit=10
+            let s3 = find_skill("402302003")?; // 两倍上弦月 params=[]
+            let s4 = find_skill("402302004")?; // 六倍满月 params=[4.5], spHit=20
+            let p1 = find_skill("402302005")?; // PassiveSkill01 params=[40, 1.5, 0.25]
+            let p2 = find_skill("402302006")?; // PassiveSkill02 params=[1.2, 1, 0.4, 1, 1.5]
+            let skills = vec![
+                EnemySkillPlan {
+                    id: s1.id.clone(),
+                    action: EnemySkillAction::SingleAttack {
+                        element: Element::Quantum,
+                        multiplier_bp: param_bp(s1, 0)?,
+                        sp_hit_milli: sp_milli(s1)?,
+                        on_hit: None,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s2.id.clone(),
+                    action: EnemySkillAction::UnicornCrescentSweep {
+                        element: Element::Quantum,
+                        multiplier_bp: param_bp(s2, 0)?,
+                        sp_hit_milli: sp_milli(s2)?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s3.id.clone(),
+                    action: EnemySkillAction::UnicornLockTargets,
+                },
+                EnemySkillPlan {
+                    id: s4.id.clone(),
+                    action: EnemySkillAction::UnicornFullMoon {
+                        element: Element::Quantum,
+                        multiplier_bp: param_bp(s4, 0)?,
+                        sp_hit_milli: sp_milli(s4)?,
+                    },
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::MoonUnicorn),
+                actions_per_turn: 2,
+                summon_specs: Vec::new(),
+                passive: EnemyPassiveKind::MoonUnicornMark {
+                    sp_cost_milli: param_turns(p1, 0)? * 1_000,
+                    mix_lose_hp_bp: param_bp(p1, 2)?,
+                    entangle_chance_bp: param_bp(p2, 0)?,
+                    entangle_turns: param_turns(p2, 1)?,
+                    entangle_delay_bp: param_u16_bp(p2, 2)?,
+                    entangle_dot_bp: param_u16_bp(p2, 3)?,
+                    moon_detonate_bp: param_bp(p2, 4)?,
+                },
+                skills,
+            }))
+        }
+        // 4053010 波涛夫人: 2 actions/turn.
+        // Skill01 摆袖醉意袭人 (Blast 250%/150% Ice, SP 10/10);
+        // Skill02 蜜酿泼洒如星 (AoE 200% Ice, SP 10, 100% DEF -15% & All-RES -15% for 2t);
+        // Skill03 高歌邀客入席 (Summons up to 2x 4052010 浪花侍女 with 0.25 delay);
+        // Skill04 聆听海的礼赠 (Charge + BattleEvent 20020 countdown: reduces Wave Berth hit threshold by 1 and converts 70% of direct DMG taken by Wave Berth enemies into 2-turn Intoxication DoT);
+        // Skill05 波涛与你相拥 (AoE 250% Ice, SP 10, converts 50% of DMG dealt into 2-turn Intoxication DoT on allies, cleansed at full HP).
+        // Passive01 请泊舟暂歇: after 5 hits (4 during Skill04), advances action 100%.
+        "4053010" => {
+            let s1 = find_skill("405301001")?; // 摆袖醉意袭人 params=[2.5, 1.5], spHit=10
+            let s2 = find_skill("405301002")?; // 蜜酿泼洒如星 params=[2, 1, 0.15, 2, 0.15], spHit=10
+            let s3 = find_skill("405301003")?; // 高歌邀客入席 params=[0.25]
+            let s4 = find_skill("405301004")?; // 聆听海的礼赠 params=[1, 0.7]
+            let s5 = find_skill("405301005")?; // 波涛与你相拥 params=[2.5, 0.5], spHit=10
+            let p1 = find_skill("405301006")?; // 请泊舟暂歇 params=[5]
+            let p2 = find_skill("405301007")?; // PassiveSkill02 params=[2, 0.5]
+            let s1_sp = sp_milli(s1)?;
+            let summon_delay_bp = param_bp(s3, 0)?;
+            let threshold_reduction = u8::try_from(param_turns(s4, 0)?).unwrap_or(1);
+            let hit_threshold = u8::try_from(param_turns(p1, 0)?).unwrap_or(5);
+            let virus_turns = param_turns(p2, 0)?;
+            let virus_trigger_ratio_bp = param_bp(p2, 1)?;
+            let skills = vec![
+                EnemySkillPlan {
+                    id: s1.id.clone(),
+                    action: EnemySkillAction::BlastAttack {
+                        element: Element::Ice,
+                        main_multiplier_bp: param_bp(s1, 0)?,
+                        adjacent_multiplier_bp: param_bp(s1, 1)?,
+                        sp_hit_milli: s1_sp,
+                        adjacent_sp_hit_milli: s1_sp,
+                        on_hit: None,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s2.id.clone(),
+                    action: EnemySkillAction::MantaDefResDownAll {
+                        element: Element::Ice,
+                        multiplier_bp: param_bp(s2, 0)?,
+                        sp_hit_milli: sp_milli(s2)?,
+                        chance_bp: param_bp(s2, 1)?,
+                        def_down_bp: param_bp(s2, 2)?,
+                        all_res_down_bp: param_bp(s2, 4)?,
+                        turns: param_turns(s2, 3)?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s3.id.clone(),
+                    action: EnemySkillAction::SummonAllies {
+                        count: 2,
+                        grant_extra_action: false,
+                        inherit_current_hp: false,
+                        delay_ratios_bp: [summon_delay_bp, summon_delay_bp],
+                    },
+                },
+                EnemySkillPlan {
+                    id: s4.id.clone(),
+                    action: EnemySkillAction::MantaSeaGift {
+                        threshold_reduction,
+                        transfer_ratio_bp: param_bp(s4, 1)?,
+                        virus_turns,
+                        virus_trigger_ratio_bp,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s5.id.clone(),
+                    action: EnemySkillAction::MantaWaveEmbrace {
+                        element: Element::Ice,
+                        multiplier_bp: param_bp(s5, 0)?,
+                        sp_hit_milli: sp_milli(s5)?,
+                        transfer_ratio_bp: param_bp(s5, 1)?,
+                        virus_turns,
+                        virus_trigger_ratio_bp,
+                    },
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::LadyOfCrashingWaves),
+                actions_per_turn: 2,
+                summon_specs: vec!["4052010".into(), "4052010".into()],
+                passive: EnemyPassiveKind::LadyOfCrashingWaves {
+                    hit_threshold,
+                    enhanced_threshold_reduction: threshold_reduction,
+                    virus_turns,
+                    virus_trigger_ratio_bp,
+                },
+                skills,
+            }))
+        }
+        // 4063010 金血忆灵•翼蛇形: 2 actions/turn.
+        // Skill01 罪血鞭笞 (350% Imaginary Single, SP 10);
+        // Skill02 罪血呛吐 (Blast 300%/250% Imaginary, SP 10/10);
+        // Skill03 威慑警戒 (Charge 5 stacks, delayRatio 1.5, disables OneMorePerTurn; each unique ally attack per turn triggers Skill05 扭矩反打 AoE 150% Imaginary SP 5 + Corrosion and consumes 1 stack; 0 stacks or Break ends Charge);
+        // Skill04 罪血涡旋 (7-hit [10%x6 + 40%] AoE Imaginary (350% + 200%*stacks), SP 10 + Corrosion, ends Charge & restores OneMorePerTurn).
+        "4063010" => {
+            let s1 = find_skill("406301001")?; // 罪血鞭笞 params=[3.5], spHit=10
+            let s2 = find_skill("406301002")?; // 罪血呛吐 params=[3, 2.5], spHit=10
+            let s3 = find_skill("406301003")?; // 威慑警戒 params=[5], delayRatio=1.5
+            let s4 = find_skill("406301004")?; // 罪血涡旋 params=[3.5, 0.5, 0.2, 0.5, 2], spHit=10
+            let s5 = find_skill("406301005")?; // 扭矩反打 params=[1.5, 0.5, 0.2, 0.5], spHit=5
+            let s2_sp = sp_milli(s2)?;
+            let charge_stacks = u8::try_from(param_turns(s3, 0)?).unwrap_or(5);
+            let charge_delay_bp = scaled_u32(
+                s3.delay_ratio.unwrap_or(1.5) * 10_000.0,
+                "delay_ratio",
+                &raw.id,
+            )?;
+            let skills = vec![
+                EnemySkillPlan {
+                    id: s1.id.clone(),
+                    action: EnemySkillAction::SingleAttack {
+                        element: Element::Imaginary,
+                        multiplier_bp: param_bp(s1, 0)?,
+                        sp_hit_milli: sp_milli(s1)?,
+                        on_hit: None,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s2.id.clone(),
+                    action: EnemySkillAction::BlastAttack {
+                        element: Element::Imaginary,
+                        main_multiplier_bp: param_bp(s2, 0)?,
+                        adjacent_multiplier_bp: param_bp(s2, 1)?,
+                        sp_hit_milli: s2_sp,
+                        adjacent_sp_hit_milli: s2_sp,
+                        on_hit: None,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s3.id.clone(),
+                    action: EnemySkillAction::SerpentCoiledCharge {
+                        stacks: charge_stacks,
+                        delay_ratio_bp: charge_delay_bp,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s4.id.clone(),
+                    action: EnemySkillAction::SerpentSinbloodVortex {
+                        element: Element::Imaginary,
+                        base_multiplier_bp: param_bp(s4, 0)?,
+                        per_stack_multiplier_bp: param_bp(s4, 4)?,
+                        sp_hit_milli: sp_milli(s4)?,
+                        corrosion_transfer_bp: param_bp(s4, 1)?,
+                        corrosion_heal_bp: param_bp(s4, 2)?,
+                        corrosion_strongth_bp: param_bp(s4, 3)?,
+                    },
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::GoldenBloodSerpent),
+                actions_per_turn: 2,
+                summon_specs: Vec::new(),
+                passive: EnemyPassiveKind::GoldenBloodSerpent {
+                    counter_multiplier_bp: param_bp(s5, 0)?,
+                    counter_sp_hit_milli: sp_milli(s5)?,
+                    corrosion_transfer_bp: param_bp(s5, 1)?,
+                    corrosion_heal_bp: param_bp(s5, 2)?,
+                    corrosion_strongth_bp: param_bp(s5, 3)?,
+                },
+                skills,
+            }))
+        }
         _ => Ok(None),
     }
 }
@@ -8374,6 +9022,8 @@ mod tests {
             any_enemy_deadlock: false,
             any_rock_rebel_charging: false,
             has_eater_devour_target: false,
+            has_left_three_ally: true,
+            has_right_three_ally: true,
         };
         let mut rng = Rng::new(1);
         let mut state = kit.init_runtime_state();
@@ -8432,6 +9082,8 @@ mod tests {
             any_enemy_deadlock: false,
             any_rock_rebel_charging: false,
             has_eater_devour_target: false,
+            has_left_three_ally: true,
+            has_right_three_ally: true,
         };
         let mut rng = Rng::new(1);
         let mut state = kit.init_runtime_state();
