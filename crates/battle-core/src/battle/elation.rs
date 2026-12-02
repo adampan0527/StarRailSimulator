@@ -600,6 +600,7 @@ impl Battle<'_> {
             }
         };
         self.emit(event, actor, None);
+        self.on_enemy_aha_instant_start();
         if let Some(aha) = &mut self.aha {
             aha.instant_damage = Some(ElationDamageTotal {
                 actor: None,

@@ -1953,6 +1953,12 @@ impl Battle<'_> {
         let any_enemy_deadlock = self.enemies().any(|unit| {
             self.units[unit].hp > 0 && self.units[unit].enemy_state.deadlock_target.is_some()
         });
+        let any_rock_rebel_charging = self.enemies().any(|unit| {
+            unit != actor
+                && self.units[unit].hp > 0
+                && self.is_official_enemy_id(unit, "5013010")
+                && self.units[unit].enemy_state.enhanced_state
+        });
         if kit.passive == EnemyPassiveKind::DotChargeMonitor
             && self.units[actor].enemy_state.enhanced_state
             && !any_ally_has_dot
@@ -1984,6 +1990,7 @@ impl Battle<'_> {
                 has_harpy_fast_action_target,
                 any_ally_corroded,
                 any_enemy_deadlock,
+                any_rock_rebel_charging,
             },
             &mut self.rng,
         ) else {
@@ -5265,6 +5272,289 @@ impl Battle<'_> {
                 self.resolve_follow_ups();
                 EnemyTurnFlow::Continue
             }
+            EnemySkillAction::RockRebelSweep {
+                from_right,
+                element,
+                multiplier_bp,
+                sp_hit_milli,
+            } => {
+                self.resolve_rock_rebel_sweep(
+                    actor,
+                    from_right,
+                    element,
+                    multiplier_bp,
+                    sp_hit_milli,
+                );
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::RockRebelCharge => {
+                self.notify_active_ability(actor);
+                let state = &mut self.units[actor].enemy_state;
+                state.enhanced_state = true;
+                state.extra_action_enabled = false;
+                self.emit(
+                    EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                    Some(actor),
+                    Some(actor),
+                );
+                self.finish_enemy_action();
+                self.resolve_follow_ups();
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::RockRebelFinale {
+                element,
+                multiplier_bp,
+                sp_hit_milli,
+            } => {
+                let was_charging =
+                    std::mem::replace(&mut self.units[actor].enemy_state.enhanced_state, false);
+                self.units[actor].enemy_state.extra_action_enabled = true;
+                if was_charging {
+                    self.emit(
+                        EventKind::StatusExpired(StatusKind::EnemyEnhanced),
+                        Some(actor),
+                        Some(actor),
+                    );
+                }
+                let targets: Vec<_> = self
+                    .party_units()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .map(|unit| (unit, multiplier_bp, sp_hit_milli))
+                    .collect();
+                if let Some(&(primary, _, _)) = targets.first() {
+                    self.resolve_official_enemy_multi_hit(actor, primary, &targets, element, None);
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::RockRebelHypeUp {
+                speed_ratio_bp,
+                speed_turns,
+                friendly_fire_max_hp_bp,
+                friendly_fire_toughness,
+                stun_chance_bp,
+                stun_max_targets,
+                stun_turns,
+                punchline_gain,
+            } => {
+                self.notify_active_ability(actor);
+                let elation = std::mem::replace(&mut self.units[actor].enemy_state.aux_flag, false);
+                let teammates: Vec<_> = self
+                    .enemies()
+                    .filter(|&unit| unit != actor && self.units[unit].hp > 0)
+                    .collect();
+                if elation {
+                    for &mate in &teammates {
+                        if self.units[mate].hp == 0 {
+                            continue;
+                        }
+                        self.begin_attack();
+                        self.emit(EventKind::EnemyAttack, Some(actor), Some(mate));
+                        self.enemy_action = Some(actor);
+                        self.strike(
+                            actor,
+                            mate,
+                            DamageKind::Direct,
+                            Hit {
+                                element: Element::Imaginary,
+                                multiplier_bp: friendly_fire_max_hp_bp,
+                                toughness: friendly_fire_toughness,
+                                origin: None,
+                                scale: DamageScale::MaxHp,
+                            },
+                        );
+                        self.finish_enemy_action();
+                    }
+                    let mut eligible: Vec<_> = teammates
+                        .into_iter()
+                        .filter(|&unit| {
+                            self.units[unit].hp > 0
+                                && matches!(
+                                    &self.plan.units[unit].kit,
+                                    Kit::OfficialEnemy(other) if other.rank_tier <= 3
+                                )
+                        })
+                        .collect();
+                    // Fisher-Yates shuffle matching ParamEntityList.Shuffle
+                    for idx in (1..eligible.len()).rev() {
+                        let swap = self.rng.below((idx + 1) as u64) as usize;
+                        eligible.swap(idx, swap);
+                    }
+                    let mut stunned = 0_usize;
+                    for mate in eligible {
+                        if stunned >= stun_max_targets {
+                            break;
+                        }
+                        if self.roll_status(actor, mate, stun_chance_bp, true)
+                            && self.apply_debuff(
+                                actor,
+                                mate,
+                                DebuffKind::StrongReverberation,
+                                0,
+                                stun_turns,
+                            )
+                        {
+                            self.units[mate].enemy_state.rock_rebel_dizzy_caster = Some(actor);
+                            stunned += 1;
+                        }
+                    }
+                    self.grant_punchline_from_enemy(actor, punchline_gain);
+                } else {
+                    for mate in teammates {
+                        let expires_after_turn =
+                            self.units[mate].normal_turns.saturating_add(speed_turns);
+                        self.units[mate].enemy_state.dispellable_buffs.push(
+                            EnemyBuffKind::RockRebelSpeed {
+                                speed_ratio_bp,
+                                expires_after_turn,
+                            },
+                        );
+                        self.emit(
+                            EventKind::StatusApplied(StatusKind::SpeedUp),
+                            Some(actor),
+                            Some(mate),
+                        );
+                    }
+                    self.finish_enemy_action();
+                }
+                self.resolve_follow_ups();
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::PeacockSweepColor {
+                element,
+                multiplier_bp,
+                sp_hit_milli,
+            } => {
+                if let Some(target) = self.select_official_enemy_target(actor) {
+                    self.resolve_official_enemy_single_hit(
+                        actor,
+                        target,
+                        element,
+                        multiplier_bp,
+                        sp_hit_milli,
+                        None,
+                    );
+                    if let Some(pigment) = self.units[actor].enemy_state.peacock_pigments.pop() {
+                        self.resolve_peacock_color_followup(actor, &[target], pigment);
+                    }
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::PeacockWaveColor {
+                element,
+                multiplier_bp,
+                sp_hit_milli,
+            } => {
+                let targets: Vec<_> = self
+                    .party_units()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .map(|unit| (unit, multiplier_bp, sp_hit_milli))
+                    .collect();
+                let target_ids: Vec<_> = targets.iter().map(|&(unit, _, _)| unit).collect();
+                if let Some(&(primary, _, _)) = targets.first() {
+                    self.resolve_official_enemy_multi_hit(actor, primary, &targets, element, None);
+                    if let Some(pigment) = self.units[actor].enemy_state.peacock_pigments.pop() {
+                        self.resolve_peacock_color_followup(actor, &target_ids, pigment);
+                    }
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::PeacockOverflowColor {
+                element,
+                multiplier_bp,
+                sp_hit_milli,
+            } => {
+                let targets: Vec<_> = self
+                    .party_units()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .map(|unit| (unit, multiplier_bp, sp_hit_milli))
+                    .collect();
+                let target_ids: Vec<_> = targets.iter().map(|&(unit, _, _)| unit).collect();
+                if let Some(&(primary, _, _)) = targets.first() {
+                    self.resolve_official_enemy_multi_hit(actor, primary, &targets, element, None);
+                    while let Some(pigment) = self.units[actor].enemy_state.peacock_pigments.pop() {
+                        self.resolve_peacock_color_followup(actor, &target_ids, pigment);
+                    }
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::SplitBlastFiveAttack {
+                element,
+                splits_bp,
+                main_multiplier_bp,
+                adjacent_multiplier_bp,
+                sp_hit_milli,
+                adjacent_sp_hit_milli,
+            } => {
+                if let Some(primary) = self.select_official_enemy_target(actor) {
+                    let targets = self.blast_enemy_targets(
+                        primary,
+                        main_multiplier_bp,
+                        adjacent_multiplier_bp,
+                        sp_hit_milli,
+                        adjacent_sp_hit_milli,
+                    );
+                    self.resolve_official_enemy_split_blast(
+                        actor, primary, &targets, element, &splits_bp,
+                    );
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::DawnRangerShield => {
+                self.notify_active_ability(actor);
+                let state = &mut self.units[actor].enemy_state;
+                state.enhanced_state = true;
+                state.toughness_locked = true;
+                state.control_immune = true;
+                state.extra_action_enabled = false;
+                state.aux_counter = 0;
+                self.emit(
+                    EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                    Some(actor),
+                    Some(actor),
+                );
+                self.finish_enemy_action();
+                self.resolve_follow_ups();
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::DawnRangerRetreat {
+                own_element,
+                vuln_bp,
+                res_down_bp,
+                turns,
+            } => {
+                self.notify_active_ability(actor);
+                let normal_turns = self.units[actor].normal_turns;
+                let expires_after_turn = normal_turns.saturating_add(turns);
+                let was_shielded = {
+                    let state = &mut self.units[actor].enemy_state;
+                    let had = std::mem::replace(&mut state.enhanced_state, false);
+                    state.toughness_locked = false;
+                    state.control_immune = false;
+                    state.extra_action_enabled = true;
+                    state.aux_counter = 0;
+                    state.temp_vulnerability_bp = vuln_bp;
+                    state.temp_vulnerability_expires_after_turn = expires_after_turn;
+                    state.temp_element_res_delta_bp = [0; Element::COUNT];
+                    state.temp_element_res_delta_bp[own_element.index()] = -res_down_bp;
+                    state.temp_element_res_expires_after_turn = expires_after_turn;
+                    had
+                };
+                if was_shielded {
+                    self.emit(
+                        EventKind::StatusExpired(StatusKind::EnemyEnhanced),
+                        Some(actor),
+                        Some(actor),
+                    );
+                }
+                self.emit(
+                    EventKind::StatusApplied(StatusKind::Vulnerability),
+                    Some(actor),
+                    Some(actor),
+                );
+                self.finish_enemy_action();
+                self.resolve_follow_ups();
+                EnemyTurnFlow::Continue
+            }
         };
         if kit.passive == EnemyPassiveKind::HarpySwiftMonitor {
             let harpies: Vec<_> = self
@@ -5483,6 +5773,9 @@ impl Battle<'_> {
             }
             | EnemyBuffKind::MaskFocusAttack {
                 expires_after_turn, ..
+            }
+            | EnemyBuffKind::RockRebelSpeed {
+                expires_after_turn, ..
             } => expires_after_turn > turns,
             EnemyBuffKind::Rebirth
             | EnemyBuffKind::RebirthAccelerate { .. }
@@ -5492,6 +5785,25 @@ impl Battle<'_> {
         });
         if state.dispellable_buffs.len() < before_len {
             expired = true;
+        }
+        let mut vuln_expired = false;
+        if state.temp_vulnerability_bp > 0 && state.temp_vulnerability_expires_after_turn <= turns {
+            state.temp_vulnerability_bp = 0;
+            state.temp_vulnerability_expires_after_turn = 0;
+            vuln_expired = true;
+        }
+        if state.temp_element_res_expires_after_turn > 0
+            && state.temp_element_res_expires_after_turn <= turns
+        {
+            state.temp_element_res_delta_bp = [0; Element::COUNT];
+            state.temp_element_res_expires_after_turn = 0;
+        }
+        if vuln_expired {
+            self.emit(
+                EventKind::StatusExpired(StatusKind::Vulnerability),
+                Some(actor),
+                Some(actor),
+            );
         }
         let passive = match &self.plan.units[actor].kit {
             Kit::OfficialEnemy(kit) => kit.passive,
@@ -5688,6 +6000,37 @@ impl Battle<'_> {
     }
 
     pub(super) fn on_official_enemy_turn_start(&mut self, actor: usize) {
+        if let Some(caster) = self.units[actor].enemy_state.rock_rebel_dizzy_caster.take()
+            && self.units[caster].hp > 0
+            && !self.units[caster].enemy_state.enhanced_state
+            && self.units[caster].toughness > 0
+            && !self.is_crowd_controlled(caster)
+        {
+            let sweep = match &self.plan.units[caster].kit {
+                Kit::OfficialEnemy(kit) => {
+                    kit.skills.first().and_then(|skill| match skill.action {
+                        EnemySkillAction::RockRebelSweep {
+                            element,
+                            multiplier_bp,
+                            sp_hit_milli,
+                            ..
+                        } => Some((element, multiplier_bp, sp_hit_milli)),
+                        _ => None,
+                    })
+                }
+                _ => None,
+            };
+            if let Some((element, multiplier_bp, sp_hit_milli)) = sweep {
+                let from_right = self.rng.below(2) == 1;
+                self.resolve_rock_rebel_sweep(
+                    caster,
+                    from_right,
+                    element,
+                    multiplier_bp,
+                    sp_hit_milli,
+                );
+            }
+        }
         let is_magical = matches!(
             &self.plan.units[actor].kit,
             Kit::OfficialEnemy(kit) if matches!(kit.passive, EnemyPassiveKind::MagicalTroupeWeather { .. })
@@ -5706,6 +6049,29 @@ impl Battle<'_> {
     }
 
     pub(super) fn on_official_enemy_turn_end(&mut self, actor: usize) {
+        let is_peacock = matches!(
+            &self.plan.units[actor].kit,
+            Kit::OfficialEnemy(kit) if matches!(kit.passive, EnemyPassiveKind::PalettePeacock { .. })
+        );
+        if is_peacock
+            && self.units[actor].hp > 0
+            && self.units[actor].toughness > 0
+            && self.units[actor].enemy_state.peacock_colorful
+            && self.units[actor].enemy_state.peacock_pigments.is_empty()
+        {
+            // MMonster_W5_Peacock_00_SkillP01_Colorful: OnPhase2 -> if CurrentColorSlotIndex == 0, exit Colorful -> Colorless.
+            let state = &mut self.units[actor].enemy_state;
+            state.peacock_colorful = false;
+            state.min_toughness_one = true;
+            state.extra_action_enabled = false;
+            state.dynamic_weaknesses = [false; Element::COUNT];
+            state.dynamic_res_delta_bp = [0; Element::COUNT];
+            self.emit(
+                EventKind::StatusExpired(StatusKind::EnemyEnhanced),
+                Some(actor),
+                Some(actor),
+            );
+        }
         let is_civilian_mech = matches!(
             &self.plan.units[actor].kit,
             Kit::OfficialEnemy(kit)
@@ -5727,6 +6093,137 @@ impl Battle<'_> {
                 Some(actor),
                 Some(actor),
             );
+        }
+    }
+
+    pub(super) fn on_enemy_aha_instant_start(&mut self) {
+        let enemies: Vec<_> = self.enemies().collect();
+        for enemy in enemies {
+            if self.units[enemy].hp == 0 {
+                continue;
+            }
+            let spec = match &self.plan.units[enemy].kit {
+                Kit::OfficialEnemy(kit) => match kit.passive {
+                    EnemyPassiveKind::RockRebelElation {
+                        charge_punchline,
+                        charge_vuln_bp,
+                        charge_vuln_turns,
+                    } => Some((charge_punchline, charge_vuln_bp, charge_vuln_turns)),
+                    _ => None,
+                },
+                _ => None,
+            };
+            let Some((charge_punchline, charge_vuln_bp, charge_vuln_turns)) = spec else {
+                continue;
+            };
+            // MModifier_Monster_W4_Claymore_02_Status: OnListenElationTimeStart -> gain 狂奏 (Elation).
+            self.units[enemy].enemy_state.aux_flag = true;
+            // MModifier_Monster_W4_Claymore_02_Skill03_Aim: OnListenElationTimeStart -> cancel charge,
+            // grant 10 Punchline, apply +40% Vulnerability for 2 turns, restore OneMorePerTurn & AIFlag = 2.
+            if self.units[enemy].enemy_state.enhanced_state {
+                let expires_after_turn = self.units[enemy]
+                    .normal_turns
+                    .saturating_add(charge_vuln_turns);
+                let state = &mut self.units[enemy].enemy_state;
+                state.enhanced_state = false;
+                state.ai_flag = 2;
+                state.extra_action_enabled = true;
+                state.temp_vulnerability_bp = charge_vuln_bp;
+                state.temp_vulnerability_expires_after_turn = expires_after_turn;
+                self.emit(
+                    EventKind::StatusExpired(StatusKind::EnemyEnhanced),
+                    Some(enemy),
+                    Some(enemy),
+                );
+                self.emit(
+                    EventKind::StatusApplied(StatusKind::Vulnerability),
+                    Some(enemy),
+                    Some(enemy),
+                );
+                self.grant_punchline_from_enemy(enemy, charge_punchline);
+            }
+        }
+    }
+
+    fn resolve_rock_rebel_sweep(
+        &mut self,
+        actor: usize,
+        from_right: bool,
+        element: Element,
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+    ) {
+        let living: Vec<_> = self
+            .party_units()
+            .filter(|&unit| self.can_enemy_target(unit))
+            .collect();
+        let targets: Vec<_> = if from_right {
+            living
+                .into_iter()
+                .rev()
+                .take(3)
+                .map(|unit| (unit, multiplier_bp, sp_hit_milli))
+                .collect()
+        } else {
+            living
+                .into_iter()
+                .take(3)
+                .map(|unit| (unit, multiplier_bp, sp_hit_milli))
+                .collect()
+        };
+        if let Some(&(primary, _, _)) = targets.first() {
+            self.resolve_official_enemy_multi_hit(actor, primary, &targets, element, None);
+        }
+    }
+
+    fn resolve_peacock_color_followup(
+        &mut self,
+        actor: usize,
+        targets: &[usize],
+        pigment: Element,
+    ) {
+        let (extra_mult_bp, diff_bonus_bp) = match &self.plan.units[actor].kit {
+            Kit::OfficialEnemy(kit) => match kit.passive {
+                EnemyPassiveKind::PalettePeacock {
+                    color_extra_multiplier_bp,
+                    color_diff_dmg_bonus_bp,
+                    ..
+                } => (color_extra_multiplier_bp, color_diff_dmg_bonus_bp),
+                _ => return,
+            },
+            _ => return,
+        };
+        for &target in targets {
+            if self.units[actor].hp == 0 || self.units[target].hp == 0 {
+                continue;
+            }
+            let mismatch = self.plan.units[target]
+                .combat_type
+                .is_none_or(|kind| kind.element != pigment);
+            if mismatch {
+                self.units[actor].enemy_state.enhanced_damage_bonus_bp = self.units[actor]
+                    .enemy_state
+                    .enhanced_damage_bonus_bp
+                    .saturating_add(diff_bonus_bp);
+            }
+            self.strike(
+                actor,
+                target,
+                DamageKind::Additional,
+                Hit {
+                    element: pigment,
+                    multiplier_bp: extra_mult_bp,
+                    toughness: 0,
+                    origin: None,
+                    scale: DamageScale::Attack,
+                },
+            );
+            if mismatch {
+                self.units[actor].enemy_state.enhanced_damage_bonus_bp = self.units[actor]
+                    .enemy_state
+                    .enhanced_damage_bonus_bp
+                    .saturating_sub(diff_bonus_bp);
+            }
         }
     }
 
@@ -7525,6 +8022,57 @@ impl Battle<'_> {
                         self.shift_gauge(enemy, enemy, 0, true);
                     }
                 }
+                EnemyPassiveKind::PalettePeacock {
+                    color_res_down_bp,
+                    elation_extra_pigments,
+                    punchline_per_max_color,
+                    ..
+                } if !self.units[enemy].enemy_state.peacock_colorful
+                    && self.units[enemy].toughness > 0
+                    && self.is_party_unit(attacker) =>
+                {
+                    if let Some(elem) = self.plan.units[attacker]
+                        .combat_type
+                        .map(|kind| kind.element)
+                    {
+                        let hit_elation = std::mem::replace(
+                            &mut self.units[enemy].enemy_state.peacock_hit_by_elation,
+                            false,
+                        );
+                        let add_count = 1 + if hit_elation {
+                            usize::from(elation_extra_pigments)
+                        } else {
+                            0
+                        };
+                        let state = &mut self.units[enemy].enemy_state;
+                        for _ in 0..add_count {
+                            if state.peacock_pigments.len() < 6 {
+                                state.peacock_pigments.push(elem);
+                            }
+                        }
+                        if state.peacock_pigments.len() >= 6 {
+                            state.peacock_colorful = true;
+                            state.min_toughness_one = false;
+                            state.extra_action_enabled = true;
+                            let mut counts = [0_u32; Element::COUNT];
+                            for &pigment in &state.peacock_pigments {
+                                counts[pigment.index()] += 1;
+                                state.dynamic_weaknesses[pigment.index()] = true;
+                                state.dynamic_res_delta_bp[pigment.index()] = -color_res_down_bp;
+                            }
+                            let max_count = counts.into_iter().max().unwrap_or(0);
+                            self.emit(
+                                EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                                Some(enemy),
+                                Some(enemy),
+                            );
+                            let punchline = punchline_per_max_color.saturating_mul(max_count);
+                            if punchline > 0 {
+                                self.grant_punchline_from_enemy(enemy, punchline);
+                            }
+                        }
+                    }
+                }
                 _ => {}
             }
         }
@@ -7773,6 +8321,7 @@ impl Battle<'_> {
         let mut multi_locked = Vec::new();
         let mut had_counter = false;
         let mut extra_break_delay_bp: u16 = 0;
+        let mut peacock_break_hits: Option<(usize, u32)> = None;
 
         match elite_kind {
             Some(EliteAiKind::AutomatonDirewolf) => {
@@ -8041,6 +8590,43 @@ impl Battle<'_> {
             Some(EliteAiKind::HurricaneMother) => {
                 // OnBeingBreak during Gestation triggers Skill05_Insert (handled below).
             }
+            Some(EliteAiKind::RockRebel) => {
+                // MModifier_Monster_W4_Claymore_02_Skill03_Aim: OnBeingBreak removes charge,
+                // resets AIFlag = 2, restores OneMorePerTurn.
+                if state.enhanced_state {
+                    had_enhanced = true;
+                    state.enhanced_state = false;
+                    state.ai_flag = 2;
+                    state.extra_action_enabled = true;
+                }
+            }
+            Some(EliteAiKind::PalettePeacock) => {
+                // ColorStateController OnBeingBreak removes +40% AllRes; RemoveOneMore removes OneMorePerTurn.
+                state.all_res_bonus_bp = 0;
+                state.extra_action_enabled = false;
+                if state.peacock_colorful && !state.peacock_pigments.is_empty() {
+                    let remaining_pigments = state.peacock_pigments.len();
+                    state.peacock_pigments.clear();
+                    if let EnemyPassiveKind::PalettePeacock {
+                        color_break_max_hp_bp,
+                        ..
+                    } = passive
+                    {
+                        peacock_break_hits = Some((remaining_pigments, color_break_max_hp_bp));
+                    }
+                }
+            }
+            Some(EliteAiKind::DawnRanger) => {
+                // MMonster_W5_Ranger_00_BreakListener + Shield OnBeingBreak:
+                // clears Shield, restores OneMorePerTurn, resets AIFlag = 1.
+                had_enhanced = state.enhanced_state;
+                state.enhanced_state = false;
+                state.toughness_locked = false;
+                state.control_immune = false;
+                state.aux_counter = 0;
+                state.ai_flag = 1;
+                state.extra_action_enabled = true;
+            }
             _ if matches!(
                 passive,
                 EnemyPassiveKind::PerformancePoint { .. }
@@ -8100,6 +8686,31 @@ impl Battle<'_> {
         if let Some((stacks, per_stack_bp)) = transferred_pp {
             let recipient = self.memosprite_owner(actor).unwrap_or(actor);
             self.grant_ally_performance_points(target, recipient, stacks, per_stack_bp);
+        }
+
+        if let Some((remaining_pigments, color_break_max_hp_bp)) = peacock_break_hits {
+            let per_slot_loss = percentage_of(self.effective_max_hp(target), color_break_max_hp_bp);
+            for _ in 0..remaining_pigments {
+                if self.units[target].hp == 0 {
+                    break;
+                }
+                let loss = self.units[target].hp.min(per_slot_loss);
+                if loss > 0 {
+                    self.units[target].hp -= loss;
+                    self.enemy_hp_lost = self.enemy_hp_lost.saturating_add(loss);
+                    self.emit(
+                        EventKind::Damage {
+                            kind: DamageKind::Additional,
+                            amount: loss,
+                            hp_loss: loss,
+                            absorbed: 0,
+                            critical: false,
+                        },
+                        Some(target),
+                        Some(target),
+                    );
+                }
+            }
         }
 
         if matches!(passive, EnemyPassiveKind::SupportingFire { .. }) {
@@ -8220,6 +8831,30 @@ impl Battle<'_> {
             }
             EnemyPassiveKind::JuvenileStingSplit { .. } => {
                 self.units[actor].enemy_state.aux_flag = true;
+            }
+            EnemyPassiveKind::PalettePeacock {
+                all_res_bonus_bp, ..
+            } => {
+                let was_colorful = {
+                    let state = &mut self.units[actor].enemy_state;
+                    state.all_res_bonus_bp = all_res_bonus_bp;
+                    let had = std::mem::replace(&mut state.peacock_colorful, false);
+                    if had {
+                        state.min_toughness_one = true;
+                        state.extra_action_enabled = false;
+                        state.dynamic_weaknesses = [false; Element::COUNT];
+                        state.dynamic_res_delta_bp = [0; Element::COUNT];
+                        state.peacock_pigments.clear();
+                    }
+                    had
+                };
+                if was_colorful {
+                    self.emit(
+                        EventKind::StatusExpired(StatusKind::EnemyEnhanced),
+                        Some(actor),
+                        Some(actor),
+                    );
+                }
             }
             _ => {}
         }
@@ -10831,7 +11466,9 @@ impl Battle<'_> {
             vulnerability = vulnerability
                 .saturating_add(rules.incoming_vulnerability_bp(self, target, actor, event.kind));
         }
-        vulnerability = vulnerability.saturating_add(state.enemy_state.incoming_vulnerability_bp);
+        vulnerability = vulnerability
+            .saturating_add(state.enemy_state.incoming_vulnerability_bp)
+            .saturating_add(state.enemy_state.temp_vulnerability_bp);
         vulnerability = vulnerability.saturating_add(
             state
                 .debuffs
@@ -10965,6 +11602,14 @@ impl Battle<'_> {
         let mut stats = plan.stats;
         stats.hp = self.effective_max_hp(target);
         stats.defense = self.defense(target);
+        let res_delta = i32::from(state.enemy_state.all_res_bonus_bp)
+            + i32::from(state.enemy_state.dynamic_res_delta_bp[element.index()])
+            + i32::from(state.enemy_state.temp_element_res_delta_bp[element.index()]);
+        if res_delta != 0 {
+            let adjusted = i32::from(stats.resist_bp[element.index()]).saturating_add(res_delta);
+            stats.resist_bp[element.index()] =
+                adjusted.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
+        }
         DamageTarget {
             stats,
             damage_reduction_bp: 0,
@@ -11421,6 +12066,47 @@ impl Battle<'_> {
                         state.limao_attack_damage = 0;
                     }
                 }
+                EnemyPassiveKind::PalettePeacock { .. } => {
+                    let state = &mut self.units[target].enemy_state;
+                    if !state.peacock_colorful && kind == DamageKind::Elation {
+                        state.peacock_hit_by_elation = true;
+                    }
+                }
+                EnemyPassiveKind::DawnRanger {
+                    own_element,
+                    max_charge,
+                    hit_charge,
+                } => {
+                    let mut should_advance = false;
+                    let attacker_is_party = self.is_party_unit(actor);
+                    let state = &mut self.units[target].enemy_state;
+                    if state.enhanced_state && attacker_is_party {
+                        if state.last_hit_attack_index != self.attack_index {
+                            state.last_hit_attack_index = self.attack_index;
+                            state.ranger_hit_this_attack = false;
+                            state.ranger_special_this_attack = false;
+                        }
+                        if !state.ranger_hit_this_attack {
+                            state.ranger_hit_this_attack = true;
+                            state.aux_counter =
+                                state.aux_counter.saturating_add(hit_charge).min(max_charge);
+                        }
+                        if !state.ranger_special_this_attack
+                            && element == own_element
+                            && !matches!(kind, DamageKind::DamageOverTime | DamageKind::Additional)
+                        {
+                            state.ranger_special_this_attack = true;
+                            should_advance = true;
+                        }
+                        if state.aux_counter >= max_charge {
+                            state.ai_flag = 6;
+                            should_advance = true;
+                        }
+                    }
+                    if should_advance && self.units[target].toughness > 0 {
+                        self.shift_gauge(target, target, 0, true);
+                    }
+                }
                 _ => {}
             }
         }
@@ -11832,7 +12518,8 @@ impl Battle<'_> {
             None
         };
         if normal_before > 0 {
-            let after = normal_before.saturating_sub(reduction);
+            let min_floor = u16::from(self.units[target].enemy_state.min_toughness_one);
+            let after = normal_before.saturating_sub(reduction).max(min_floor);
             self.set_toughness(actor, target, after);
             self.notify_toughness_reduced(actor, target, origin, normal_before - after);
             if after == 0 {

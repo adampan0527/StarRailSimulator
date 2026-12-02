@@ -330,7 +330,9 @@ impl Battle<'_> {
         bp: u32,
         turns: Option<u32>,
     ) -> bool {
-        if self.immune_to_debuffs(target) {
+        if self.immune_to_debuffs(target)
+            || (kind.is_control() && self.units[target].enemy_state.control_immune)
+        {
             return false;
         }
         let state = &mut self.units[target];
@@ -662,7 +664,8 @@ impl Battle<'_> {
         }
         if let Some(buff) = self.units[target].enemy_state.dispellable_buffs.pop() {
             let expired_kind = match buff {
-                super::enemy::EnemyBuffKind::RebirthAccelerate { .. } => StatusKind::SpeedUp,
+                super::enemy::EnemyBuffKind::RebirthAccelerate { .. }
+                | super::enemy::EnemyBuffKind::RockRebelSpeed { .. } => StatusKind::SpeedUp,
                 super::enemy::EnemyBuffKind::VagrantInspire { .. }
                 | super::enemy::EnemyBuffKind::MaskFocusAttack { .. }
                 | super::enemy::EnemyBuffKind::Rebirth
