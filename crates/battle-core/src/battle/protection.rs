@@ -174,7 +174,10 @@ impl Battle<'_> {
     }
 
     fn apply_freeze(&mut self, target: usize, status: Freeze) -> bool {
-        if self.resists_enemy_control(status.source, target) || self.resists_debuff(target) {
+        if self.resists_enemy_control(status.source, target)
+            || self.resists_debuff(target)
+            || self.units[target].enemy_state.control_immune
+        {
             return false;
         }
         self.units[target].frozen = Some(status);

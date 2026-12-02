@@ -1221,6 +1221,7 @@ impl<'a> Battle<'a> {
                     crate::fixture::Element::Physical | crate::fixture::Element::Fire
                 )
             })
+            || self.units[unit].enemy_state.dynamic_weaknesses[element.index()]
             || self.units[unit]
                 .debuffs
                 .iter()

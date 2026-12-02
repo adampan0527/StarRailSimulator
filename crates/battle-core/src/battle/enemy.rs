@@ -57,6 +57,10 @@ pub(super) enum EnemyBuffKind {
         damage_bonus_bp: u32,
     },
     FastAction,
+    RockRebelSpeed {
+        speed_ratio_bp: u32,
+        expires_after_turn: u32,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -122,6 +126,21 @@ pub(super) struct EnemyRuntimeState {
     pub war_armor_halo_active: bool,
     pub war_armor_broken_this_attack: bool,
     pub harpy_skill_used: bool,
+    pub temp_vulnerability_bp: u32,
+    pub temp_vulnerability_expires_after_turn: u32,
+    pub temp_element_res_delta_bp: [i16; Element::COUNT],
+    pub temp_element_res_expires_after_turn: u32,
+    pub all_res_bonus_bp: i16,
+    pub dynamic_weaknesses: [bool; Element::COUNT],
+    pub dynamic_res_delta_bp: [i16; Element::COUNT],
+    pub min_toughness_one: bool,
+    pub control_immune: bool,
+    pub peacock_colorful: bool,
+    pub peacock_pigments: Vec<Element>,
+    pub peacock_hit_by_elation: bool,
+    pub rock_rebel_dizzy_caster: Option<usize>,
+    pub ranger_hit_this_attack: bool,
+    pub ranger_special_this_attack: bool,
 }
 
 impl EnemyRuntimeState {
@@ -145,7 +164,8 @@ impl EnemyRuntimeState {
         let buff_bonus = self.dispellable_buffs.iter().fold(0_u32, |acc, buff| {
             let add = match *buff {
                 EnemyBuffKind::RebirthAccelerate { speed_ratio_bp }
-                | EnemyBuffKind::ScholarPreach { speed_ratio_bp, .. } => speed_ratio_bp,
+                | EnemyBuffKind::ScholarPreach { speed_ratio_bp, .. }
+                | EnemyBuffKind::RockRebelSpeed { speed_ratio_bp, .. } => speed_ratio_bp,
                 _ => 0,
             };
             acc.saturating_add(add)
@@ -264,6 +284,7 @@ pub(super) struct EnemySelectContext {
     pub any_mirage_command_cd: bool,
     pub has_scholar_preach_target: bool,
     pub has_harpy_fast_action_target: bool,
+    pub any_rock_rebel_charging: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -473,6 +494,25 @@ pub(super) enum EnemyPassiveKind {
         element: Element,
         caster_max_hp_ratio_bp: u32,
         toughness: u16,
+    },
+    RockRebelElation {
+        charge_punchline: u32,
+        charge_vuln_bp: u32,
+        charge_vuln_turns: u32,
+    },
+    PalettePeacock {
+        all_res_bonus_bp: i16,
+        color_res_down_bp: i16,
+        color_extra_multiplier_bp: u32,
+        color_break_max_hp_bp: u32,
+        color_diff_dmg_bonus_bp: u32,
+        elation_extra_pigments: u8,
+        punchline_per_max_color: u32,
+    },
+    DawnRanger {
+        own_element: Element,
+        max_charge: u8,
+        hit_charge: u8,
     },
 }
 
@@ -1098,6 +1138,58 @@ pub(super) enum EnemySkillAction {
         bonus_layers: u8,
     },
     HarpyFastAction,
+    RockRebelSweep {
+        from_right: bool,
+        element: Element,
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+    },
+    RockRebelCharge,
+    RockRebelFinale {
+        element: Element,
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+    },
+    RockRebelHypeUp {
+        speed_ratio_bp: u32,
+        speed_turns: u32,
+        friendly_fire_max_hp_bp: u32,
+        friendly_fire_toughness: u16,
+        stun_chance_bp: u32,
+        stun_max_targets: usize,
+        stun_turns: u32,
+        punchline_gain: u32,
+    },
+    PeacockSweepColor {
+        element: Element,
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+    },
+    PeacockWaveColor {
+        element: Element,
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+    },
+    PeacockOverflowColor {
+        element: Element,
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+    },
+    SplitBlastFiveAttack {
+        element: Element,
+        splits_bp: [u16; 5],
+        main_multiplier_bp: u32,
+        adjacent_multiplier_bp: u32,
+        sp_hit_milli: u32,
+        adjacent_sp_hit_milli: u32,
+    },
+    DawnRangerShield,
+    DawnRangerRetreat {
+        own_element: Element,
+        vuln_bp: u32,
+        res_down_bp: i16,
+        turns: u32,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1149,6 +1241,9 @@ pub(super) enum EliteAiKind {
     Scholar,
     Choir,
     Harpy,
+    RockRebel,
+    PalettePeacock,
+    DawnRanger,
 }
 
 #[derive(Clone, Debug)]
@@ -1222,7 +1317,9 @@ impl OfficialEnemyKit {
             && !matches!(
                 self.selector,
                 EnemyActionSelector::Elite(
-                    EliteAiKind::WinderGoon | EliteAiKind::AurumatonGatekeeper
+                    EliteAiKind::WinderGoon
+                        | EliteAiKind::AurumatonGatekeeper
+                        | EliteAiKind::PalettePeacock
                 )
             );
         let (initial_enhanced_state, initial_enhanced_damage_bonus_bp, initial_damage_reduction_bp) =
@@ -1262,6 +1359,12 @@ impl OfficialEnemyKit {
         let initial_gold_blood_dot_ratio_bp = match self.passive {
             EnemyPassiveKind::GoldenBloodHound { dot_ratio_bp } => dot_ratio_bp,
             _ => 0,
+        };
+        let (initial_all_res_bonus_bp, initial_min_toughness_one) = match self.passive {
+            EnemyPassiveKind::PalettePeacock {
+                all_res_bonus_bp, ..
+            } => (all_res_bonus_bp, true),
+            _ => (0, false),
         };
         EnemyRuntimeState {
             sequence_cursor: 0,
@@ -1319,6 +1422,21 @@ impl OfficialEnemyKit {
             war_armor_halo_active: false,
             war_armor_broken_this_attack: false,
             harpy_skill_used: false,
+            temp_vulnerability_bp: 0,
+            temp_vulnerability_expires_after_turn: 0,
+            temp_element_res_delta_bp: [0; Element::COUNT],
+            temp_element_res_expires_after_turn: 0,
+            all_res_bonus_bp: initial_all_res_bonus_bp,
+            dynamic_weaknesses: [false; Element::COUNT],
+            dynamic_res_delta_bp: [0; Element::COUNT],
+            min_toughness_one: initial_min_toughness_one,
+            control_immune: false,
+            peacock_colorful: false,
+            peacock_pigments: Vec::new(),
+            peacock_hit_by_elation: false,
+            rock_rebel_dizzy_caster: None,
+            ranger_hit_this_attack: false,
+            ranger_special_this_attack: false,
         }
     }
 
@@ -2440,6 +2558,84 @@ fn select_elite_skill(
                 Some(0) // Skill01 划破夜空
             }
         }
+        // 5013010 摇滚狂徒: Monster_W4_Claymore_02_AI.json
+        // AIFlag 1 -> set 3, Skill01 (左扫弦！);
+        // AIFlag 3 -> if OneMore (has_more_actions) or another RockRebel is charging: (if another charging set 5) Skill02 (右扫弦！); else set 4, Skill03 (演出彩排);
+        // AIFlag 4 -> set 2, Skill04 (摇滚时刻！);
+        // AIFlag 2 -> set 5, Skill02 (右扫弦！);
+        // AIFlag 5 -> set 1, Skill05 (燥起来吧！).
+        EliteAiKind::RockRebel => match state.ai_flag {
+            3 => {
+                if ctx.has_more_actions || ctx.any_rock_rebel_charging {
+                    if ctx.any_rock_rebel_charging {
+                        state.ai_flag = 5;
+                    }
+                    Some(1) // Skill02 右扫弦！
+                } else {
+                    state.ai_flag = 4;
+                    Some(2) // Skill03 演出彩排
+                }
+            }
+            4 => {
+                state.ai_flag = 2;
+                Some(3) // Skill04 摇滚时刻！
+            }
+            2 => {
+                state.ai_flag = 5;
+                Some(1) // Skill02 右扫弦！
+            }
+            5 => {
+                state.ai_flag = 1;
+                Some(4) // Skill05 燥起来吧！
+            }
+            _ => {
+                state.ai_flag = 3;
+                Some(0) // Skill01 左扫弦！
+            }
+        },
+        // 5013030 画板孔雀: Monster_W5_Peacock_00_AI.json
+        // Colorless -> Skill01 (妙手);
+        // Colorful + OneMore (has_more_actions) -> Skill03 (扫色);
+        // Colorful + !OneMore -> AIFlag 1 sets 2 & Skill04 (挥舞斑斓), AIFlag 2 sets 1 & Skill05 (调色盘溃流).
+        EliteAiKind::PalettePeacock => {
+            if !state.peacock_colorful {
+                Some(0) // Skill01 妙手
+            } else if ctx.has_more_actions {
+                Some(1) // Skill03 扫色
+            } else if state.ai_flag == 2 {
+                state.ai_flag = 1;
+                Some(3) // Skill05 调色盘溃流
+            } else {
+                state.ai_flag = 2;
+                Some(2) // Skill04 挥舞斑斓
+            }
+        }
+        // 5013040-5013070 破晓战队 (苍翼/赤焰/曙光/灰烬): Monster_W5_Ranger_00_AI.json
+        // AIFlag 1->2 Skill01 (破晓战刃); 2->3 Skill02 (破晓飞轮); 3->4 Skill02;
+        // 4->5 Skill03 (破晓意志/开盾); 5->5 Skill04 (破晓剑影舞); 6->1 Skill05 (破晓退散).
+        EliteAiKind::DawnRanger => match state.ai_flag {
+            2 => {
+                state.ai_flag = 3;
+                Some(1) // Skill02 破晓飞轮
+            }
+            3 => {
+                state.ai_flag = 4;
+                Some(1) // Skill02 破晓飞轮
+            }
+            4 => {
+                state.ai_flag = 5;
+                Some(2) // Skill03 破晓意志
+            }
+            5 => Some(3), // Skill04 破晓剑影舞
+            6 => {
+                state.ai_flag = 1;
+                Some(4) // Skill05 破晓退散
+            }
+            _ => {
+                state.ai_flag = 2;
+                Some(0) // Skill01 破晓战刃
+            }
+        },
     }
 }
 
@@ -2552,7 +2748,7 @@ fn catalog() -> Result<&'static EnemyCatalog, BattleError> {
 /// Xianzhou regular units + Batch 10 of 5 Jarilo-VI / Xianzhou Elites & IPC Performance Point team)
 /// whose AI state machines, skill multipliers, hit splits, passive hooks, and secondary effects
 /// have been verified against `ConfigAI`, `ConfigCharacter`, and `ConfigAbility`.
-const VERIFIED_OFFICIAL_ENEMIES: [&str; 91] = [
+const VERIFIED_OFFICIAL_ENEMIES: [&str; 97] = [
     "8001010", // 炎华造物
     "8001020", // 霜晶造物
     "1002040", // 银鬃近卫
@@ -2647,6 +2843,13 @@ const VERIFIED_OFFICIAL_ENEMIES: [&str; 91] = [
     "4012030", // 天谴猎手
     "4012040", // 天谴歌队
     "4022010", // 流星铁鹰
+    // Batch 17: Planarcadia Elites (Rock Rebel / Palette Peacock / Dawn Rangers)
+    "5013010", // 摇滚狂徒
+    "5013030", // 画板孔雀
+    "5013040", // 破晓战队•苍翼
+    "5013050", // 破晓战队•赤焰
+    "5013060", // 破晓战队•曙光
+    "5013070", // 破晓战队•灰烬
 ];
 
 pub fn supports_official_enemy(enemy_id: &str) -> bool {
@@ -6398,6 +6601,225 @@ fn build_verified_elite_kit(raw: &RawEnemy) -> Result<Option<EliteKitSpec>, Batt
                 skills,
             }))
         }
+        // 5013010 摇滚狂徒 (Monster_W4_Claymore_02)
+        "5013010" => {
+            let s1 = find_skill("501301001")?; // 左扫弦！: params=[2.8], sp=10
+            let s2 = find_skill("501301002")?; // 右扫弦！: params=[2.8], sp=10
+            let s3 = find_skill("501301003")?; // 演出彩排: params=[6, 10, 0.4, 2]
+            let s4 = find_skill("501301004")?; // 摇滚时刻！: params=[5], sp=20
+            let s5 = find_skill("501301005")?; // 燥起来吧！: params=[0.5, 0.5, 2, 1, 1, 0.1, 120, 10]
+            let ff_toughness = u16::try_from(param_turns(s5, 6)? / 3).map_err(|_| {
+                BattleError::InvalidInput("enemy 5013010 friendly fire toughness overflow".into())
+            })?;
+            let skills = vec![
+                EnemySkillPlan {
+                    id: s1.id.clone(),
+                    action: EnemySkillAction::RockRebelSweep {
+                        from_right: false,
+                        element: Element::Imaginary,
+                        multiplier_bp: param_bp(s1, 0)?,
+                        sp_hit_milli: sp_milli(s1)?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s2.id.clone(),
+                    action: EnemySkillAction::RockRebelSweep {
+                        from_right: true,
+                        element: Element::Imaginary,
+                        multiplier_bp: param_bp(s2, 0)?,
+                        sp_hit_milli: sp_milli(s2)?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s3.id.clone(),
+                    action: EnemySkillAction::RockRebelCharge,
+                },
+                EnemySkillPlan {
+                    id: s4.id.clone(),
+                    action: EnemySkillAction::RockRebelFinale {
+                        element: Element::Imaginary,
+                        multiplier_bp: param_bp(s4, 0)?,
+                        sp_hit_milli: sp_milli(s4)?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s5.id.clone(),
+                    action: EnemySkillAction::RockRebelHypeUp {
+                        speed_ratio_bp: param_bp(s5, 0)?,
+                        speed_turns: param_turns(s5, 4)?,
+                        friendly_fire_max_hp_bp: param_bp(s5, 5)?,
+                        friendly_fire_toughness: ff_toughness,
+                        stun_chance_bp: param_bp(s5, 1)?,
+                        stun_max_targets: param_turns(s5, 2)? as usize,
+                        stun_turns: param_turns(s5, 3)?,
+                        punchline_gain: param_turns(s5, 7)?,
+                    },
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::RockRebel),
+                actions_per_turn: 2,
+                summon_specs: Vec::new(),
+                passive: EnemyPassiveKind::RockRebelElation {
+                    charge_punchline: param_turns(s3, 1)?,
+                    charge_vuln_bp: param_bp(s3, 2)?,
+                    charge_vuln_turns: param_turns(s3, 3)?,
+                },
+                skills,
+            }))
+        }
+        // 5013030 画板孔雀 (Monster_W5_Peacock_00)
+        "5013030" => {
+            let s1 = find_skill("501303001")?; // 妙手: params=[2], sp=15
+            let s3 = find_skill("501303002")?; // 扫色: params=[2], sp=15
+            let s4 = find_skill("501303003")?; // 挥舞斑斓: params=[2.5], sp=10
+            let s5 = find_skill("501303004")?; // 调色盘溃流: params=[2], sp=10
+            let sp = find_skill("501303005")?; // 色相溢出: params=[0.4, 0.6, 1, 0.03, 0.5, 1, 2, 5]
+            let all_res_bonus_bp = i16::try_from(param_bp(sp, 0)?).map_err(|_| {
+                BattleError::InvalidInput("enemy 5013030 all_res_bonus overflow".into())
+            })?;
+            let color_res_down_bp = i16::try_from(param_bp(sp, 1)?).map_err(|_| {
+                BattleError::InvalidInput("enemy 5013030 color_res_down overflow".into())
+            })?;
+            let elation_extra_pigments = u8::try_from(param_turns(sp, 6)?).map_err(|_| {
+                BattleError::InvalidInput("enemy 5013030 elation_extra_pigments overflow".into())
+            })?;
+            let skills = vec![
+                EnemySkillPlan {
+                    id: s1.id.clone(),
+                    action: EnemySkillAction::SingleAttack {
+                        element: Element::Physical,
+                        multiplier_bp: param_bp(s1, 0)?,
+                        sp_hit_milli: sp_milli(s1)?,
+                        on_hit: None,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s3.id.clone(),
+                    action: EnemySkillAction::PeacockSweepColor {
+                        element: Element::Physical,
+                        multiplier_bp: param_bp(s3, 0)?,
+                        sp_hit_milli: sp_milli(s3)?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s4.id.clone(),
+                    action: EnemySkillAction::PeacockWaveColor {
+                        element: Element::Physical,
+                        multiplier_bp: param_bp(s4, 0)?,
+                        sp_hit_milli: sp_milli(s4)?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s5.id.clone(),
+                    action: EnemySkillAction::PeacockOverflowColor {
+                        element: Element::Physical,
+                        multiplier_bp: param_bp(s5, 0)?,
+                        sp_hit_milli: sp_milli(s5)?,
+                    },
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::PalettePeacock),
+                actions_per_turn: 2,
+                summon_specs: Vec::new(),
+                passive: EnemyPassiveKind::PalettePeacock {
+                    all_res_bonus_bp,
+                    color_res_down_bp,
+                    color_extra_multiplier_bp: param_bp(sp, 2)?,
+                    color_break_max_hp_bp: param_bp(sp, 3)?,
+                    color_diff_dmg_bonus_bp: param_bp(sp, 4)?,
+                    elation_extra_pigments,
+                    punchline_per_max_color: param_turns(sp, 7)?,
+                },
+                skills,
+            }))
+        }
+        // 5013040-5013070 破晓战队 (苍翼/赤焰/曙光/灰烬) (Monster_W5_Ranger_00..03)
+        "5013040" | "5013050" | "5013060" | "5013070" => {
+            let own_element = match raw.id.as_str() {
+                "5013040" => Element::Quantum,
+                "5013050" => Element::Fire,
+                "5013060" => Element::Imaginary,
+                _ => Element::Physical,
+            };
+            let s1_id = format!("{}01", raw.id);
+            let s2_id = format!("{}02", raw.id);
+            let s3_id = format!("{}03", raw.id);
+            let s4_id = format!("{}04", raw.id);
+            let s5_id = format!("{}05", raw.id);
+            let s1 = find_skill(&s1_id)?; // 破晓战刃: params=[4], sp=10
+            let s2 = find_skill(&s2_id)?; // 破晓飞轮: params=[6, 3, ...], sp=5, 5 hits (17.5%x4 + 30%)
+            let s3 = find_skill(&s3_id)?; // 破晓意志: params=[7, 1]
+            let s4 = find_skill(&s4_id)?; // 破晓剑影舞: params=[8], sp=10, 10 hits (5%x9 + 55%)
+            let s5 = find_skill(&s5_id)?; // 破晓退散: params=[0.3, 0.4, 2]
+            let max_charge = u8::try_from(param_turns(s3, 0)?).map_err(|_| {
+                BattleError::InvalidInput(format!("enemy {} max_charge overflow", raw.id))
+            })?;
+            let hit_charge = u8::try_from(param_turns(s3, 1)?).map_err(|_| {
+                BattleError::InvalidInput(format!("enemy {} hit_charge overflow", raw.id))
+            })?;
+            let res_down_bp = i16::try_from(param_bp(s5, 1)?).map_err(|_| {
+                BattleError::InvalidInput(format!("enemy {} res_down_bp overflow", raw.id))
+            })?;
+            let skills = vec![
+                EnemySkillPlan {
+                    id: s1.id.clone(),
+                    action: EnemySkillAction::SingleAttack {
+                        element: own_element,
+                        multiplier_bp: param_bp(s1, 0)?,
+                        sp_hit_milli: sp_milli(s1)?,
+                        on_hit: None,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s2.id.clone(),
+                    action: EnemySkillAction::SplitBlastFiveAttack {
+                        element: own_element,
+                        splits_bp: [1_750, 1_750, 1_750, 1_750, 3_000],
+                        main_multiplier_bp: param_bp(s2, 0)?,
+                        adjacent_multiplier_bp: param_bp(s2, 1)?,
+                        sp_hit_milli: sp_milli(s2)?,
+                        adjacent_sp_hit_milli: sp_milli(s2)?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s3.id.clone(),
+                    action: EnemySkillAction::DawnRangerShield,
+                },
+                EnemySkillPlan {
+                    id: s4.id.clone(),
+                    action: EnemySkillAction::SplitSingleTailAttack {
+                        element: own_element,
+                        hit_count: 10,
+                        per_hit_split_bp: 500,
+                        final_hit_split_bp: 5_500,
+                        multiplier_bp: param_bp(s4, 0)?,
+                        sp_hit_milli: sp_milli(s4)?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s5.id.clone(),
+                    action: EnemySkillAction::DawnRangerRetreat {
+                        own_element,
+                        vuln_bp: param_bp(s5, 0)?,
+                        res_down_bp,
+                        turns: param_turns(s5, 2)?,
+                    },
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::DawnRanger),
+                actions_per_turn: 2,
+                summon_specs: Vec::new(),
+                passive: EnemyPassiveKind::DawnRanger {
+                    own_element,
+                    max_charge,
+                    hit_charge,
+                },
+                skills,
+            }))
+        }
         _ => Ok(None),
     }
 }
@@ -6737,6 +7159,7 @@ mod tests {
             any_mirage_command_cd: false,
             has_scholar_preach_target: false,
             has_harpy_fast_action_target: false,
+            any_rock_rebel_charging: false,
         };
         let mut rng = Rng::new(1);
         let mut state = kit.init_runtime_state();
@@ -6791,6 +7214,7 @@ mod tests {
             any_mirage_command_cd: false,
             has_scholar_preach_target: false,
             has_harpy_fast_action_target: false,
+            any_rock_rebel_charging: false,
         };
         let mut rng = Rng::new(1);
         let mut state = kit.init_runtime_state();
