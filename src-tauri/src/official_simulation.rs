@@ -418,7 +418,7 @@ mod tests {
             name: "未接入首领".into(),
             slots: [
                 Some(Slot {
-                    enemy_id: "1004010".into(),
+                    enemy_id: "8024011".into(),
                     level: 80,
                 }),
                 None,
@@ -429,7 +429,7 @@ mod tests {
         };
         let report = check_encounter(&archive, &team_id, &unsupported).unwrap();
         assert!(!report.ready);
-        assert_eq!(report.unsupported_enemies, vec!["可可利亚"]);
+        assert_eq!(report.unsupported_enemies, vec!["虫群•真蛰虫"]);
 
         let supported = EnemyFormation {
             id: 2,
