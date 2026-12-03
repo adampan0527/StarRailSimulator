@@ -705,7 +705,8 @@ impl Battle<'_> {
     pub(super) fn effective_defense(&self, actor: usize) -> u32 {
         self.defense_with_buff(
             actor,
-            self.ally_buff_total(actor, AllyBuffKind::DefensePercent),
+            self.ally_buff_total(actor, AllyBuffKind::DefensePercent)
+                .saturating_add(self.units[actor].enemy_state.temp_defense_bonus_bp),
         )
     }
 

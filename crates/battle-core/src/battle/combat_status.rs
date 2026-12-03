@@ -80,6 +80,9 @@ pub(super) enum DebuffKind {
         heal_ratio_bp: u16,
     },
     Outrage,
+    Dominated {
+        damage_ratio_bp: u32,
+    },
     ElationControl {
         sp_chance_bp: u32,
     },
@@ -101,6 +104,7 @@ impl DebuffKind {
                 | Self::Fear
                 | Self::AlienDream { .. }
                 | Self::Outrage
+                | Self::Dominated { .. }
                 | Self::BeastParalyze
                 | Self::Sublimation {
                     blocks_action: true
@@ -162,7 +166,7 @@ impl DebuffKind {
             Self::SwarmVulnerability { .. } => StatusKind::Vulnerability,
             Self::DeepFreeze { .. } => StatusKind::Slow,
             Self::AlienDream { .. } => StatusKind::AlienDream,
-            Self::Outrage => StatusKind::Taunt,
+            Self::Outrage | Self::Dominated { .. } => StatusKind::Taunt,
             Self::ElationControl { .. } => StatusKind::Edict,
             Self::BeastVenom => StatusKind::Weaken,
             Self::BeastParalyze => StatusKind::Imprisoned,
@@ -806,6 +810,16 @@ impl Battle<'_> {
             .debuffs
             .iter()
             .any(|status| status.kind == DebuffKind::Outrage)
+    }
+
+    pub(super) fn dominated_info(&self, target: usize) -> Option<(usize, u32)> {
+        self.units[target].debuffs.iter().find_map(|status| {
+            if let DebuffKind::Dominated { damage_ratio_bp } = status.kind {
+                Some((status.source, damage_ratio_bp))
+            } else {
+                None
+            }
+        })
     }
 
     pub(super) fn apply_swarm_vulnerability(
