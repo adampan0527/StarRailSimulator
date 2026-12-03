@@ -90,6 +90,7 @@ pub(super) struct EnemyRuntimeState {
     pub barrier_active: bool,
     pub ai_phase: u8,
     pub ai_flag: u8,
+    pub boss_phase: u8,
     pub attack_bonus_bp: u32,
     pub enhanced_damage_bonus_bp: u32,
     pub speed_bonus_micros: u64,
@@ -1619,6 +1620,10 @@ pub(super) struct OfficialEnemyKit {
 }
 
 impl OfficialEnemyKit {
+    pub fn max_boss_phases(&self) -> u8 {
+        if self.rank_tier >= 4 { 2 } else { 1 }
+    }
+
     pub fn init_runtime_state(&self) -> EnemyRuntimeState {
         let skill_cooldowns = match &self.selector {
             EnemyActionSelector::Sequence(_) => Vec::new(),
@@ -1704,6 +1709,7 @@ impl OfficialEnemyKit {
             barrier_active: false,
             ai_phase: initial_phase,
             ai_flag: initial_flag,
+            boss_phase: 1,
             attack_bonus_bp: 0,
             enhanced_damage_bonus_bp: initial_enhanced_damage_bonus_bp,
             speed_bonus_micros: 0,

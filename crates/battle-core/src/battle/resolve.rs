@@ -15644,7 +15644,10 @@ impl Battle<'_> {
             {
                 return;
             }
-            if self.enemies().contains(&target) && self.try_official_enemy_revive(target) {
+            if self.enemies().contains(&target)
+                && (self.try_official_enemy_revive(target)
+                    || self.try_boss_phase_transition(target))
+            {
                 return;
             }
             self.confirm_defeat(actor, target);
@@ -15702,6 +15705,45 @@ impl Battle<'_> {
             );
         }
         true
+    }
+
+    fn try_boss_phase_transition(&mut self, target: usize) -> bool {
+        let (max_phases, max_toughness, actions_per_turn) = match &self.plan.units[target].kit {
+            Kit::OfficialEnemy(kit) => (
+                kit.max_boss_phases(),
+                kit.max_toughness,
+                kit.actions_per_turn,
+            ),
+            _ => return false,
+        };
+        if self.units[target].enemy_state.boss_phase >= max_phases {
+            return false;
+        }
+        let new_phase = self.units[target].enemy_state.boss_phase.saturating_add(1);
+        let state = &mut self.units[target];
+        state.enemy_state.boss_phase = new_phase;
+        state.enemy_state.ai_flag = 1;
+        state.enemy_state.enhanced_state = false;
+        state.enemy_state.toughness_locked = false;
+        state.enemy_state.extra_action_enabled = actions_per_turn > 1;
+        state.enemy_state.revived_in_current_hit = true;
+        // Official HSR boss phase transition cleanses debuffs, DoTs, and control states.
+        state.statuses.fill(None);
+        state.debuffs.clear();
+        state.skill_dots.clear();
+        state.break_dots.clear();
+        state.shocks.clear();
+        state.frozen = None;
+        state.entanglement = None;
+        self.set_toughness(target, target, max_toughness);
+        let full_hp = self.effective_max_hp(target).max(1);
+        self.restore_hp_unmodified(target, target, full_hp);
+        self.on_boss_phase_changed(target, new_phase);
+        true
+    }
+
+    fn on_boss_phase_changed(&mut self, target: usize, _new_phase: u8) {
+        let _ = target;
     }
 
     pub(super) fn confirm_defeat(&mut self, actor: usize, target: usize) {
