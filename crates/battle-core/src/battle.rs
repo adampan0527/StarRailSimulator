@@ -1695,6 +1695,7 @@ impl<'a> Battle<'a> {
                         || self.consume_beast_paralyze(actor)
                         || self.process_ally_fear_turn_start(actor)
                         || self.process_ally_alien_dream_turn_start(actor)
+                        || self.process_ally_dominated_turn_start(actor)
                     {
                         self.finish_turn(actor);
                         self.resolve_wave_or_end();

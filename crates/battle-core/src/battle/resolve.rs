@@ -11,9 +11,9 @@ use super::{
     Battle, DummyDamage, ExtraToughness, Kit, Status, SummonTurn,
     combat_status::{DebuffKind, EdictRule},
     enemy::{
-        EliteAiKind, EnemyActionSelector, EnemyBuffKind, EnemyDebuffKind, EnemyDotScale,
-        EnemyDotSpec, EnemyOnHit, EnemyPassiveKind, EnemySelectContext, EnemySkillAction,
-        EnemyTurnFlow, OfficialEnemyKit, VanityCrownState,
+        EliteAiKind, EnemyActionSelector, EnemyBuffKind, EnemyCounterSpec, EnemyDebuffKind,
+        EnemyDotScale, EnemyDotSpec, EnemyOnHit, EnemyPassiveKind, EnemySelectContext,
+        EnemySkillAction, EnemyTurnFlow, OfficialEnemyKit, VanityCrownState,
     },
     periodic::{DotEvent, DotScale, DotTiming, SkillDot},
     support::{OffenseBuffs, OffenseContext, percentage_of},
@@ -1799,6 +1799,7 @@ impl Battle<'_> {
                 self.notify_enemies_sanction_rate_on_ally_attack(origin);
             }
             self.trigger_enemy_counter_stances(actor, &attacked_enemies);
+            self.on_hoolay_ally_attack_in_moon_rage(actor);
         }
     }
 
@@ -1996,6 +1997,25 @@ impl Battle<'_> {
         {
             self.cancel_enemy_dot_charge(actor);
         }
+        let mut xuanlu_twig_counts = [0_u8; 4];
+        let mut xuanlu_boss_has_atk_buff = false;
+        for enemy in self.enemies() {
+            if self.units[enemy].hp == 0 {
+                continue;
+            }
+            if let Kit::OfficialEnemy(other_kit) = &self.plan.units[enemy].kit {
+                match other_kit.enemy_id.as_str() {
+                    "2022070" => xuanlu_twig_counts[0] = xuanlu_twig_counts[0].saturating_add(1),
+                    "2022080" => xuanlu_twig_counts[1] = xuanlu_twig_counts[1].saturating_add(1),
+                    "2022090" => xuanlu_twig_counts[2] = xuanlu_twig_counts[2].saturating_add(1),
+                    "2022100" => xuanlu_twig_counts[3] = xuanlu_twig_counts[3].saturating_add(1),
+                    "2024010" if self.units[enemy].enemy_state.temp_attack_stacks > 0 => {
+                        xuanlu_boss_has_atk_buff = true;
+                    }
+                    _ => {}
+                }
+            }
+        }
         let Some(skill_index) = kit.select_next_skill(
             &mut self.units[actor].enemy_state,
             EnemySelectContext {
@@ -2027,6 +2047,8 @@ impl Battle<'_> {
                 has_right_three_ally,
                 any_ally_captured_by_svarog,
                 svarog_summoner_disabled,
+                xuanlu_twig_counts,
+                xuanlu_boss_has_atk_buff,
             },
             &mut self.rng,
         ) else {
@@ -7259,6 +7281,519 @@ impl Battle<'_> {
                 self.finish_enemy_action();
                 EnemyTurnFlow::Continue
             }
+            EnemySkillAction::KafkaSingleShock {
+                element,
+                multiplier_bp,
+                sp_hit_milli,
+                shock_chance_bp,
+                shock_turns,
+                shock_dot_bp,
+            } => {
+                if let Some(target) = self.select_official_enemy_target(actor) {
+                    let had_shock = self.unit_has_shock(target);
+                    self.resolve_official_enemy_ratio_split_single(
+                        actor,
+                        target,
+                        element,
+                        &[5_000, 5_000],
+                        multiplier_bp,
+                        sp_hit_milli,
+                        Some(EnemyOnHit::Dot {
+                            element: Element::Thunder,
+                            scale: EnemyDotScale::Attack(shock_dot_bp),
+                            base_chance_bp: shock_chance_bp,
+                            turns: shock_turns,
+                        }),
+                    );
+                    if had_shock && self.units[target].hp > 0 {
+                        self.detonate_dots(actor, target, Element::Thunder, 10_000, Action::Skill);
+                    }
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::KafkaBlastShockSpread {
+                element,
+                main_multiplier_bp,
+                adjacent_multiplier_bp,
+                sp_hit_milli,
+                shock_turns,
+                shock_dot_bp,
+            } => {
+                // Prioritize a Shocked ally (AIModifierNameSelector: MCommon_DOT_Electric).
+                let shocked_candidates: Vec<_> = self
+                    .party_units()
+                    .filter(|&unit| self.can_enemy_target(unit) && self.unit_has_shock(unit))
+                    .collect();
+                let main_target = if !shocked_candidates.is_empty() {
+                    let idx = self.rng.below(shocked_candidates.len() as u64) as usize;
+                    Some(shocked_candidates[idx])
+                } else {
+                    self.select_official_enemy_target(actor)
+                };
+                if let Some(primary) = main_target {
+                    let targets = self.blast_enemy_targets(
+                        primary,
+                        main_multiplier_bp,
+                        adjacent_multiplier_bp,
+                        sp_hit_milli,
+                        sp_hit_milli,
+                    );
+                    let main_had_shock = self.unit_has_shock(primary);
+                    let adj_had_shock: Vec<(usize, bool)> = targets
+                        .iter()
+                        .filter(|&&(unit, _, _)| unit != primary)
+                        .map(|&(unit, _, _)| (unit, self.unit_has_shock(unit)))
+                        .collect();
+                    self.resolve_official_enemy_split_blast(
+                        actor,
+                        primary,
+                        &targets,
+                        element,
+                        &[2_000, 3_000, 5_000],
+                    );
+                    if main_had_shock {
+                        for &(adj, _) in &adj_had_shock {
+                            if self.units[adj].hp > 0 {
+                                self.apply_enemy_on_hit_effect(
+                                    actor,
+                                    adj,
+                                    EnemyOnHit::Dot {
+                                        element: Element::Thunder,
+                                        scale: EnemyDotScale::Attack(shock_dot_bp),
+                                        base_chance_bp: 10_000,
+                                        turns: shock_turns,
+                                    },
+                                    false,
+                                );
+                            }
+                        }
+                        if self.units[primary].hp > 0 {
+                            self.detonate_dots(
+                                actor,
+                                primary,
+                                Element::Thunder,
+                                10_000,
+                                Action::Skill,
+                            );
+                        }
+                    }
+                    for (adj, had_shock) in adj_had_shock {
+                        if had_shock && self.units[adj].hp > 0 {
+                            self.detonate_dots(actor, adj, Element::Thunder, 10_000, Action::Skill);
+                        }
+                    }
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::KafkaAoEDetonate {
+                element,
+                multiplier_bp,
+                sp_hit_milli,
+            } => {
+                let targets: Vec<_> = self
+                    .party_units()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .collect();
+                if let Some(&primary) = targets.first() {
+                    self.resolve_official_enemy_split_aoe(
+                        actor,
+                        primary,
+                        &targets,
+                        element,
+                        &[10_000],
+                        multiplier_bp,
+                        sp_hit_milli,
+                        None,
+                    );
+                    for &target in &targets {
+                        if self.units[target].hp > 0 && self.unit_has_shock(target) {
+                            self.detonate_dots(
+                                actor,
+                                target,
+                                Element::Thunder,
+                                10_000,
+                                Action::Skill,
+                            );
+                        }
+                    }
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::KafkaSpiritWhisper {
+                chance_bp,
+                turns,
+                damage_ratio_bp,
+                sp_hit_milli,
+            } => {
+                let non_dominated: Vec<_> = self
+                    .party_units()
+                    .filter(|&unit| {
+                        self.can_enemy_target(unit) && self.dominated_info(unit).is_none()
+                    })
+                    .collect();
+                let target = if !non_dominated.is_empty() {
+                    let idx = self.rng.below(non_dominated.len() as u64) as usize;
+                    Some(non_dominated[idx])
+                } else {
+                    self.select_official_enemy_target(actor)
+                };
+                if let Some(target) = target {
+                    self.notify_active_ability(actor);
+                    if sp_hit_milli > 0 {
+                        self.gain_energy(actor, target, sp_hit_milli);
+                    }
+                    if self.roll_status(actor, target, chance_bp, true) {
+                        self.apply_debuff(
+                            actor,
+                            target,
+                            DebuffKind::Dominated { damage_ratio_bp },
+                            0,
+                            turns,
+                        );
+                    }
+                    self.advance(target, 10_000);
+                    self.finish_enemy_action();
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::YanqingSummonSwords {
+                speed_bonus_micros,
+                break_hp_loss_bp: _,
+            } => {
+                self.notify_active_ability(actor);
+                // ForceKill any existing Yanqing Flying Swords before summoning a fresh formation.
+                let old_swords: Vec<_> = self
+                    .enemies()
+                    .filter(|&unit| {
+                        self.units[unit].hp > 0
+                            && matches!(
+                                &self.plan.units[unit].kit,
+                                Kit::OfficialEnemy(other)
+                                    if other.enemy_id == "2002020" || other.enemy_id == "2002021"
+                            )
+                    })
+                    .collect();
+                for sword in old_swords {
+                    self.units[sword].enemy_state.summon_owner = None;
+                    self.confirm_defeat(actor, sword);
+                }
+                let mut summoned = Vec::new();
+                for (enemy_id, delay_bp) in [("2002020", 0_u32), ("2002021", 5_000_u32)] {
+                    let slots: Vec<_> = self
+                        .enemies()
+                        .filter(|&unit| {
+                            self.units[unit].hp == 0
+                                && self.units[unit].enemy_state.dormant_summon
+                                && matches!(
+                                    &self.plan.units[unit].kit,
+                                    Kit::OfficialEnemy(other) if other.enemy_id == enemy_id
+                                )
+                        })
+                        .take(2)
+                        .collect();
+                    for slot in slots {
+                        self.activate_dormant_summon(actor, slot, false, Some(delay_bp));
+                        if delay_bp == 0 {
+                            self.units[slot].gauge_quanta = 0;
+                        }
+                        summoned.push(slot);
+                    }
+                }
+                // Distribute secret weaknesses {Wind, Thunder, Imaginary} as {1, 1, 2} across the 4 swords.
+                let doubled = match self.rng.below(3) {
+                    0 => Element::Wind,
+                    1 => Element::Thunder,
+                    _ => Element::Imaginary,
+                };
+                let mut pool = vec![Element::Wind, Element::Thunder, Element::Imaginary, doubled];
+                for sword in summoned {
+                    if pool.is_empty() {
+                        break;
+                    }
+                    let idx = self.rng.below(pool.len() as u64) as usize;
+                    let elem = pool.swap_remove(idx);
+                    let st = &mut self.units[sword].enemy_state;
+                    st.yanqing_sword_secret_weakness = Some(elem);
+                    st.dynamic_weaknesses = [false; Element::COUNT];
+                }
+                let state = &mut self.units[actor].enemy_state;
+                state.yanqing_sword_formation_active = true;
+                state.toughness_locked = true;
+                state.speed_bonus_micros = speed_bonus_micros;
+                self.finish_enemy_action();
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::YanqingCharge => {
+                self.notify_active_ability(actor);
+                self.units[actor].enemy_state.enhanced_state = true;
+                self.emit(
+                    EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                    Some(actor),
+                    Some(actor),
+                );
+                self.finish_enemy_action();
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::XuanluSummonTwig {
+                enemy_id,
+                delay_ratio_bp,
+            } => {
+                self.notify_active_ability(actor);
+                let slot = self.enemies().find(|&unit| {
+                    self.units[unit].hp == 0
+                        && self.units[unit].enemy_state.dormant_summon
+                        && matches!(
+                            &self.plan.units[unit].kit,
+                            Kit::OfficialEnemy(other) if other.enemy_id == enemy_id
+                        )
+                });
+                if let Some(slot) = slot {
+                    self.activate_dormant_summon(actor, slot, false, Some(delay_ratio_bp));
+                    if delay_ratio_bp == 0 {
+                        self.units[slot].gauge_quanta = 0;
+                    }
+                }
+                self.finish_enemy_action();
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::XuanluDefenseLock {
+                def_bonus_bp,
+                turns,
+            } => {
+                self.notify_active_ability(actor);
+                let normal_turns = self.units[actor].normal_turns;
+                let state = &mut self.units[actor].enemy_state;
+                state.temp_defense_bonus_bp = def_bonus_bp;
+                state.temp_defense_expires_after_turn = normal_turns.saturating_add(turns);
+                state.toughness_locked = true;
+                self.finish_enemy_action();
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::XuanluFlamboyantGore {
+                base_multiplier_bp,
+                per_minion_bonus_bp,
+                sp_hit_milli,
+            } => {
+                let minion_count = self
+                    .enemies()
+                    .filter(|&unit| {
+                        self.units[unit].hp > 0
+                            && self.units[unit].enemy_state.summon_owner == Some(actor)
+                    })
+                    .count() as u32;
+                let total_mult = u32::try_from(
+                    u64::from(base_multiplier_bp).saturating_mul(10_000_u64.saturating_add(
+                        u64::from(minion_count).saturating_mul(u64::from(per_minion_bonus_bp)),
+                    )) / 10_000,
+                )
+                .unwrap_or(u32::MAX);
+                let targets: Vec<_> = self
+                    .party_units()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .collect();
+                if let Some(&primary) = targets.first() {
+                    self.resolve_official_enemy_split_aoe(
+                        actor,
+                        primary,
+                        &targets,
+                        Element::Thunder,
+                        &[1_500, 1_700, 1_700, 1_700, 1_700, 1_700],
+                        total_mult,
+                        sp_hit_milli,
+                        None,
+                    );
+                }
+                self.units[actor].enemy_state.extra_action_enabled = false;
+                let twigs: Vec<_> = self
+                    .enemies()
+                    .filter(|&unit| {
+                        self.units[unit].hp > 0
+                            && self.units[unit].enemy_state.summon_owner == Some(actor)
+                    })
+                    .collect();
+                for twig in twigs {
+                    self.confirm_defeat(actor, twig);
+                }
+                EnemyTurnFlow::EndTurn
+            }
+            EnemySkillAction::XuanluYellowTwigBuff { attack_bp, turns } => {
+                self.notify_active_ability(actor);
+                let deer = self.enemies().find(|&unit| {
+                    self.units[unit].hp > 0
+                        && matches!(
+                            &self.plan.units[unit].kit,
+                            Kit::OfficialEnemy(other) if other.enemy_id == "2024010"
+                        )
+                });
+                if let Some(deer) = deer {
+                    let deer_turns = self.units[deer].normal_turns;
+                    let st = &mut self.units[deer].enemy_state;
+                    st.temp_attack_stacks = 1;
+                    st.temp_attack_per_stack_bp = attack_bp;
+                    st.temp_attack_expires_after_turn = deer_turns.saturating_add(turns);
+                }
+                self.finish_enemy_action();
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::XuanluYellowTwigCounter => {
+                self.notify_active_ability(actor);
+                let st = &mut self.units[actor].enemy_state;
+                st.counter_stance = true;
+                st.counter_attack = Some(EnemyCounterSpec {
+                    element: Element::Thunder,
+                    multiplier_bp: 25_000,
+                    sp_hit_milli: 10_000,
+                });
+                self.finish_enemy_action();
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::XuanluFruitTwigGrow { is_final } => {
+                self.notify_active_ability(actor);
+                if is_final {
+                    let deer = self.enemies().find(|&unit| {
+                        self.units[unit].hp > 0
+                            && matches!(
+                                &self.plan.units[unit].kit,
+                                Kit::OfficialEnemy(other) if other.enemy_id == "2024010"
+                            )
+                    });
+                    if let Some(deer) = deer {
+                        self.units[deer].enemy_state.xuanlu_can_use_ultra = true;
+                        self.advance(deer, 10_000);
+                    }
+                }
+                self.finish_enemy_action();
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::HoolayDevastation {
+                ally_delay_bp,
+                enemy_delay_bp,
+                ally_multiplier_bp,
+                enemy_multiplier_bp,
+            } => {
+                let targets: Vec<_> = self
+                    .party_units()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .collect();
+                for &target in &targets {
+                    self.delay_action(actor, target, ally_delay_bp as u16);
+                }
+                let teammates: Vec<_> = self
+                    .enemies()
+                    .filter(|&unit| unit != actor && self.units[unit].hp > 0)
+                    .collect();
+                for &mate in &teammates {
+                    self.delay_action(actor, mate, enemy_delay_bp as u16);
+                }
+                if let Some(&primary) = targets.first() {
+                    self.resolve_official_enemy_split_aoe(
+                        actor,
+                        primary,
+                        &targets,
+                        Element::Thunder,
+                        &[10_000],
+                        ally_multiplier_bp,
+                        0,
+                        None,
+                    );
+                }
+                // Massive Thunder damage to Hoolay's own wolf teammates (Skill04 params[3]=1000).
+                if enemy_multiplier_bp > 0 {
+                    for mate in teammates {
+                        if self.units[mate].hp > 0 {
+                            let dmg = u32::try_from(
+                                u64::from(self.effective_attack(actor))
+                                    .saturating_mul(u64::from(enemy_multiplier_bp))
+                                    / 10_000,
+                            )
+                            .unwrap_or(u32::MAX);
+                            let dealt = dmg.min(self.units[mate].hp);
+                            self.units[mate].hp = self.units[mate].hp.saturating_sub(dealt);
+                            if self.units[mate].hp == 0 {
+                                self.confirm_defeat(actor, mate);
+                            }
+                        }
+                    }
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::SingleSplitAttack {
+                element,
+                multiplier_bp,
+                splits,
+                sp_hit_milli,
+                on_hit,
+            } => {
+                if let Some(target) = self.select_official_enemy_target(actor) {
+                    self.resolve_official_enemy_ratio_split_single(
+                        actor,
+                        target,
+                        element,
+                        splits,
+                        multiplier_bp,
+                        sp_hit_milli,
+                        on_hit,
+                    );
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::BlastSplitAttack {
+                element,
+                main_multiplier_bp,
+                adjacent_multiplier_bp,
+                splits,
+                sp_hit_milli,
+                adjacent_sp_hit_milli,
+                on_hit,
+            } => {
+                if let Some(primary) = self.select_official_enemy_target(actor) {
+                    let targets = self.blast_enemy_targets(
+                        primary,
+                        main_multiplier_bp,
+                        adjacent_multiplier_bp,
+                        sp_hit_milli,
+                        adjacent_sp_hit_milli,
+                    );
+                    self.resolve_official_enemy_split_blast(
+                        actor, primary, &targets, element, splits,
+                    );
+                    if let Some(effect) = on_hit {
+                        for (target, _, _) in targets {
+                            if self.units[target].hp > 0 {
+                                self.apply_enemy_on_hit_effect(actor, target, effect, false);
+                            }
+                        }
+                    }
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::AllSplitAttack {
+                element,
+                multiplier_bp,
+                splits,
+                sp_hit_milli,
+                on_hit,
+            } => {
+                let targets: Vec<_> = self
+                    .party_units()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .collect();
+                if let Some(&primary) = targets.first() {
+                    self.resolve_official_enemy_split_aoe(
+                        actor,
+                        primary,
+                        &targets,
+                        element,
+                        splits,
+                        multiplier_bp,
+                        sp_hit_milli,
+                        on_hit,
+                    );
+                }
+                // Yanqing Skill06 clears Charge after firing.
+                self.units[actor].enemy_state.enhanced_state = false;
+                EnemyTurnFlow::Continue
+            }
         };
         if kit.passive == EnemyPassiveKind::HarpySwiftMonitor {
             let harpies: Vec<_> = self
@@ -7750,11 +8285,55 @@ impl Battle<'_> {
                 Some(actor),
             );
         }
+        // Expire Ebon Deer Skill07 (蕉覆) DEF buff & Weakness Lock at turn start.
+        if self.units[actor].enemy_state.temp_defense_bonus_bp > 0
+            && self.units[actor].normal_turns
+                >= self.units[actor]
+                    .enemy_state
+                    .temp_defense_expires_after_turn
+        {
+            let state = &mut self.units[actor].enemy_state;
+            state.temp_defense_bonus_bp = 0;
+            state.temp_defense_expires_after_turn = 0;
+            if !state.yanqing_sword_formation_active {
+                state.toughness_locked = false;
+            }
+        }
+        // Hoolay SkillP03 (听我孤嚎，群狼追从): periodically summon Borisin wolves when < 5 enemies.
+        if let Kit::OfficialEnemy(kit) = &self.plan.units[actor].kit
+            && let EnemyPassiveKind::HoolayWarhead { wolf_delay_bp, .. } = kit.passive
+            && self.units[actor].hp > 0
+        {
+            if self.units[actor].enemy_state.hoolay_summon_cd == 0 {
+                let living_enemies = self
+                    .enemies()
+                    .filter(|&unit| self.units[unit].hp > 0)
+                    .count();
+                if living_enemies < 5 {
+                    self.summon_hoolay_wolves(actor, wolf_delay_bp);
+                    self.units[actor].enemy_state.hoolay_summon_cd = 2;
+                }
+            } else {
+                self.units[actor].enemy_state.hoolay_summon_cd = self.units[actor]
+                    .enemy_state
+                    .hoolay_summon_cd
+                    .saturating_sub(1);
+            }
+        }
     }
 
     pub(super) fn on_official_enemy_turn_end(&mut self, actor: usize) {
         if self.units[actor].enemy_state.svarog_arm_summon_cd > 0 {
             self.units[actor].enemy_state.svarog_arm_summon_cd -= 1;
+        }
+        // Reset Kafka Pursuit follow-up trigger budget at the end of Kafka's turn.
+        if let Kit::OfficialEnemy(kit) = &self.plan.units[actor].kit
+            && let EnemyPassiveKind::KafkaPursuit {
+                max_triggers_per_turn,
+                ..
+            } = kit.passive
+        {
+            self.units[actor].enemy_state.kafka_pursuit_charges = max_triggers_per_turn;
         }
         let is_peacock = matches!(
             &self.plan.units[actor].kit,
@@ -9264,6 +9843,9 @@ impl Battle<'_> {
         self.resolve_follow_ups();
         self.notify_enemies_enemy_attacked();
         self.trigger_supporting_fire(actor, target);
+        if self.enemies().contains(&actor) && self.is_party_unit(target) {
+            self.trigger_kafka_pursuit_on_target(target, Some(actor));
+        }
     }
 
     fn reset_all_black_tide_revenge_flags(&mut self) {
@@ -11184,6 +11766,15 @@ impl Battle<'_> {
                 // IPC Grunts (8032010 / 8032020) and Magical Troupe (5012100) do not reset
                 // enhanced_state on Weakness Break (Magical Troupe reverts Sun -> Rain at own turn start).
             }
+            Some(EliteAiKind::YanqingBoss) => {
+                // MMonster_W2_Yanqing_00_RemoveOneMore: OnBeingBreak decrements even AICounter {2,4,6,8} by 1.
+                if matches!(state.ai_flag, 2 | 4 | 6 | 8) {
+                    state.ai_flag -= 1;
+                }
+                had_enhanced = state.enhanced_state;
+                state.enhanced_state = false;
+            }
+            Some(EliteAiKind::KafkaBoss) | Some(EliteAiKind::XuanluBoss) => {}
             _ => {
                 state.ai_phase = 1;
                 state.ai_flag = 1;
@@ -11216,6 +11807,15 @@ impl Battle<'_> {
                 state.moon_rage = false;
                 state.speed_ratio_bonus_bp = 0;
                 had_enhanced = true;
+            }
+            EnemyPassiveKind::HoolayWarhead { .. } => {
+                state.ai_flag = 1;
+                if state.moon_rage {
+                    state.moon_rage = false;
+                    state.speed_ratio_bonus_bp = 0;
+                    state.hoolay_bloodlust = 0;
+                    had_enhanced = true;
+                }
             }
             EnemyPassiveKind::PerformancePoint { .. }
                 if state.performance_points > 0 && !state.performance_point_transferred =>
@@ -11282,9 +11882,15 @@ impl Battle<'_> {
             self.clear_edicts_from(target);
         }
         if matches!(elite_kind, Some(EliteAiKind::HowlingCasket))
-            || matches!(passive, EnemyPassiveKind::MoonRage { .. })
+            || matches!(
+                passive,
+                EnemyPassiveKind::MoonRage { .. } | EnemyPassiveKind::HoolayWarhead { .. }
+            )
         {
             self.refresh_moon_rage_countdown();
+        }
+        if matches!(passive, EnemyPassiveKind::YanqingFlyingSword) && self.units[target].hp > 0 {
+            self.confirm_defeat(actor, target);
         }
 
         if had_enhanced {
@@ -11519,6 +12125,7 @@ impl Battle<'_> {
             self.trigger_griffin_shadow_followups(actor);
         }
         if self.enemy_moon_rage_active {
+            self.on_hoolay_enemy_attack_in_moon_rage();
             return;
         }
         let threshold = self.enemies().find_map(|enemy| {
@@ -11530,6 +12137,10 @@ impl Battle<'_> {
             };
             match kit.passive {
                 EnemyPassiveKind::MoonRage { threshold, .. } if threshold > 0 => Some(threshold),
+                EnemyPassiveKind::HoolayWarhead {
+                    moon_rage_threshold,
+                    ..
+                } if moon_rage_threshold > 0 => Some(moon_rage_threshold),
                 _ => None,
             }
         });
@@ -11555,24 +12166,49 @@ impl Battle<'_> {
             if self.units[enemy].hp == 0 {
                 continue;
             }
-            let speed_bonus_bp = match &self.plan.units[enemy].kit {
+            let boss_phase = self.units[enemy].enemy_state.boss_phase;
+            let rage_spec = match &self.plan.units[enemy].kit {
                 Kit::OfficialEnemy(kit) => match kit.passive {
-                    EnemyPassiveKind::MoonRage { speed_bonus_bp, .. } => Some(speed_bonus_bp),
+                    EnemyPassiveKind::MoonRage { speed_bonus_bp, .. } => {
+                        Some((speed_bonus_bp, None))
+                    }
+                    EnemyPassiveKind::HoolayWarhead {
+                        phase1_speed_bp,
+                        phase2_speed_bp,
+                        start_bloodlust,
+                        ..
+                    } => {
+                        let speed = if boss_phase >= 2 {
+                            phase2_speed_bp
+                        } else {
+                            phase1_speed_bp
+                        };
+                        Some((speed, Some(start_bloodlust)))
+                    }
                     _ => None,
                 },
                 _ => None,
             };
-            if let Some(speed_bonus_bp) = speed_bonus_bp {
+            if let Some((speed_bonus_bp, hoolay_start_bloodlust)) = rage_spec {
                 let state = &mut self.units[enemy].enemy_state;
                 let was_raging = state.moon_rage;
                 state.moon_rage = true;
                 state.speed_ratio_bonus_bp = speed_bonus_bp;
+                if let Some(start_bloodlust) = hoolay_start_bloodlust {
+                    state.hoolay_bloodlust = start_bloodlust;
+                    if boss_phase >= 2 {
+                        state.ai_flag = 5;
+                    }
+                }
                 if !was_raging {
                     self.emit(
                         EventKind::StatusApplied(StatusKind::EnemyEnhanced),
                         Some(enemy),
                         Some(enemy),
                     );
+                }
+                if hoolay_start_bloodlust.is_some() {
+                    self.advance(enemy, 10_000);
                 }
             }
         }
@@ -11584,10 +12220,18 @@ impl Battle<'_> {
         self.enemy_bloodlust_stacks = 0;
         let enemies: Vec<_> = self.enemies().collect();
         for enemy in enemies {
+            let is_hoolay = matches!(
+                &self.plan.units[enemy].kit,
+                Kit::OfficialEnemy(kit) if matches!(kit.passive, EnemyPassiveKind::HoolayWarhead { .. })
+            );
             let state = &mut self.units[enemy].enemy_state;
             if state.moon_rage {
                 state.moon_rage = false;
                 state.speed_ratio_bonus_bp = 0;
+                state.hoolay_bloodlust = 0;
+                if is_hoolay {
+                    state.ai_flag = 1;
+                }
                 if self.units[enemy].hp > 0 {
                     self.emit(
                         EventKind::StatusExpired(StatusKind::EnemyEnhanced),
@@ -11846,11 +12490,91 @@ impl Battle<'_> {
                 self.end_manta_passive_up_countdown();
             }
         }
+        // Yanqing Flying Sword defeat: when all swords are defeated, unlock Yanqing's weaknesses,
+        // remove +50 SPD, and deal 10% Max HP (floor 1 HP) to Yanqing (Monster_W2_Yanqing_00_Skill02_Insert_Over).
+        if let Some(owner) = self.units[dead_enemy].enemy_state.summon_owner
+            && self.units[owner].hp > 0
+            && self.units[owner].enemy_state.yanqing_sword_formation_active
+            && matches!(
+                &self.plan.units[dead_enemy].kit,
+                Kit::OfficialEnemy(kit) if kit.passive == EnemyPassiveKind::YanqingFlyingSword
+            )
+        {
+            let any_sword_alive = self.enemies().any(|unit| {
+                unit != dead_enemy
+                    && self.units[unit].hp > 0
+                    && self.units[unit].enemy_state.summon_owner == Some(owner)
+                    && matches!(
+                        &self.plan.units[unit].kit,
+                        Kit::OfficialEnemy(kit) if kit.passive == EnemyPassiveKind::YanqingFlyingSword
+                    )
+            });
+            if !any_sword_alive {
+                let break_hp_loss_bp = match &self.plan.units[owner].kit {
+                    Kit::OfficialEnemy(kit) => match kit.passive {
+                        EnemyPassiveKind::YanqingSwordFormation {
+                            break_hp_loss_bp, ..
+                        } => break_hp_loss_bp,
+                        _ => 1_000,
+                    },
+                    _ => 1_000,
+                };
+                let state = &mut self.units[owner].enemy_state;
+                state.yanqing_sword_formation_active = false;
+                state.toughness_locked = false;
+                state.speed_bonus_micros = 0;
+                let max_hp = self.effective_max_hp(owner);
+                let raw_loss = percentage_of(max_hp, break_hp_loss_bp);
+                let max_allowed = self.units[owner].hp.saturating_sub(1);
+                let loss = raw_loss.min(max_allowed);
+                if loss > 0 {
+                    self.units[owner].hp -= loss;
+                    self.enemy_hp_lost = self.enemy_hp_lost.saturating_add(loss);
+                    self.emit(
+                        EventKind::Damage {
+                            kind: DamageKind::Additional,
+                            amount: loss,
+                            hp_loss: loss,
+                            absorbed: 0,
+                            critical: false,
+                        },
+                        Some(owner),
+                        Some(owner),
+                    );
+                }
+            }
+        }
+        // Hoolay final defeat: ForceKill all living Borisin wolves (MMonster_W2_LycanKing_00_RageListener OnBeforeDying).
+        if matches!(
+            &self.plan.units[dead_enemy].kit,
+            Kit::OfficialEnemy(kit) if matches!(kit.passive, EnemyPassiveKind::HoolayWarhead { .. })
+        ) {
+            let wolves: Vec<_> = self
+                .enemies()
+                .filter(|&unit| {
+                    unit != dead_enemy
+                        && self.units[unit].hp > 0
+                        && matches!(
+                            &self.plan.units[unit].kit,
+                            Kit::OfficialEnemy(other)
+                                if other.enemy_id == "2032010" || other.enemy_id == "2032020"
+                        )
+                })
+                .collect();
+            for wolf in wolves {
+                self.confirm_defeat(dead_enemy, wolf);
+            }
+        }
         let any_living_moon_rage = self.enemies().any(|enemy| {
             self.units[enemy].hp > 0
                 && matches!(
                     &self.plan.units[enemy].kit,
-                    Kit::OfficialEnemy(kit) if matches!(kit.passive, EnemyPassiveKind::MoonRage { .. })
+                    Kit::OfficialEnemy(kit)
+                        if matches!(
+                            kit.passive,
+                            EnemyPassiveKind::MoonRage { .. }
+                                | EnemyPassiveKind::HoolayWarhead { .. }
+                        )
                 )
         });
         if !any_living_moon_rage {
@@ -12752,6 +13476,9 @@ impl Battle<'_> {
         self.resolve_follow_ups();
         self.notify_enemies_enemy_attacked();
         self.trigger_supporting_fire(actor, target);
+        if self.enemies().contains(&actor) && self.is_party_unit(target) {
+            self.trigger_kafka_pursuit_on_target(target, Some(actor));
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -12852,6 +13579,9 @@ impl Battle<'_> {
         self.resolve_follow_ups();
         self.notify_enemies_enemy_attacked();
         self.trigger_supporting_fire(actor, target);
+        if self.enemies().contains(&actor) && self.is_party_unit(target) {
+            self.trigger_kafka_pursuit_on_target(target, Some(actor));
+        }
     }
 
     fn resolve_official_enemy_single_hit(
@@ -12913,6 +13643,9 @@ impl Battle<'_> {
         self.resolve_follow_ups();
         self.notify_enemies_enemy_attacked();
         self.trigger_supporting_fire(actor, target);
+        if self.enemies().contains(&actor) && self.is_party_unit(target) {
+            self.trigger_kafka_pursuit_on_target(target, Some(actor));
+        }
     }
 
     fn resolve_official_enemy_multi_hit(
@@ -13386,6 +14119,14 @@ impl Battle<'_> {
                     self.apply_terrified(actor, target);
                 }
             }
+            EnemyOnHit::Outrage {
+                base_chance_bp,
+                turns,
+            } => {
+                if self.roll_status(actor, target, base_chance_bp, true) {
+                    self.apply_debuff(actor, target, DebuffKind::Outrage, 0, turns);
+                }
+            }
             EnemyOnHit::DetonateMark {
                 base_chance_bp,
                 multiplier_bp,
@@ -13750,6 +14491,9 @@ impl Battle<'_> {
         self.resolve_follow_ups();
         self.notify_enemies_enemy_attacked();
         self.trigger_supporting_fire(actor, target);
+        if self.enemies().contains(&actor) && self.is_party_unit(target) {
+            self.trigger_kafka_pursuit_on_target(target, Some(actor));
+        }
     }
 
     fn resolve_official_enemy_split_blast(
@@ -14853,6 +15597,9 @@ impl Battle<'_> {
         } else {
             scale
         };
+        if self.units[target].enemy_state.yanqing_sword_secret_weakness == Some(element) {
+            self.units[target].enemy_state.dynamic_weaknesses[element.index()] = true;
+        }
         let mut hit_weakness = self.has_weakness(target, element)
             || self
                 .memosprite_owner(actor)
@@ -16455,7 +17202,7 @@ impl Battle<'_> {
         }
     }
 
-    fn on_boss_phase_changed(&mut self, target: usize, _new_phase: u8) {
+    fn on_boss_phase_changed(&mut self, target: usize, new_phase: u8) {
         let elite_kind = match &self.plan.units[target].kit {
             Kit::OfficialEnemy(kit) => match kit.selector {
                 EnemyActionSelector::Elite(kind) => Some(kind),
@@ -16478,6 +17225,287 @@ impl Battle<'_> {
                 self.units[target].enemy_state.svarog_arm_summon_cd = 0;
             }
             _ => {}
+        }
+
+        let passive = match &self.plan.units[target].kit {
+            Kit::OfficialEnemy(kit) => kit.passive,
+            _ => return,
+        };
+        match passive {
+            EnemyPassiveKind::KafkaPursuit {
+                max_triggers_per_turn,
+                ..
+            } => {
+                self.units[target].enemy_state.kafka_pursuit_charges = max_triggers_per_turn;
+            }
+            EnemyPassiveKind::YanqingSwordFormation { .. } => {
+                let state = &mut self.units[target].enemy_state;
+                state.yanqing_sword_formation_active = false;
+                state.speed_bonus_micros = 0;
+                let swords: Vec<_> = self
+                    .enemies()
+                    .filter(|&unit| {
+                        self.units[unit].hp > 0
+                            && self.units[unit].enemy_state.summon_owner == Some(target)
+                            && matches!(
+                                &self.plan.units[unit].kit,
+                                Kit::OfficialEnemy(other)
+                                    if other.passive == EnemyPassiveKind::YanqingFlyingSword
+                            )
+                    })
+                    .collect();
+                for sword in swords {
+                    self.units[sword].enemy_state.summon_owner = None;
+                    self.confirm_defeat(target, sword);
+                }
+            }
+            EnemyPassiveKind::XuanluBoss => {
+                let state = &mut self.units[target].enemy_state;
+                state.xuanlu_turn_flag = 1;
+                state.xuanlu_can_use_ultra = false;
+                state.temp_defense_bonus_bp = 0;
+                state.temp_defense_expires_after_turn = 0;
+            }
+            EnemyPassiveKind::HoolayWarhead {
+                phase2_speed_bp,
+                wolf_delay_bp,
+                ..
+            } if new_phase >= 2 => {
+                let state = &mut self.units[target].enemy_state;
+                state.hoolay_summon_cd = 0;
+                if state.moon_rage {
+                    state.speed_ratio_bonus_bp = phase2_speed_bp;
+                    state.ai_flag = 5;
+                }
+                let living_enemies = self
+                    .enemies()
+                    .filter(|&unit| self.units[unit].hp > 0)
+                    .count();
+                if living_enemies < 5 {
+                    self.summon_hoolay_wolves(target, wolf_delay_bp);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn unit_has_shock(&self, target: usize) -> bool {
+        self.has_elemental_dot(target, Element::Thunder)
+    }
+
+    pub(super) fn process_ally_dominated_turn_start(&mut self, actor: usize) -> bool {
+        let Some((_source, damage_ratio_bp)) = self.dominated_info(actor) else {
+            return false;
+        };
+        let teammates: Vec<_> = self
+            .party_units()
+            .filter(|&unit| unit != actor && self.units[unit].hp > 0)
+            .collect();
+        if !teammates.is_empty() {
+            let idx = self.rng.below(teammates.len() as u64) as usize;
+            let victim = teammates[idx];
+            self.resolve_official_enemy_single_hit(
+                actor,
+                victim,
+                Element::Physical,
+                damage_ratio_bp,
+                0,
+                None,
+            );
+            if self.units[victim].hp > 0 && self.unit_has_shock(victim) {
+                self.trigger_kafka_pursuit_on_target(victim, None);
+            }
+        }
+        true
+    }
+
+    fn trigger_kafka_pursuit_on_target(&mut self, target: usize, exclude_enemy: Option<usize>) {
+        if self.units[target].hp == 0 || !self.unit_has_shock(target) {
+            return;
+        }
+        let kafkas: Vec<(usize, u32, u32)> = self
+            .enemies()
+            .filter_map(|enemy| {
+                if Some(enemy) == exclude_enemy
+                    || self.units[enemy].hp == 0
+                    || self.units[enemy].toughness == 0
+                    || self.is_crowd_controlled(enemy)
+                    || self.units[enemy].enemy_state.kafka_pursuit_charges == 0
+                {
+                    return None;
+                }
+                let Kit::OfficialEnemy(kit) = &self.plan.units[enemy].kit else {
+                    return None;
+                };
+                match kit.passive {
+                    EnemyPassiveKind::KafkaPursuit {
+                        multiplier_bp,
+                        sp_hit_milli,
+                        ..
+                    } => Some((enemy, multiplier_bp, sp_hit_milli)),
+                    _ => None,
+                }
+            })
+            .collect();
+        for (kafka, multiplier_bp, sp_hit_milli) in kafkas {
+            if self.units[target].hp == 0 || self.units[kafka].hp == 0 {
+                break;
+            }
+            self.units[kafka].enemy_state.kafka_pursuit_charges = self.units[kafka]
+                .enemy_state
+                .kafka_pursuit_charges
+                .saturating_sub(1);
+            self.resolve_official_enemy_ratio_split_single(
+                kafka,
+                target,
+                Element::Thunder,
+                &[1_500, 1_500, 1_500, 1_500, 1_500, 2_500],
+                multiplier_bp,
+                sp_hit_milli,
+                None,
+            );
+            if self.units[target].hp > 0 && self.unit_has_shock(target) {
+                self.detonate_dots(kafka, target, Element::Thunder, 10_000, Action::Skill);
+            }
+        }
+    }
+
+    fn summon_hoolay_wolves(&mut self, actor: usize, wolf_delay_bp: [u32; 2]) {
+        for (idx, enemy_id) in ["2032010", "2032020"].into_iter().enumerate() {
+            let living_enemies = self
+                .enemies()
+                .filter(|&unit| self.units[unit].hp > 0)
+                .count();
+            if living_enemies >= 5 {
+                break;
+            }
+            let slot = self.enemies().find(|&unit| {
+                self.units[unit].hp == 0
+                    && self.units[unit].enemy_state.dormant_summon
+                    && matches!(
+                        &self.plan.units[unit].kit,
+                        Kit::OfficialEnemy(other) if other.enemy_id == enemy_id
+                    )
+            });
+            if let Some(slot) = slot {
+                self.activate_dormant_summon(actor, slot, false, Some(wolf_delay_bp[idx]));
+                if self.enemy_moon_rage_active {
+                    let st = &mut self.units[slot].enemy_state;
+                    st.moon_rage = true;
+                    st.speed_ratio_bonus_bp = 4_000;
+                }
+            }
+        }
+    }
+
+    fn on_hoolay_enemy_attack_in_moon_rage(&mut self) {
+        let hoolays: Vec<(usize, u8, u32, u32)> = self
+            .enemies()
+            .filter_map(|enemy| {
+                if self.units[enemy].hp == 0 || !self.units[enemy].enemy_state.moon_rage {
+                    return None;
+                }
+                let Kit::OfficialEnemy(kit) = &self.plan.units[enemy].kit else {
+                    return None;
+                };
+                match kit.passive {
+                    EnemyPassiveKind::HoolayWarhead {
+                        max_bloodlust,
+                        lupine_chase_multiplier_bp,
+                        lupine_chase_sp_hit_milli,
+                        ..
+                    } => Some((
+                        enemy,
+                        max_bloodlust,
+                        lupine_chase_multiplier_bp,
+                        lupine_chase_sp_hit_milli,
+                    )),
+                    _ => None,
+                }
+            })
+            .collect();
+        for (hoolay, max_bloodlust, chase_mult_bp, chase_sp_milli) in hoolays {
+            if self.units[hoolay].hp == 0 {
+                continue;
+            }
+            let count = self.units[hoolay]
+                .enemy_state
+                .hoolay_bloodlust
+                .saturating_add(1)
+                .min(max_bloodlust);
+            self.units[hoolay].enemy_state.hoolay_bloodlust = count;
+            if count >= max_bloodlust
+                && self.units[hoolay].toughness > 0
+                && !self.is_crowd_controlled(hoolay)
+            {
+                self.units[hoolay].enemy_state.hoolay_bloodlust = 0;
+                if let Some(target) = self.select_official_enemy_target(hoolay) {
+                    self.resolve_official_enemy_single_hit(
+                        hoolay,
+                        target,
+                        Element::Thunder,
+                        chase_mult_bp,
+                        chase_sp_milli,
+                        None,
+                    );
+                }
+            }
+        }
+    }
+
+    fn on_hoolay_ally_attack_in_moon_rage(&mut self, attacker: usize) {
+        if !self.enemy_moon_rage_active {
+            return;
+        }
+        let hoolays: Vec<(usize, u8, u16, u32)> = self
+            .enemies()
+            .filter_map(|enemy| {
+                if self.units[enemy].hp == 0
+                    || !self.units[enemy].enemy_state.moon_rage
+                    || self.units[enemy].enemy_state.hoolay_bloodlust == 0
+                {
+                    return None;
+                }
+                let Kit::OfficialEnemy(kit) = &self.plan.units[enemy].kit else {
+                    return None;
+                };
+                match kit.passive {
+                    EnemyPassiveKind::HoolayWarhead {
+                        reset_bloodlust,
+                        zero_bloodlust_toughness_damage,
+                        zero_bloodlust_delay_bp,
+                        ..
+                    } => Some((
+                        enemy,
+                        reset_bloodlust,
+                        zero_bloodlust_toughness_damage,
+                        zero_bloodlust_delay_bp,
+                    )),
+                    _ => None,
+                }
+            })
+            .collect();
+        for (hoolay, reset_bloodlust, toughness_dmg, delay_bp) in hoolays {
+            if self.units[hoolay].hp == 0 {
+                continue;
+            }
+            let next = self.units[hoolay]
+                .enemy_state
+                .hoolay_bloodlust
+                .saturating_sub(1);
+            self.units[hoolay].enemy_state.hoolay_bloodlust = next;
+            if next == 0 {
+                self.units[hoolay].enemy_state.hoolay_bloodlust = reset_bloodlust;
+                self.delay_action(attacker, hoolay, delay_bp as u16);
+                let current_toughness = self.units[hoolay].toughness;
+                if current_toughness > 0 && !self.units[hoolay].enemy_state.toughness_locked {
+                    let next_toughness = current_toughness.saturating_sub(toughness_dmg);
+                    self.set_toughness(attacker, hoolay, next_toughness);
+                    if next_toughness == 0 {
+                        self.on_enemy_weakness_broken(attacker, hoolay);
+                    }
+                }
+            }
         }
     }
 
