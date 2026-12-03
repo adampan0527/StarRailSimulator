@@ -171,6 +171,12 @@ pub(super) struct EnemyRuntimeState {
     pub beacon_enhanced_dr_bp: u32,
     pub serpent_retaliated_this_turn: Vec<usize>,
     pub next_turn_delay_ratio_bp: Option<u32>,
+    pub svarog_captured_ally: Option<usize>,
+    pub svarog_arm_summon_cd: u8,
+    pub mirror_copied_element: Option<Element>,
+    pub mirror_copied_multiplier_bp: u32,
+    pub mirror_copied_sp_milli: u32,
+    pub mirror_copied_blast: bool,
 }
 
 impl EnemyRuntimeState {
@@ -320,6 +326,8 @@ pub(super) struct EnemySelectContext {
     pub has_eater_devour_target: bool,
     pub has_left_three_ally: bool,
     pub has_right_three_ally: bool,
+    pub any_ally_captured_by_svarog: bool,
+    pub svarog_summoner_disabled: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -609,6 +617,9 @@ pub(super) enum EnemyPassiveKind {
         corrosion_heal_bp: u32,
         corrosion_strongth_bp: u32,
     },
+    MirrorMemeCopy,
+    BronyaWeaknessLock,
+    SvarogRobotArm,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1507,6 +1518,60 @@ pub(super) enum EnemySkillAction {
         corrosion_heal_bp: u32,
         corrosion_strongth_bp: u32,
     },
+    MirrorMemeCopy {
+        elite_chance_bp: u32,
+    },
+    MirrorMemeMimicAttack,
+    CocoliaChillingSpikes {
+        element: Element,
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+    },
+    CocoliaSummonIceEdges,
+    CocoliaCharge {
+        damage_bonus_bp: u32,
+    },
+    CocoliaPunishment {
+        element: Element,
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+    },
+    GepardSummonAndLock {
+        lock_turns: u32,
+    },
+    GepardBarrierAllTeammates,
+    GepardFrigidWaterfall {
+        element: Element,
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+    },
+    BronyaRedeployTeammate,
+    BronyaSummonGuards,
+    SvarogSummonArm,
+    SvarogBombardment {
+        element: Element,
+        hit_count: u8,
+        per_hit_multiplier_bp: u32,
+        per_hit_sp_milli: u32,
+        def_down_chance_bp: u32,
+        def_down_bp: u32,
+        def_down_turns: u32,
+    },
+    SvarogArmCapture {
+        max_hp_ratio_bp: u32,
+        sp_hit_milli: u32,
+    },
+    SvarogArmSqueeze {
+        max_hp_ratio_bp: u32,
+        sp_hit_milli: u32,
+    },
+    SvarogArmOverload,
+    SvarogArmSelfDestruct {
+        element: Element,
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+    },
+    SvarogArmWait,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1575,6 +1640,12 @@ pub(super) enum EliteAiKind {
     MoonUnicorn,
     LadyOfCrashingWaves,
     GoldenBloodSerpent,
+    MirrorMeme,
+    Cocolia,
+    Gepard,
+    Bronya,
+    Svarog,
+    SvarogArm,
 }
 
 #[derive(Clone, Debug)]
@@ -1621,7 +1692,7 @@ pub(super) struct OfficialEnemyKit {
 
 impl OfficialEnemyKit {
     pub fn max_boss_phases(&self) -> u8 {
-        if self.rank_tier >= 4 { 2 } else { 1 }
+        if self.rank_tier >= 3 { 2 } else { 1 }
     }
 
     pub fn init_runtime_state(&self) -> EnemyRuntimeState {
@@ -1645,9 +1716,17 @@ impl OfficialEnemyKit {
         };
         let initial_flag = match self.selector {
             EnemyActionSelector::Elite(EliteAiKind::MrDomescreen) => 0,
-            EnemyActionSelector::Elite(EliteAiKind::WoodenLupus) => 2,
+            EnemyActionSelector::Elite(EliteAiKind::WoodenLupus | EliteAiKind::Bronya) => 2,
             _ => 1,
         };
+        let initial_aux_counter = match self.selector {
+            EnemyActionSelector::Elite(EliteAiKind::Gepard) => 1,
+            _ => 0,
+        };
+        let initial_aux_flag = matches!(
+            self.selector,
+            EnemyActionSelector::Elite(EliteAiKind::SvarogArm)
+        );
         let initial_extra_action_enabled = self.actions_per_turn >= 2
             && !matches!(
                 self.selector,
@@ -1733,8 +1812,8 @@ impl OfficialEnemyKit {
             revived_in_current_hit: false,
             last_hit_attack_index: 0,
             extra_action_enabled: initial_extra_action_enabled,
-            aux_counter: 0,
-            aux_flag: false,
+            aux_counter: initial_aux_counter,
+            aux_flag: initial_aux_flag,
             dormant_summon: self.starts_dormant,
             summon_owner: None,
             toughness_locked: false,
@@ -1790,6 +1869,12 @@ impl OfficialEnemyKit {
             beacon_enhanced_dr_bp: 0,
             serpent_retaliated_this_turn: Vec::new(),
             next_turn_delay_ratio_bp: None,
+            svarog_captured_ally: None,
+            svarog_arm_summon_cd: 0,
+            mirror_copied_element: None,
+            mirror_copied_multiplier_bp: 0,
+            mirror_copied_sp_milli: 0,
+            mirror_copied_blast: false,
         }
     }
 
@@ -3422,6 +3507,150 @@ fn select_elite_skill(
                 Some(3) // Skill04 罪血涡旋
             }
         },
+        // 3012010 忆域迷因「何物藏于镜中」: AIFlag 1 -> Skill01 镜像认同 (-> 2); AIFlag 2 -> Skill02 (mimic attack).
+        EliteAiKind::MirrorMeme => match state.ai_flag {
+            1 => {
+                state.ai_flag = 2;
+                Some(0) // Skill01 镜像认同
+            }
+            _ => Some(1), // Skill02 copied attack
+        },
+        // 1004010 可可利亚: 2 actions/turn (OneMorePerTurn).
+        // AIFlag 1->2: Skill06; 2->3: Skill06; 3->4: (living_teammates<1? Skill02 : Skill06);
+        // 4->5: Skill04 (Freeze); 5->6: Skill05 (Charge, ends turn); 6->1: Skill03 (Punishment AoE, ends turn).
+        EliteAiKind::Cocolia => match state.ai_flag {
+            1 => {
+                state.ai_flag = 2;
+                Some(0) // Skill06 刺骨凝血的寒芒
+            }
+            2 => {
+                state.ai_flag = 3;
+                Some(0) // Skill06 刺骨凝血的寒芒
+            }
+            3 => {
+                state.ai_flag = 4;
+                if ctx.living_teammates < 1 {
+                    Some(1) // Skill02 漫长冰期的预兆
+                } else {
+                    Some(0) // Skill06 刺骨凝血的寒芒
+                }
+            }
+            4 => {
+                state.ai_flag = 5;
+                Some(3) // Skill04 永囚于此的白霜
+            }
+            5 => {
+                state.ai_flag = 6;
+                Some(4) // Skill05 雪国圣徒的烈怒
+            }
+            _ => {
+                state.ai_flag = 1;
+                Some(2) // Skill03 无尽长冬的绝罚
+            }
+        },
+        // 1004020 杰帕德: 2 actions/turn (OneMorePerTurn).
+        // Gepard_AICounter 1->2: Skill01; 2->3: Skill02; 3->4: Skill12 (Summon+Lock);
+        // 4->5: Skill03 (Barrier all teammates); 5->1: Skill04 (AoE, ends turn).
+        EliteAiKind::Gepard => match state.ai_flag {
+            1 => {
+                state.ai_flag = 2;
+                Some(0) // Skill01 一意之拳
+            }
+            2 => {
+                state.ai_flag = 3;
+                Some(1) // Skill02 霜之惩击
+            }
+            3 => {
+                state.ai_flag = 4;
+                Some(4) // Skill12 围攻打援
+            }
+            4 => {
+                state.ai_flag = 5;
+                Some(2) // Skill03 戍卫气场
+            }
+            _ => {
+                state.ai_flag = 1;
+                Some(3) // Skill04 极寒瀑流
+            }
+        },
+        // 1004030 布洛妮娅: 2 actions/turn (OneMorePerTurn).
+        // 1st action (OneMore present): Skill01 驭风的子弹.
+        // 2nd action: Bronya_AICounter_Act2==2 -> (teammates>=1? Skill02 Redeploy : Skill03 Summon) -> 1;
+        //             Bronya_AICounter_Act2==1 -> Skill04 Suppressing Shot -> 2.
+        EliteAiKind::Bronya => {
+            if ctx.has_more_actions {
+                Some(0) // Skill01 驭风的子弹
+            } else if state.ai_flag == 2 {
+                state.ai_flag = 1;
+                if ctx.living_teammates >= 1 {
+                    Some(1) // Skill02 作战再部署
+                } else {
+                    Some(2) // Skill03 增援协同
+                }
+            } else {
+                state.ai_flag = 2;
+                Some(3) // Skill04 压制射击
+            }
+        }
+        // 1014010 史瓦罗: 2 actions/turn (OneMorePerTurn).
+        // DecisionFlag 1->2: Skill01; 2->(OneMore? 4 : 3): Skill02;
+        // 3->4: (living_own_summons<1 && arm_cd==0 ? Skill07 Summon Arm : Skill02); 4->1: Skill04 Bombardment.
+        EliteAiKind::Svarog => match state.ai_flag {
+            1 => {
+                state.ai_flag = 2;
+                Some(0) // Skill01 驱逐拳击
+            }
+            2 => {
+                state.ai_flag = if ctx.has_more_actions { 4 } else { 3 };
+                Some(1) // Skill02 延烧光束
+            }
+            3 => {
+                state.ai_flag = 4;
+                if ctx.living_own_summons < 1 && state.svarog_arm_summon_cd == 0 {
+                    Some(3) // Skill07 增效部署
+                } else {
+                    Some(1) // Skill02 延烧光束
+                }
+            }
+            _ => {
+                state.ai_flag = 1;
+                Some(2) // Skill04 高效轰炸
+            }
+        },
+        // 1012040 辅助机械臂单元: PartDecisionFlag 1 -> Capture (Skill03) if ready & >1 allies & none captured & Svarog active,
+        // else Squeeze (Skill04) if holding captured ally, else Wait (Skill02).
+        // PartDecisionFlag 2 -> Overload (Skill06) -> 3; PartDecisionFlag 3 -> Self-Destruct (Skill05).
+        EliteAiKind::SvarogArm => match state.ai_flag {
+            1 => {
+                if state.aux_flag
+                    && ctx.living_allies > 1
+                    && !ctx.any_ally_captured_by_svarog
+                    && !ctx.svarog_summoner_disabled
+                {
+                    state.aux_flag = false;
+                    Some(1) // Skill03 巨掌之间
+                } else if state.svarog_captured_ally.is_some() {
+                    Some(2) // Skill04 失能电场
+                } else {
+                    Some(0) // Skill02 等待指令
+                }
+            }
+            2 => {
+                if ctx.svarog_summoner_disabled {
+                    Some(0) // Skill02 等待指令
+                } else {
+                    state.ai_flag = 3;
+                    Some(4) // Skill06 过载警告
+                }
+            }
+            _ => {
+                if ctx.svarog_summoner_disabled {
+                    Some(0) // Skill02 等待指令
+                } else {
+                    Some(3) // Skill05 控场起爆
+                }
+            }
+        },
     }
 }
 
@@ -3536,7 +3765,7 @@ fn catalog() -> Result<&'static EnemyCatalog, BattleError> {
 /// Xianzhou regular units + Batch 10 of 5 Jarilo-VI / Xianzhou Elites & IPC Performance Point team)
 /// whose AI state machines, skill multipliers, hit splits, passive hooks, and secondary effects
 /// have been verified against `ConfigAI`, `ConfigCharacter`, and `ConfigAbility`.
-const VERIFIED_OFFICIAL_ENEMIES: [&str; 110] = [
+const VERIFIED_OFFICIAL_ENEMIES: [&str; 115] = [
     "8001010", // 炎华造物
     "8001020", // 霜晶造物
     "1002040", // 银鬃近卫
@@ -3654,6 +3883,12 @@ const VERIFIED_OFFICIAL_ENEMIES: [&str; 110] = [
     "4023020", // 月夜天马
     "4053010", // 波涛夫人
     "4063010", // 金血忆灵•翼蛇形
+    // Batch 19: Final Regular Enemy (Mirror Meme) & Jarilo-VI Standard Bosses
+    "3012010", // 忆域迷因「何物藏于镜中」
+    "1004010", // 可可利亚
+    "1004020", // 杰帕德
+    "1004030", // 布洛妮娅
+    "1014010", // 史瓦罗
 ];
 
 pub fn supports_official_enemy(enemy_id: &str) -> bool {
@@ -3908,6 +4143,219 @@ pub(super) fn build_official_enemy_summon(
         };
         return Ok((kit, stats));
     }
+    if enemy.enemy_id == "1002011" || enemy.enemy_id == "1002012" {
+        // 1002011 / 1002012 冰锋 (Ice Edge), summoned by 1004010 可可利亚.
+        // Verified against MonsterTemplateConfig (1002011/1002012), MonsterConfig, and MonsterSkillConfig (100201101/100201201):
+        // Rank=MinionLv2 (普通), HPBase=69.75, AttackBase=18, DefenceBase=210, SpeedBase=100, StanceBase=60 (20 toughness),
+        // StatusResistanceBase=0.2, DebuffResist=[STAT_CTRL_Frozen=100%].
+        // 1002011 Weaknesses=[Fire, Thunder]; 1002012 Weaknesses=[Fire, Quantum]; 20% RES to other 5 elements.
+        // Skill04 冰风: 200% Ice AoE, SP 10.
+        let is_first = enemy.enemy_id == "1002011";
+        let catalog = catalog()?;
+        let curves = catalog.level_curves.get(&1).ok_or_else(|| {
+            BattleError::UnsupportedData(format!(
+                "enemy {} missing hardLevelGroup 1",
+                enemy.enemy_id
+            ))
+        })?;
+        let curve = curves
+            .get(usize::from(enemy.level - 1))
+            .filter(|row| row.level == enemy.level)
+            .ok_or_else(|| {
+                BattleError::InvalidInput(format!(
+                    "enemy {} missing level curve {}",
+                    enemy.enemy_id, enemy.level
+                ))
+            })?;
+        let hp = scaled_u32(69.75 * curve.hp_ratio, "hp", &enemy.enemy_id)?;
+        let attack = scaled_u32(18.0 * curve.attack_ratio, "attack", &enemy.enemy_id)?;
+        let defense = scaled_u32(210.0 * curve.defense_ratio, "defense", &enemy.enemy_id)?;
+        let speed_micros = scaled_u64(
+            100.0 * curve.speed_ratio * 1_000_000.0,
+            "speed",
+            &enemy.enemy_id,
+        )?;
+        let toughness = u16::try_from(scaled_u32(
+            60.0 * curve.stance_ratio / 3.0,
+            "toughness",
+            &enemy.enemy_id,
+        )?)
+        .map_err(|_| {
+            BattleError::InvalidInput(format!("enemy {} toughness overflow", enemy.enemy_id))
+        })?;
+        let ehr_bp = ratio_to_bp(
+            curve.status_probability,
+            "statusProbability",
+            &enemy.enemy_id,
+        )?;
+        let eres_bp = ratio_to_bp(
+            0.2 + curve.status_resistance,
+            "statusResistance",
+            &enemy.enemy_id,
+        )?;
+        let mut weaknesses = [false; Element::COUNT];
+        weaknesses[Element::Fire.index()] = true;
+        let second_weak = if is_first {
+            Element::Thunder
+        } else {
+            Element::Quantum
+        };
+        weaknesses[second_weak.index()] = true;
+        let mut resist_bp = [2_000_i16; Element::COUNT];
+        resist_bp[Element::Fire.index()] = 0;
+        resist_bp[second_weak.index()] = 0;
+        let kit = OfficialEnemyKit {
+            enemy_id: enemy.enemy_id.clone(),
+            rank_tier: 1,
+            max_toughness: toughness,
+            weakness: weaknesses,
+            initial_delay_ratio_bp: 10_000,
+            actions_per_turn: 1,
+            starts_dormant: true,
+            prefers_team_target_lock: false,
+            summon_specs: Vec::new(),
+            passive: EnemyPassiveKind::None,
+            debuff_resist_bp: vec![("STAT_CTRL_Frozen".into(), 10_000)],
+            selector: EnemyActionSelector::Sequence(vec![0]),
+            skills: vec![EnemySkillPlan {
+                id: if is_first { "100201101" } else { "100201201" }.into(),
+                action: EnemySkillAction::AllAttack {
+                    element: Element::Ice,
+                    multiplier_bp: 20_000, // params=[2.0]
+                    sp_hit_milli: 10_000,  // spHitBase=10
+                    on_hit: None,
+                },
+            }],
+        };
+        let stats = Stats {
+            level: enemy.level,
+            hp,
+            base_hp: hp,
+            attack,
+            base_attack: attack,
+            defense,
+            base_defense: defense,
+            base_aggro: 100,
+            base_speed_micros: speed_micros,
+            flat_speed_micros: 0,
+            resist_bp,
+            crit_rate_bp: 0,
+            crit_damage_bp: 0,
+            element_damage_bp: [0; Element::COUNT],
+            break_effect_bp: 0,
+            effect_hit_rate_bp: ehr_bp,
+            effect_resistance_bp: eres_bp,
+            energy_regeneration_bp: 0,
+        };
+        return Ok((kit, stats));
+    }
+    if enemy.enemy_id == "1012040" {
+        // 1012040 辅助机械臂单元 (Monster_W1_SvarogPart_00), summoned by 1014010 史瓦罗.
+        // Verified against MonsterTemplateConfig (1012040), MonsterConfig, MonsterSkillConfig (101204003..101204007),
+        // Monster_W1_SvarogPart_00_AI.json, and Monster_W1_SvarogPart_00_Ability.json:
+        // Rank=MinionLv2 (普通), HPBase=325.5, AttackBase=18, DefenceBase=210, SpeedBase=100, StanceBase=90 (30 toughness),
+        // StatusResistanceBase=0.1, DebuffResist=[STAT_CTRL=50%], Weaknesses=[Thunder, Wind, Quantum], 20% RES to others.
+        let catalog = catalog()?;
+        let curves = catalog.level_curves.get(&1).ok_or_else(|| {
+            BattleError::UnsupportedData("enemy 1012040 missing hardLevelGroup 1".into())
+        })?;
+        let curve = curves
+            .get(usize::from(enemy.level - 1))
+            .filter(|row| row.level == enemy.level)
+            .ok_or_else(|| {
+                BattleError::InvalidInput(format!(
+                    "enemy 1012040 missing level curve {}",
+                    enemy.level
+                ))
+            })?;
+        let hp = scaled_u32(325.5 * curve.hp_ratio, "hp", "1012040")?;
+        let attack = scaled_u32(18.0 * curve.attack_ratio, "attack", "1012040")?;
+        let defense = scaled_u32(210.0 * curve.defense_ratio, "defense", "1012040")?;
+        let speed_micros = scaled_u64(100.0 * curve.speed_ratio * 1_000_000.0, "speed", "1012040")?;
+        let toughness = u16::try_from(scaled_u32(
+            90.0 * curve.stance_ratio / 3.0,
+            "toughness",
+            "1012040",
+        )?)
+        .map_err(|_| BattleError::InvalidInput("enemy 1012040 toughness overflow".into()))?;
+        let ehr_bp = ratio_to_bp(curve.status_probability, "statusProbability", "1012040")?;
+        let eres_bp = ratio_to_bp(0.1 + curve.status_resistance, "statusResistance", "1012040")?;
+        let mut weaknesses = [false; Element::COUNT];
+        weaknesses[Element::Thunder.index()] = true;
+        weaknesses[Element::Wind.index()] = true;
+        weaknesses[Element::Quantum.index()] = true;
+        let mut resist_bp = [2_000_i16; Element::COUNT];
+        resist_bp[Element::Thunder.index()] = 0;
+        resist_bp[Element::Wind.index()] = 0;
+        resist_bp[Element::Quantum.index()] = 0;
+        let kit = OfficialEnemyKit {
+            enemy_id: "1012040".into(),
+            rank_tier: 1,
+            max_toughness: toughness,
+            weakness: weaknesses,
+            initial_delay_ratio_bp: 10_000,
+            actions_per_turn: 1,
+            starts_dormant: true,
+            prefers_team_target_lock: false,
+            summon_specs: Vec::new(),
+            passive: EnemyPassiveKind::SvarogRobotArm,
+            debuff_resist_bp: vec![("STAT_CTRL".into(), 5_000)],
+            selector: EnemyActionSelector::Elite(EliteAiKind::SvarogArm),
+            skills: vec![
+                EnemySkillPlan {
+                    id: "101204003".into(),
+                    action: EnemySkillAction::SvarogArmWait,
+                },
+                EnemySkillPlan {
+                    id: "101204004".into(),
+                    action: EnemySkillAction::SvarogArmCapture {
+                        max_hp_ratio_bp: 5_000, // params=[0.5]
+                        sp_hit_milli: 10_000,   // spHitBase=10
+                    },
+                },
+                EnemySkillPlan {
+                    id: "101204005".into(),
+                    action: EnemySkillAction::SvarogArmSqueeze {
+                        max_hp_ratio_bp: 5_000, // uses Skill03 param[0]=0.5
+                        sp_hit_milli: 10_000,   // spHitBase=10
+                    },
+                },
+                EnemySkillPlan {
+                    id: "101204006".into(),
+                    action: EnemySkillAction::SvarogArmSelfDestruct {
+                        element: Element::Physical,
+                        multiplier_bp: 150_000, // params=[15.0]
+                        sp_hit_milli: 25_000,   // spHitBase=25
+                    },
+                },
+                EnemySkillPlan {
+                    id: "101204007".into(),
+                    action: EnemySkillAction::SvarogArmOverload,
+                },
+            ],
+        };
+        let stats = Stats {
+            level: enemy.level,
+            hp,
+            base_hp: hp,
+            attack,
+            base_attack: attack,
+            defense,
+            base_defense: defense,
+            base_aggro: 100,
+            base_speed_micros: speed_micros,
+            flat_speed_micros: 0,
+            resist_bp,
+            crit_rate_bp: 0,
+            crit_damage_bp: 0,
+            element_damage_bp: [0; Element::COUNT],
+            break_effect_bp: 0,
+            effect_hit_rate_bp: ehr_bp,
+            effect_resistance_bp: eres_bp,
+            energy_regeneration_bp: 0,
+        };
+        return Ok((kit, stats));
+    }
     build_official_enemy(enemy)
 }
 
@@ -4078,13 +4526,18 @@ fn build_verified_kit(
         "8011010" | "8011020" | "8012010" | "8012020" | "8012030"
     );
     let rank_tier = rank_tier_for(&raw.rank);
+    let initial_delay_ratio_bp = if raw.id == "3012010" {
+        0 // Monster_W3_TV_01_PassiveSkill: SetActionDelay(Caster, 0) at battle start
+    } else {
+        stats.initial_delay_ratio_bp
+    };
     if let Some(elite) = build_verified_elite_kit(raw)? {
         return Ok(OfficialEnemyKit {
             enemy_id: raw.id.clone(),
             rank_tier,
             max_toughness: stats.max_toughness,
             weakness: stats.weaknesses,
-            initial_delay_ratio_bp: stats.initial_delay_ratio_bp,
+            initial_delay_ratio_bp,
             actions_per_turn: elite.actions_per_turn,
             starts_dormant: false,
             prefers_team_target_lock,
@@ -8685,6 +9138,262 @@ fn build_verified_elite_kit(raw: &RawEnemy) -> Result<Option<EliteKitSpec>, Batt
                 skills,
             }))
         }
+        // 3012010 忆域迷因「何物藏于镜中」 (Monster_W3_TV_01)
+        // Verified against Monster_W3_TV_01_AI.json & Monster_W3_TV_01_Ability.json:
+        // Starts at AV 0 (PassiveSkill SetActionDelay=0), casts Skill01 镜像认同 (params=[0.1] elite chance)
+        // to copy/transform while inheriting own base stats, then uses Skill02 (mimic attack); reverts on Break.
+        "3012010" => {
+            let s1 = find_skill("301201001")?;
+            let s2 = find_skill("301201002")?;
+            let skills = vec![
+                EnemySkillPlan {
+                    id: s1.id.clone(),
+                    action: EnemySkillAction::MirrorMemeCopy {
+                        elite_chance_bp: param_bp(s1, 0)?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s2.id.clone(),
+                    action: EnemySkillAction::MirrorMemeMimicAttack,
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::MirrorMeme),
+                actions_per_turn: 1,
+                summon_specs: Vec::new(),
+                passive: EnemyPassiveKind::MirrorMemeCopy,
+                skills,
+            }))
+        }
+        // 1004010 可可利亚 (Monster_W1_CocoliaP1_00) — 2-phase Boss + summons 1002011/1002012 (冰锋).
+        // Verified against Monster_W1_CocoliaP1_00_AI.json & Monster_W1_CocoliaP1_00_Ability.json:
+        // 2 actions/turn (OneMorePerTurn); Skill02/Skill03/Skill05 end turn.
+        // Skill06 (100401001): 300% Ice Single, 7-hit [20,30,10,10,10,10,10]%, SP 10.
+        // Skill02 (100401002): Summons 1002011 (delay 0) + 1002012 (delay 0.5), ends turn.
+        // Skill03 (100401003): 500% Ice AoE, 3-hit [33,33,34]%, SP 20, clears Charge, ends turn.
+        // Skill04 (100401004): 150% Ice Single, SP 10, 100% Frozen (2t, 150% ATK DoT).
+        // Skill05 (100401005): Charge +25% DMG, ends turn.
+        "1004010" => {
+            let s6 = find_skill("100401001")?;
+            let s2 = find_skill("100401002")?;
+            let s3 = find_skill("100401003")?;
+            let s4 = find_skill("100401004")?;
+            let s5 = find_skill("100401005")?;
+            let skills = vec![
+                EnemySkillPlan {
+                    id: s6.id.clone(),
+                    action: EnemySkillAction::CocoliaChillingSpikes {
+                        element: Element::Ice,
+                        multiplier_bp: param_bp(s6, 0)?,
+                        sp_hit_milli: sp_milli(s6)?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s2.id.clone(),
+                    action: EnemySkillAction::CocoliaSummonIceEdges,
+                },
+                EnemySkillPlan {
+                    id: s3.id.clone(),
+                    action: EnemySkillAction::CocoliaPunishment {
+                        element: Element::Ice,
+                        multiplier_bp: param_bp(s3, 0)?,
+                        sp_hit_milli: sp_milli(s3)?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s4.id.clone(),
+                    action: EnemySkillAction::SingleAttack {
+                        element: Element::Ice,
+                        multiplier_bp: param_bp(s4, 0)?,
+                        sp_hit_milli: sp_milli(s4)?,
+                        on_hit: Some(EnemyOnHit::Freeze {
+                            base_chance_bp: 10_000,
+                            damage_multiplier_bp: param_u16_bp(s4, 2)?,
+                            turns: param_turns(s4, 1)?,
+                        }),
+                    },
+                },
+                EnemySkillPlan {
+                    id: s5.id.clone(),
+                    action: EnemySkillAction::CocoliaCharge {
+                        damage_bonus_bp: param_bp(s5, 0)?,
+                    },
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::Cocolia),
+                actions_per_turn: 2,
+                summon_specs: vec!["1002011".into(), "1002012".into()],
+                passive: EnemyPassiveKind::None,
+                skills,
+            }))
+        }
+        // 1004020 杰帕德 (Monster_W1_Gepard_00) — 2-phase Boss + summons 1002030 & 1002050.
+        // Verified against Monster_W1_Gepard_00_AI.json & Monster_W1_Gepard_00_Ability.json:
+        // 2 actions/turn (OneMorePerTurn); Skill04 ends turn.
+        // Skill01 (100402001): 300% Ice Single, SP 10; Skill02 (100402002): 450% Ice Single, SP 15;
+        // Skill03 (100402003): Barrier all other teammates; Skill04 (100402004): 350% Ice AoE, SP 15, ends turn;
+        // Skill12 (100402005): Summon 1002030 / 2x 1002050 + Target Lock (2t).
+        "1004020" => {
+            let s1 = find_skill("100402001")?;
+            let s2 = find_skill("100402002")?;
+            let s3 = find_skill("100402003")?;
+            let s4 = find_skill("100402004")?;
+            let s12 = find_skill("100402005")?;
+            let skills = vec![
+                EnemySkillPlan {
+                    id: s1.id.clone(),
+                    action: EnemySkillAction::SingleAttack {
+                        element: Element::Ice,
+                        multiplier_bp: param_bp(s1, 0)?,
+                        sp_hit_milli: sp_milli(s1)?,
+                        on_hit: None,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s2.id.clone(),
+                    action: EnemySkillAction::SingleAttack {
+                        element: Element::Ice,
+                        multiplier_bp: param_bp(s2, 0)?,
+                        sp_hit_milli: sp_milli(s2)?,
+                        on_hit: None,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s3.id.clone(),
+                    action: EnemySkillAction::GepardBarrierAllTeammates,
+                },
+                EnemySkillPlan {
+                    id: s4.id.clone(),
+                    action: EnemySkillAction::GepardFrigidWaterfall {
+                        element: Element::Ice,
+                        multiplier_bp: param_bp(s4, 0)?,
+                        sp_hit_milli: sp_milli(s4)?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s12.id.clone(),
+                    action: EnemySkillAction::GepardSummonAndLock {
+                        lock_turns: param_turns(s12, 0)?,
+                    },
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::Gepard),
+                actions_per_turn: 2,
+                summon_specs: vec!["1002030".into(), "1002050".into(), "1002050".into()],
+                passive: EnemyPassiveKind::None,
+                skills,
+            }))
+        }
+        // 1004030 布洛妮娅 (Monster_W1_Bronya_00) — 2-phase Boss + summons 1002040 & 1002050.
+        // Verified against Monster_W1_Bronya_00_AI.json & Monster_W1_Bronya_00_Ability.json:
+        // 2 actions/turn (OneMorePerTurn); Weakness Lock while any teammate is alive.
+        // Skill01 (100403001): 300% Wind Single, SP 10; Skill02 (100403002): Cleanse + 100% Advance teammate;
+        // Skill03 (100403003): Summon 1002040 + 1002050; Skill04 (100403004): 500% Wind Single, SP 15, +50% Delay.
+        "1004030" => {
+            let s1 = find_skill("100403001")?;
+            let s2 = find_skill("100403002")?;
+            let s3 = find_skill("100403003")?;
+            let s4 = find_skill("100403004")?;
+            let skills = vec![
+                EnemySkillPlan {
+                    id: s1.id.clone(),
+                    action: EnemySkillAction::SingleAttack {
+                        element: Element::Wind,
+                        multiplier_bp: param_bp(s1, 0)?,
+                        sp_hit_milli: sp_milli(s1)?,
+                        on_hit: None,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s2.id.clone(),
+                    action: EnemySkillAction::BronyaRedeployTeammate,
+                },
+                EnemySkillPlan {
+                    id: s3.id.clone(),
+                    action: EnemySkillAction::BronyaSummonGuards,
+                },
+                EnemySkillPlan {
+                    id: s4.id.clone(),
+                    action: EnemySkillAction::SingleAttack {
+                        element: Element::Wind,
+                        multiplier_bp: param_bp(s4, 0)?,
+                        sp_hit_milli: sp_milli(s4)?,
+                        on_hit: Some(EnemyOnHit::ActionDelay {
+                            base_chance_bp: 10_000,
+                            delay_bp: param_u16_bp(s4, 1)?,
+                        }),
+                    },
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::Bronya),
+                actions_per_turn: 2,
+                summon_specs: vec!["1002040".into(), "1002050".into()],
+                passive: EnemyPassiveKind::BronyaWeaknessLock,
+                skills,
+            }))
+        }
+        // 1014010 史瓦罗 (Monster_W1_Svarog_00) — 2-phase Boss + summon 1012040 (辅助机械臂单元).
+        // Verified against Monster_W1_Svarog_00_AI.json & Monster_W1_Svarog_00_Ability.json:
+        // 2 actions/turn (OneMorePerTurn).
+        // Skill01 (101401001): 300% Physical Single, SP 15;
+        // Skill02 (101401002): 300% Physical Single, SP 15, +30% Action Delay;
+        // Skill04 (101401004): 12 random hits x 20% Physical (SP 2 each) + 100% 30% DEF Down (2t) on all allies;
+        // Skill07 (101401007): Summon 1012040 (Auxiliary Robot Arm) at delay 0.
+        "1014010" => {
+            let s1 = find_skill("101401001")?;
+            let s2 = find_skill("101401002")?;
+            let s4 = find_skill("101401004")?;
+            let s7 = find_skill("101401007")?;
+            let skills = vec![
+                EnemySkillPlan {
+                    id: s1.id.clone(),
+                    action: EnemySkillAction::SingleAttack {
+                        element: Element::Physical,
+                        multiplier_bp: param_bp(s1, 0)?,
+                        sp_hit_milli: sp_milli(s1)?,
+                        on_hit: None,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s2.id.clone(),
+                    action: EnemySkillAction::SingleAttack {
+                        element: Element::Physical,
+                        multiplier_bp: param_bp(s2, 0)?,
+                        sp_hit_milli: sp_milli(s2)?,
+                        on_hit: Some(EnemyOnHit::ActionDelay {
+                            base_chance_bp: 10_000,
+                            delay_bp: param_u16_bp(s2, 1)?,
+                        }),
+                    },
+                },
+                EnemySkillPlan {
+                    id: s4.id.clone(),
+                    action: EnemySkillAction::SvarogBombardment {
+                        element: Element::Physical,
+                        hit_count: 12,
+                        per_hit_multiplier_bp: param_bp(s4, 0)?,
+                        per_hit_sp_milli: sp_milli(s4)?,
+                        def_down_chance_bp: 10_000,
+                        def_down_bp: param_bp(s4, 1)?,
+                        def_down_turns: param_turns(s4, 2)?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s7.id.clone(),
+                    action: EnemySkillAction::SvarogSummonArm,
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::Svarog),
+                actions_per_turn: 2,
+                summon_specs: vec!["1012040".into()],
+                passive: EnemyPassiveKind::None,
+                skills,
+            }))
+        }
         _ => Ok(None),
     }
 }
@@ -9030,6 +9739,8 @@ mod tests {
             has_eater_devour_target: false,
             has_left_three_ally: true,
             has_right_three_ally: true,
+            any_ally_captured_by_svarog: false,
+            svarog_summoner_disabled: false,
         };
         let mut rng = Rng::new(1);
         let mut state = kit.init_runtime_state();
@@ -9090,6 +9801,8 @@ mod tests {
             has_eater_devour_target: false,
             has_left_three_ally: true,
             has_right_three_ally: true,
+            any_ally_captured_by_svarog: false,
+            svarog_summoner_disabled: false,
         };
         let mut rng = Rng::new(1);
         let mut state = kit.init_runtime_state();

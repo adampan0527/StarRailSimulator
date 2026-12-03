@@ -581,6 +581,7 @@ impl<'a> Battle<'a> {
             }
         }
         battle.notify_wave_start();
+        battle.refresh_bronya_weakness_lock();
         battle.advance_to_decision();
         battle
     }

@@ -1976,6 +1976,20 @@ impl Battle<'_> {
             .rev()
             .take(3)
             .any(|&unit| self.units[unit].hp > 0);
+        let any_ally_captured_by_svarog = self.enemies().any(|unit| {
+            self.units[unit].hp > 0 && self.units[unit].enemy_state.svarog_captured_ally.is_some()
+        });
+        let svarog_summoner_disabled =
+            self.units[actor]
+                .enemy_state
+                .summon_owner
+                .is_some_and(|owner| {
+                    let st = &self.units[owner];
+                    st.hp == 0
+                        || st.toughness == 0
+                        || st.frozen.is_some()
+                        || st.entanglement.is_some()
+                });
         if kit.passive == EnemyPassiveKind::DotChargeMonitor
             && self.units[actor].enemy_state.enhanced_state
             && !any_ally_has_dot
@@ -2011,6 +2025,8 @@ impl Battle<'_> {
                 has_eater_devour_target,
                 has_left_three_ally,
                 has_right_three_ally,
+                any_ally_captured_by_svarog,
+                svarog_summoner_disabled,
             },
             &mut self.rng,
         ) else {
@@ -6631,6 +6647,618 @@ impl Battle<'_> {
                 self.clear_serpent_charge(actor);
                 EnemyTurnFlow::Continue
             }
+            EnemySkillAction::MirrorMemeCopy { elite_chance_bp } => {
+                self.notify_active_ability(actor);
+                // 3012010 镜像认同: copy a living teammate's weaknesses & attack profile if present;
+                // otherwise roll elite vs minion mimic profile (params[0]=0.1), keeping own base stats.
+                let other_enemies: Vec<_> = self
+                    .enemies()
+                    .filter(|&unit| {
+                        unit != actor
+                            && self.units[unit].hp > 0
+                            && !self.is_official_enemy_id(unit, "3012010")
+                    })
+                    .collect();
+                let mut copied_weakness = [false; Element::COUNT];
+                let (copied_el, copied_mult, copied_sp, copied_blast) = if !other_enemies.is_empty()
+                {
+                    let source = other_enemies[self.random_index(other_enemies.len())];
+                    if let Kit::OfficialEnemy(other_kit) = &self.plan.units[source].kit {
+                        copied_weakness = other_kit.weakness;
+                        let mut found = (Element::Physical, 25_000_u32, 10_000_u32, false);
+                        for sk in &other_kit.skills {
+                            match sk.action {
+                                EnemySkillAction::SingleAttack {
+                                    element,
+                                    multiplier_bp,
+                                    sp_hit_milli,
+                                    ..
+                                } => {
+                                    found = (element, multiplier_bp, sp_hit_milli, false);
+                                    break;
+                                }
+                                EnemySkillAction::BlastAttack {
+                                    element,
+                                    main_multiplier_bp,
+                                    sp_hit_milli,
+                                    ..
+                                } => {
+                                    found = (element, main_multiplier_bp, sp_hit_milli, true);
+                                    break;
+                                }
+                                EnemySkillAction::AllAttack {
+                                    element,
+                                    multiplier_bp,
+                                    sp_hit_milli,
+                                    ..
+                                } => {
+                                    found = (element, multiplier_bp, sp_hit_milli, false);
+                                    break;
+                                }
+                                _ => {}
+                            }
+                        }
+                        found
+                    } else {
+                        (Element::Physical, 25_000, 10_000, false)
+                    }
+                } else {
+                    let is_elite = self.rng.below(10_000) < u64::from(elite_chance_bp);
+                    if is_elite {
+                        copied_weakness[Element::Fire.index()] = true;
+                        copied_weakness[Element::Thunder.index()] = true;
+                        copied_weakness[Element::Imaginary.index()] = true;
+                        (Element::Fire, 30_000, 15_000, true)
+                    } else {
+                        copied_weakness[Element::Ice.index()] = true;
+                        copied_weakness[Element::Wind.index()] = true;
+                        (Element::Wind, 25_000, 10_000, false)
+                    }
+                };
+                let state = &mut self.units[actor].enemy_state;
+                state.enhanced_state = true;
+                state.dynamic_weaknesses = copied_weakness;
+                state.mirror_copied_element = Some(copied_el);
+                state.mirror_copied_multiplier_bp = copied_mult;
+                state.mirror_copied_sp_milli = copied_sp;
+                state.mirror_copied_blast = copied_blast;
+                // Monster_W3_TV_01_Skill01_Phase02: ModifyActionDelay(+1) -> full normal AV next turn.
+                state.next_turn_delay_ratio_bp = Some(10_000);
+                self.emit(
+                    EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                    Some(actor),
+                    Some(actor),
+                );
+                self.finish_enemy_action();
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::MirrorMemeMimicAttack => {
+                let state = &self.units[actor].enemy_state;
+                let element = state.mirror_copied_element.unwrap_or(Element::Physical);
+                let mult = if state.mirror_copied_multiplier_bp > 0 {
+                    state.mirror_copied_multiplier_bp
+                } else {
+                    25_000
+                };
+                let sp = if state.mirror_copied_sp_milli > 0 {
+                    state.mirror_copied_sp_milli
+                } else {
+                    10_000
+                };
+                let is_blast = state.mirror_copied_blast;
+                if let Some(target) = self.select_official_enemy_target(actor) {
+                    if is_blast {
+                        let adj_mult = percentage_of(mult, 6_000);
+                        let targets = self.blast_enemy_targets(target, mult, adj_mult, sp, sp);
+                        self.resolve_official_enemy_multi_hit(
+                            actor, target, &targets, element, None,
+                        );
+                    } else {
+                        self.resolve_official_enemy_single_hit(
+                            actor, target, element, mult, sp, None,
+                        );
+                    }
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::CocoliaChillingSpikes {
+                element,
+                multiplier_bp,
+                sp_hit_milli,
+            } => {
+                if let Some(target) = self.select_official_enemy_target(actor) {
+                    // Boss_Cocolia_P1_Skill06_Phase02: 7 hits [0.2, 0.3, 0.1, 0.1, 0.1, 0.1, 0.1].
+                    self.resolve_official_enemy_ratio_split_single(
+                        actor,
+                        target,
+                        element,
+                        &[2_000, 3_000, 1_000, 1_000, 1_000, 1_000, 1_000],
+                        multiplier_bp,
+                        sp_hit_milli,
+                        None,
+                    );
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::CocoliaSummonIceEdges => {
+                self.notify_active_ability(actor);
+                // Boss_Cocolia_P1_Skill02_Phase02: summon 1002011 (delay 0) and 1002012 (delay 0.5).
+                let slot1 = self.enemies().find(|&unit| {
+                    unit != actor
+                        && self.units[unit].hp == 0
+                        && self.units[unit].enemy_state.dormant_summon
+                        && self.is_official_enemy_id(unit, "1002011")
+                });
+                if let Some(slot) = slot1 {
+                    self.activate_dormant_summon(actor, slot, false, None);
+                    self.units[slot].gauge_quanta = 0; // DelayRatio = 0
+                }
+                let slot2 = self.enemies().find(|&unit| {
+                    unit != actor
+                        && self.units[unit].hp == 0
+                        && self.units[unit].enemy_state.dormant_summon
+                        && self.is_official_enemy_id(unit, "1002012")
+                });
+                if let Some(slot) = slot2 {
+                    self.activate_dormant_summon(actor, slot, false, Some(5_000));
+                }
+                self.finish_enemy_action();
+                EnemyTurnFlow::EndTurn
+            }
+            EnemySkillAction::CocoliaCharge { damage_bonus_bp } => {
+                self.notify_active_ability(actor);
+                let state = &mut self.units[actor].enemy_state;
+                state.enhanced_state = true;
+                state.enhanced_damage_bonus_bp = damage_bonus_bp;
+                self.emit(
+                    EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                    Some(actor),
+                    Some(actor),
+                );
+                self.finish_enemy_action();
+                EnemyTurnFlow::EndTurn
+            }
+            EnemySkillAction::CocoliaPunishment {
+                element,
+                multiplier_bp,
+                sp_hit_milli,
+            } => {
+                let targets: Vec<_> = self
+                    .party_units()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .collect();
+                if let Some(&primary) = targets.first() {
+                    // Boss_Cocolia_P1_Skill03_Phase02: 3 hits [0.33, 0.33, 0.34] across AllEnemy.
+                    self.resolve_official_enemy_split_aoe(
+                        actor,
+                        primary,
+                        &targets,
+                        element,
+                        &[3_300, 3_300, 3_400],
+                        multiplier_bp,
+                        sp_hit_milli,
+                        None,
+                    );
+                }
+                let had_charge = self.units[actor].enemy_state.enhanced_state
+                    || self.units[actor].enemy_state.enhanced_damage_bonus_bp > 0;
+                self.units[actor].enemy_state.enhanced_state = false;
+                self.units[actor].enemy_state.enhanced_damage_bonus_bp = 0;
+                if had_charge {
+                    self.emit(
+                        EventKind::StatusExpired(StatusKind::EnemyEnhanced),
+                        Some(actor),
+                        Some(actor),
+                    );
+                }
+                EnemyTurnFlow::EndTurn
+            }
+            EnemySkillAction::GepardSummonAndLock { lock_turns } => {
+                self.notify_active_ability(actor);
+                let _ = lock_turns;
+                // Monster_W1_Gepard_00_Skill12_Phase02:
+                // aux_counter==1 -> summon 1x 1002030 (DelayRatio=0), flip to 0;
+                // aux_counter==0 -> summon up to 2x 1002050, flip to 1.
+                let counter = self.units[actor].enemy_state.aux_counter;
+                let count_teammates = |b: &Self| {
+                    b.enemies()
+                        .filter(|&u| u != actor && b.units[u].hp > 0)
+                        .count()
+                };
+                if counter == 0 {
+                    for _ in 0..2 {
+                        if count_teammates(self) <= 3 {
+                            let slot = self.enemies().find(|&unit| {
+                                unit != actor
+                                    && self.units[unit].hp == 0
+                                    && self.units[unit].enemy_state.dormant_summon
+                                    && self.is_official_enemy_id(unit, "1002050")
+                            });
+                            if let Some(slot) = slot {
+                                self.activate_dormant_summon(actor, slot, false, None);
+                            }
+                        }
+                    }
+                    self.units[actor].enemy_state.aux_counter = 1;
+                } else {
+                    if count_teammates(self) <= 3 {
+                        let slot = self.enemies().find(|&unit| {
+                            unit != actor
+                                && self.units[unit].hp == 0
+                                && self.units[unit].enemy_state.dormant_summon
+                                && self.is_official_enemy_id(unit, "1002030")
+                        });
+                        if let Some(slot) = slot {
+                            self.activate_dormant_summon(actor, slot, false, None);
+                            self.units[slot].gauge_quanta = 0; // DelayRatio = 0
+                        }
+                    }
+                    self.units[actor].enemy_state.aux_counter = 0;
+                }
+                if let Some(target) = self.select_official_enemy_target(actor) {
+                    self.units[actor].enemy_state.locked_target = Some(target);
+                    self.emit(
+                        EventKind::StatusApplied(StatusKind::TargetLock),
+                        Some(actor),
+                        Some(target),
+                    );
+                }
+                self.finish_enemy_action();
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::GepardBarrierAllTeammates => {
+                self.notify_active_ability(actor);
+                let teammates: Vec<_> = self
+                    .enemies()
+                    .filter(|&unit| unit != actor && self.units[unit].hp > 0)
+                    .collect();
+                for teammate in teammates {
+                    if !self.units[teammate].enemy_state.barrier_active {
+                        self.units[teammate].enemy_state.barrier_active = true;
+                        self.emit(
+                            EventKind::StatusApplied(StatusKind::Barrier),
+                            Some(actor),
+                            Some(teammate),
+                        );
+                    }
+                }
+                self.finish_enemy_action();
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::GepardFrigidWaterfall {
+                element,
+                multiplier_bp,
+                sp_hit_milli,
+            } => {
+                let targets: Vec<_> = self
+                    .party_units()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .collect();
+                if let Some(&primary) = targets.first() {
+                    self.resolve_official_enemy_split_aoe(
+                        actor,
+                        primary,
+                        &targets,
+                        element,
+                        &[10_000],
+                        multiplier_bp,
+                        sp_hit_milli,
+                        None,
+                    );
+                }
+                EnemyTurnFlow::EndTurn
+            }
+            EnemySkillAction::BronyaRedeployTeammate => {
+                self.notify_active_ability(actor);
+                let teammates: Vec<_> = self
+                    .enemies()
+                    .filter(|&unit| unit != actor && self.units[unit].hp > 0)
+                    .collect();
+                if !teammates.is_empty() {
+                    let chosen = teammates[self.random_index(teammates.len())];
+                    // Monster_W1_Bronya_00_Skill02_Phase02: DispelStatus + SetActionDelay(0).
+                    let st = &mut self.units[chosen];
+                    st.debuffs.clear();
+                    st.skill_dots.clear();
+                    st.break_dots.clear();
+                    st.shocks.clear();
+                    st.frozen = None;
+                    st.entanglement = None;
+                    self.advance_ally_immediate(actor, chosen);
+                }
+                self.finish_enemy_action();
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::BronyaSummonGuards => {
+                self.notify_active_ability(actor);
+                // Monster_W1_Bronya_00_Skill03_Phase02:
+                // Bronya_SummonMode==0 (!aux_flag) -> summon 1002040 + 1002050, set mode=1;
+                // Bronya_SummonMode==1 (aux_flag) -> alternate 1002040 / 1002050 with DelayRatio=0.
+                if !self.units[actor].enemy_state.aux_flag {
+                    for id in ["1002040", "1002050"] {
+                        let slot = self.enemies().find(|&unit| {
+                            unit != actor
+                                && self.units[unit].hp == 0
+                                && self.units[unit].enemy_state.dormant_summon
+                                && self.is_official_enemy_id(unit, id)
+                        });
+                        if let Some(slot) = slot {
+                            self.activate_dormant_summon(actor, slot, false, None);
+                        }
+                    }
+                    self.units[actor].enemy_state.aux_flag = true;
+                } else {
+                    let id = if self.units[actor].enemy_state.aux_counter == 0 {
+                        self.units[actor].enemy_state.aux_counter = 1;
+                        "1002040"
+                    } else {
+                        self.units[actor].enemy_state.aux_counter = 0;
+                        "1002050"
+                    };
+                    let slot = self.enemies().find(|&unit| {
+                        unit != actor
+                            && self.units[unit].hp == 0
+                            && self.units[unit].enemy_state.dormant_summon
+                            && self.is_official_enemy_id(unit, id)
+                    });
+                    if let Some(slot) = slot {
+                        self.activate_dormant_summon(actor, slot, false, None);
+                        self.units[slot].gauge_quanta = 0; // DelayRatio = 0
+                    }
+                }
+                self.refresh_bronya_weakness_lock();
+                self.finish_enemy_action();
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::SvarogSummonArm => {
+                self.notify_active_ability(actor);
+                let slot = self.enemies().find(|&unit| {
+                    unit != actor
+                        && self.units[unit].hp == 0
+                        && self.units[unit].enemy_state.dormant_summon
+                        && self.is_official_enemy_id(unit, "1012040")
+                });
+                if let Some(slot) = slot {
+                    self.activate_dormant_summon(actor, slot, false, None);
+                    self.units[slot].gauge_quanta = 0; // DelayRatio = 0
+                }
+                self.finish_enemy_action();
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::SvarogBombardment {
+                element,
+                hit_count,
+                per_hit_multiplier_bp,
+                per_hit_sp_milli,
+                def_down_chance_bp,
+                def_down_bp,
+                def_down_turns,
+            } => {
+                // Monster_W1_GS_Svarog_Skill04_Phase02: 12 random hits (20% ATK, 2 SP each)
+                // + 100% base chance 30% DEF Down for 2 turns on all allies.
+                let initial_targets: Vec<_> = self
+                    .party_units()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .collect();
+                if let Some(&primary) = initial_targets.first() {
+                    let shielded: Vec<_> = initial_targets
+                        .iter()
+                        .map(|&unit| (unit, self.shield_amount(unit) > 0))
+                        .collect();
+                    if let Some(rules) = self.mechanics(primary) {
+                        rules.on_enemy_targeted(self, primary);
+                    }
+                    self.notify_active_ability(actor);
+                    self.begin_attack();
+                    self.emit(EventKind::EnemyAttack, Some(actor), Some(primary));
+                    self.enemy_action = Some(actor);
+                    for owner in self.allies() {
+                        if self.units[owner].hp > 0
+                            && let Some(mechanics) = self.mechanics(owner)
+                        {
+                            mechanics.before_enemy_attack_seen(self, owner, primary);
+                        }
+                    }
+                    let mut sp_per_target: Vec<(usize, u32)> =
+                        initial_targets.iter().map(|&u| (u, 0_u32)).collect();
+                    for _ in 0..hit_count {
+                        let live: Vec<_> = self
+                            .party_units()
+                            .filter(|&unit| self.can_enemy_target(unit))
+                            .collect();
+                        if live.is_empty() {
+                            break;
+                        }
+                        let target = live[self.random_index(live.len())];
+                        self.strike(
+                            actor,
+                            target,
+                            DamageKind::Direct,
+                            Hit {
+                                element,
+                                multiplier_bp: per_hit_multiplier_bp,
+                                toughness: 0,
+                                origin: None,
+                                scale: DamageScale::Attack,
+                            },
+                        );
+                        if let Some(entry) = sp_per_target.iter_mut().find(|(u, _)| *u == target) {
+                            entry.1 = entry.1.saturating_add(per_hit_sp_milli);
+                        }
+                    }
+                    let def_down = Some(EnemyOnHit::Debuff {
+                        kind: EnemyDebuffKind::DefenseDown,
+                        base_chance_bp: def_down_chance_bp,
+                        magnitude_bp: def_down_bp,
+                        turns: def_down_turns,
+                    });
+                    for &target in &initial_targets {
+                        if self.units[target].hp > 0 {
+                            self.apply_enemy_post_hit_effects(actor, target, def_down);
+                        }
+                    }
+                    self.finish_enemy_action();
+                    self.on_enemy_attack_completed(actor);
+                    for (target, total_sp) in sp_per_target {
+                        let energy_recipient = self.memosprite_owner(target).unwrap_or(target);
+                        if self.units[energy_recipient].hp > 0 && total_sp > 0 {
+                            self.gain_energy(actor, energy_recipient, total_sp);
+                        }
+                    }
+                    for (target, was_shielded) in shielded {
+                        if self.units[target].hp > 0
+                            && let Some(mechanics) = self.mechanics(target)
+                        {
+                            mechanics.after_enemy_attack(self, target);
+                        }
+                        for owner in self.allies() {
+                            if self.units[owner].hp > 0
+                                && let Some(mechanics) = self.mechanics(owner)
+                            {
+                                mechanics.after_enemy_attack_seen(
+                                    self,
+                                    owner,
+                                    actor,
+                                    target,
+                                    was_shielded,
+                                );
+                            }
+                        }
+                    }
+                    self.resolve_follow_ups();
+                    self.notify_enemies_enemy_attacked();
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::SvarogArmCapture {
+                max_hp_ratio_bp,
+                sp_hit_milli,
+            } => {
+                // Monster_W1_SvarogPart_00_Skill03_Phase02: capture 1 targetable ally (【拘束】)
+                // and deal 50% victim MaxHP Physical damage.
+                let candidates: Vec<_> = self
+                    .allies()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .collect();
+                if candidates.len() > 1 {
+                    let victim = candidates[self.random_index(candidates.len())];
+                    let base_bp = u64::from(self.effective_max_hp(victim))
+                        .saturating_mul(u64::from(max_hp_ratio_bp));
+                    self.notify_active_ability(actor);
+                    self.begin_attack();
+                    self.emit(EventKind::EnemyAttack, Some(actor), Some(victim));
+                    self.enemy_action = Some(actor);
+                    self.strike(
+                        actor,
+                        victim,
+                        DamageKind::Direct,
+                        Hit {
+                            element: Element::Physical,
+                            multiplier_bp: 10_000,
+                            toughness: 0,
+                            origin: None,
+                            scale: DamageScale::FixedBase(base_bp),
+                        },
+                    );
+                    self.finish_enemy_action();
+                    if self.units[victim].hp > 0 && sp_hit_milli > 0 {
+                        self.gain_energy(actor, victim, sp_hit_milli);
+                    }
+                    if self.units[victim].hp > 0 {
+                        self.units[victim].departed = true;
+                        self.units[actor].enemy_state.svarog_captured_ally = Some(victim);
+                        self.emit(
+                            EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                            Some(actor),
+                            Some(actor),
+                        );
+                    }
+                    self.resolve_follow_ups();
+                } else {
+                    self.notify_active_ability(actor);
+                    self.finish_enemy_action();
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::SvarogArmSqueeze {
+                max_hp_ratio_bp,
+                sp_hit_milli,
+            } => {
+                if let Some(victim) = self.units[actor].enemy_state.svarog_captured_ally {
+                    if self.units[victim].hp > 0 {
+                        let base_bp = u64::from(self.effective_max_hp(victim))
+                            .saturating_mul(u64::from(max_hp_ratio_bp));
+                        // Temporarily restore targetability so strike resolves on the captured ally.
+                        self.units[victim].departed = false;
+                        self.notify_active_ability(actor);
+                        self.begin_attack();
+                        self.emit(EventKind::EnemyAttack, Some(actor), Some(victim));
+                        self.enemy_action = Some(actor);
+                        self.strike(
+                            actor,
+                            victim,
+                            DamageKind::Direct,
+                            Hit {
+                                element: Element::Physical,
+                                multiplier_bp: 10_000,
+                                toughness: 0,
+                                origin: None,
+                                scale: DamageScale::FixedBase(base_bp),
+                            },
+                        );
+                        self.finish_enemy_action();
+                        if self.units[victim].hp > 0 {
+                            if sp_hit_milli > 0 {
+                                self.gain_energy(actor, victim, sp_hit_milli);
+                            }
+                            self.units[victim].departed = true;
+                        } else {
+                            self.units[actor].enemy_state.svarog_captured_ally = None;
+                        }
+                        self.resolve_follow_ups();
+                    } else {
+                        self.release_svarog_capture(actor, false);
+                    }
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::SvarogArmOverload => {
+                self.notify_active_ability(actor);
+                self.release_svarog_capture(actor, false);
+                self.units[actor].enemy_state.enhanced_state = true;
+                self.emit(
+                    EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                    Some(actor),
+                    Some(actor),
+                );
+                self.finish_enemy_action();
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::SvarogArmSelfDestruct {
+                element,
+                multiplier_bp,
+                sp_hit_milli,
+            } => {
+                if let Some(target) = self.select_official_enemy_target(actor) {
+                    self.resolve_official_enemy_single_hit(
+                        actor,
+                        target,
+                        element,
+                        multiplier_bp,
+                        sp_hit_milli,
+                        None,
+                    );
+                }
+                if self.units[actor].hp > 0 {
+                    self.confirm_defeat(actor, actor);
+                }
+                EnemyTurnFlow::EndTurn
+            }
+            EnemySkillAction::SvarogArmWait => {
+                self.notify_active_ability(actor);
+                self.finish_enemy_action();
+                EnemyTurnFlow::Continue
+            }
         };
         if kit.passive == EnemyPassiveKind::HarpySwiftMonitor {
             let harpies: Vec<_> = self
@@ -7125,6 +7753,9 @@ impl Battle<'_> {
     }
 
     pub(super) fn on_official_enemy_turn_end(&mut self, actor: usize) {
+        if self.units[actor].enemy_state.svarog_arm_summon_cd > 0 {
+            self.units[actor].enemy_state.svarog_arm_summon_cd -= 1;
+        }
         let is_peacock = matches!(
             &self.plan.units[actor].kit,
             Kit::OfficialEnemy(kit) if matches!(kit.passive, EnemyPassiveKind::PalettePeacock { .. })
@@ -10506,6 +11137,44 @@ impl Battle<'_> {
                     state.ai_flag = if matches!(state.ai_flag, 3 | 4) { 4 } else { 1 };
                 }
             }
+            Some(EliteAiKind::MirrorMeme) => {
+                // 3012010: revert copied form on Weakness Break.
+                had_enhanced = state.enhanced_state;
+                state.enhanced_state = false;
+                state.dynamic_weaknesses = [false; Element::COUNT];
+                state.mirror_copied_element = None;
+                state.mirror_copied_multiplier_bp = 0;
+                state.mirror_copied_sp_milli = 0;
+                state.mirror_copied_blast = false;
+                state.ai_flag = 1;
+            }
+            Some(EliteAiKind::Cocolia) => {
+                // Boss_Cocolia_P1_StanceBreakInsert: cancel charge & Skill05 buff, reset AIFlag=1.
+                had_enhanced = state.enhanced_state || state.enhanced_damage_bonus_bp > 0;
+                state.enhanced_state = false;
+                state.enhanced_damage_bonus_bp = 0;
+                state.ai_flag = 1;
+            }
+            Some(EliteAiKind::Gepard) => {
+                // MMonster_W1_Gepard_00_ListenSelfBreak: reset Gepard_AICounter = 1.
+                state.ai_flag = 1;
+            }
+            Some(EliteAiKind::Bronya) => {
+                // MMonster_W1_Bronya_00_ListenSelfBreak: +50% break delay, reset SummonMode=0, Act2=2.
+                extra_break_delay_bp = extra_break_delay_bp.saturating_add(5_000);
+                state.aux_flag = false;
+                state.ai_flag = 2;
+            }
+            Some(EliteAiKind::Svarog) => {
+                // Svarog does not reset DecisionFlag on Break.
+            }
+            Some(EliteAiKind::SvarogArm) => {
+                // Monster_W1_SvarogPart_00_Break: +50% break delay; capture released below.
+                extra_break_delay_bp = extra_break_delay_bp.saturating_add(5_000);
+                had_enhanced = state.enhanced_state || state.svarog_captured_ally.is_some();
+                state.enhanced_state = false;
+                state.aux_flag = true;
+            }
             _ if matches!(
                 passive,
                 EnemyPassiveKind::PerformancePoint { .. }
@@ -10575,6 +11244,9 @@ impl Battle<'_> {
         }
         if matches!(passive, EnemyPassiveKind::W5SnakemanBreakCleanse) {
             self.clear_beast_venom_from(target, true);
+        }
+        if matches!(passive, EnemyPassiveKind::SvarogRobotArm) {
+            self.release_svarog_capture(target, true);
         }
 
         if let Some((remaining_pigments, color_break_max_hp_bp)) = peacock_break_hits {
@@ -15742,8 +16414,71 @@ impl Battle<'_> {
         true
     }
 
+    pub(super) fn refresh_bronya_weakness_lock(&mut self) {
+        let bronyas: Vec<_> = self
+            .enemies()
+            .filter(|&unit| {
+                self.units[unit].hp > 0
+                    && matches!(
+                        &self.plan.units[unit].kit,
+                        Kit::OfficialEnemy(kit)
+                            if kit.passive == EnemyPassiveKind::BronyaWeaknessLock
+                    )
+            })
+            .collect();
+        for bronya in bronyas {
+            let has_teammate = self
+                .enemies()
+                .any(|unit| unit != bronya && self.units[unit].hp > 0);
+            let was_locked = self.units[bronya].enemy_state.toughness_locked;
+            self.units[bronya].enemy_state.toughness_locked = has_teammate;
+            if was_locked && !has_teammate {
+                // MMonster_W1_Bronya_00_WeakPointProtected OnDestroy: Bronya_AICounter_Act2 = 1.
+                self.units[bronya].enemy_state.ai_flag = 1;
+            }
+        }
+    }
+
+    pub(super) fn release_svarog_capture(&mut self, arm: usize, reset_can_capture: bool) {
+        if let Some(victim) = self.units[arm].enemy_state.svarog_captured_ally.take() {
+            if self.units[victim].hp > 0 {
+                self.units[victim].departed = false;
+            }
+            self.emit(
+                EventKind::StatusExpired(StatusKind::EnemyEnhanced),
+                Some(arm),
+                Some(arm),
+            );
+        }
+        if reset_can_capture {
+            self.units[arm].enemy_state.aux_flag = true;
+        }
+    }
+
     fn on_boss_phase_changed(&mut self, target: usize, _new_phase: u8) {
-        let _ = target;
+        let elite_kind = match &self.plan.units[target].kit {
+            Kit::OfficialEnemy(kit) => match kit.selector {
+                EnemyActionSelector::Elite(kind) => Some(kind),
+                _ => None,
+            },
+            _ => None,
+        };
+        match elite_kind {
+            Some(EliteAiKind::Cocolia) => {
+                self.units[target].enemy_state.enhanced_damage_bonus_bp = 0;
+            }
+            Some(EliteAiKind::Gepard) => {
+                self.units[target].enemy_state.aux_counter = 1;
+            }
+            Some(EliteAiKind::Bronya) => {
+                self.units[target].enemy_state.ai_flag = 2;
+                self.refresh_bronya_weakness_lock();
+            }
+            Some(EliteAiKind::Svarog) => {
+                self.units[target].enemy_state.svarog_arm_summon_cd = 0;
+            }
+            _ => {}
+        }
     }
 
     pub(super) fn confirm_defeat(&mut self, actor: usize, target: usize) {
@@ -15786,6 +16521,28 @@ impl Battle<'_> {
                     .then_some(attack_owner),
             );
             self.clear_beacon_effects_if_source(target);
+            self.release_svarog_capture(target, false);
+            if self.is_official_enemy_id(target, "1012040")
+                && let Some(owner) = self.units[target].enemy_state.summon_owner
+                && self.units[owner].hp > 0
+            {
+                // Monster_W1_SvarogPart_00_Die: 1-turn summon CD on Svarog.
+                self.units[owner].enemy_state.svarog_arm_summon_cd = 1;
+            }
+            if self.is_official_enemy_id(target, "1014010") {
+                let arms: Vec<_> = self
+                    .enemies()
+                    .filter(|&unit| {
+                        self.units[unit].hp > 0
+                            && self.units[unit].enemy_state.summon_owner == Some(target)
+                            && self.units[unit].enemy_state.svarog_captured_ally.is_some()
+                    })
+                    .collect();
+                for arm in arms {
+                    self.release_svarog_capture(arm, false);
+                }
+            }
+            self.refresh_bronya_weakness_lock();
             self.refresh_moon_rage_countdown();
             for owner in self.allies() {
                 if self.units[owner].hp > 0
@@ -15807,6 +16564,23 @@ impl Battle<'_> {
                 .collect();
             for eater in eaters {
                 self.release_eater_devour(eater, None);
+            }
+            // Svarog_ListenPlayerAllDie_Modifier: release captured ally if remaining active allies <= 1.
+            let active_allies = self
+                .allies()
+                .filter(|&unit| self.units[unit].hp > 0 && !self.units[unit].departed)
+                .count();
+            if active_allies <= 1 {
+                let arms: Vec<_> = self
+                    .enemies()
+                    .filter(|&unit| {
+                        self.units[unit].hp > 0
+                            && self.units[unit].enemy_state.svarog_captured_ally.is_some()
+                    })
+                    .collect();
+                for arm in arms {
+                    self.release_svarog_capture(arm, false);
+                }
             }
             let ally_pp = self.units[target].ipc_performance_points;
             if ally_pp > 0
