@@ -697,7 +697,15 @@ impl Battle<'_> {
             }
             return true;
         }
-        if self.units[target].enemy_state.enhanced_damage_bonus_bp > 0 {
+        let undispellable_enhanced = matches!(
+            &self.plan.units[target].kit,
+            super::Kit::OfficialEnemy(kit)
+                if matches!(
+                    kit.passive,
+                    super::enemy::EnemyPassiveKind::SamSecondaryCombustion { .. }
+                )
+        );
+        if !undispellable_enhanced && self.units[target].enemy_state.enhanced_damage_bonus_bp > 0 {
             self.units[target].enemy_state.enhanced_damage_bonus_bp = 0;
             self.units[target].enemy_state.enhanced_state = false;
             self.emit(

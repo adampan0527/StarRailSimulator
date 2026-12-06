@@ -200,6 +200,17 @@ pub(super) struct EnemyRuntimeState {
     pub aventurine_gamble_scores: Vec<(usize, u8)>,
     pub aventurine_no_gambling_allies: Vec<usize>,
     pub aventurine_gamble_losers: Vec<usize>,
+    pub death_sunset_active: bool,
+    pub death_sunset_stacks: u8,
+    pub death_nightfall_active: bool,
+    pub death_nightfall_locked: [Option<usize>; 2],
+    pub death_used_eulogy_in_cycle: bool,
+    pub death_end_turn_after_action: bool,
+    pub death_tomb_captive: Option<usize>,
+    pub death_tomb_pips: u8,
+    pub death_tomb_attack_index_hit: u32,
+    pub sam_molten_energy: u8,
+    pub sam_exit_vuln_bp: u32,
 }
 
 impl EnemyRuntimeState {
@@ -753,6 +764,28 @@ pub(super) enum EnemyPassiveKind {
         skill06_imprison_delay_bp: u16,
     },
     AventurineDice,
+    DeathMemeBoss {
+        sunset_threshold: u8,
+        rescue_hp_ratio_bp: u32,
+        rescue_energy_milli: u32,
+    },
+    DeathTomb {
+        max_pips: u8,
+        rescue_hp_ratio_bp: u32,
+        rescue_energy_milli: u32,
+    },
+    SamSecondaryCombustion {
+        speed_bonus_bp: u32,
+        self_hp_cost_bp: u32,
+        exit_toughness_damage: u16,
+        enhanced_dmg_bonus_bp: u32,
+        exit_vuln_bp: u32,
+        molten_energy_max: u8,
+        burning_sp_hp_floor_bp: u32,
+        burning_sp_bonus_fire_bp: u32,
+        burning_sp_hp_cost_atk_bp: u32,
+        heal_reduction_bp: u32,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1923,6 +1956,31 @@ pub(super) enum EnemySkillAction {
         sp_hit_milli: u32,
         on_hit: Option<EnemyOnHit>,
     },
+    DeathSharpEulogy {
+        damage_bonus_bp: u32,
+        turns: u32,
+    },
+    DeathFadingLight,
+    DeathEnterNightfall,
+    DeathWateryGrave,
+    DeathTombIdle,
+    SamEnterSecondaryCombustion,
+    SamCombustionBlastAttack {
+        element: Element,
+        normal_main_bp: u32,
+        normal_adj_bp: u32,
+        enhanced_main_bp: u32,
+        enhanced_adj_bp: u32,
+        sp_hit_milli: u32,
+    },
+    SamSupernovaOverload {
+        element: Element,
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+        burn_multiplier_bp: u16,
+        burn_turns: u32,
+        burn_chance_bp: u32,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -2009,6 +2067,9 @@ pub(super) enum EliteAiKind {
     SundayBoss,
     ArgentiBoss,
     AventurineBoss,
+    DeathMemeBoss,
+    DeathTomb,
+    SamBoss,
 }
 
 #[derive(Clone, Debug)]
@@ -2058,6 +2119,7 @@ impl OfficialEnemyKit {
         match self.selector {
             EnemyActionSelector::Elite(EliteAiKind::SundayBoss) => 3,
             EnemyActionSelector::Elite(EliteAiKind::SamSwarmBoss) => 1,
+            _ if self.enemy_id == "3024020" => 1,
             _ if self.rank_tier >= 3 => 2,
             _ => 1,
         }
@@ -2102,6 +2164,7 @@ impl OfficialEnemyKit {
                     EliteAiKind::WinderGoon
                         | EliteAiKind::AurumatonGatekeeper
                         | EliteAiKind::PalettePeacock
+                        | EliteAiKind::SamBoss
                 )
             );
         let (initial_enhanced_state, initial_enhanced_damage_bonus_bp, initial_damage_reduction_bp) =
@@ -2184,7 +2247,10 @@ impl OfficialEnemyKit {
             aux_flag: initial_aux_flag,
             dormant_summon: self.starts_dormant,
             summon_owner: None,
-            toughness_locked: matches!(self.passive, EnemyPassiveKind::AventurineDice),
+            toughness_locked: matches!(
+                self.passive,
+                EnemyPassiveKind::AventurineDice | EnemyPassiveKind::SamSecondaryCombustion { .. }
+            ),
             vanity_crown: None,
             vanity_attack_damage: 0,
             performance_points: 0,
@@ -2278,6 +2344,20 @@ impl OfficialEnemyKit {
             aventurine_gamble_scores: Vec::new(),
             aventurine_no_gambling_allies: Vec::new(),
             aventurine_gamble_losers: Vec::new(),
+            death_sunset_active: false,
+            death_sunset_stacks: 0,
+            death_nightfall_active: false,
+            death_nightfall_locked: [None, None],
+            death_used_eulogy_in_cycle: false,
+            death_end_turn_after_action: false,
+            death_tomb_captive: None,
+            death_tomb_pips: match self.passive {
+                EnemyPassiveKind::DeathTomb { max_pips, .. } => max_pips,
+                _ => 0,
+            },
+            death_tomb_attack_index_hit: 0,
+            sam_molten_energy: 0,
+            sam_exit_vuln_bp: 0,
         }
     }
 
@@ -4752,6 +4832,127 @@ fn select_elite_skill(
                 }
             }
         }
+        // 3014020 忆域迷因「何物朝向死亡」: 2-phase Boss, 2 actions/turn (Monster_W3_Death_00_AI).
+        // Skills: [0]=Skill01 葬仪之吻, [1]=Skill02 沦没黑雨, [2]=Skill03 锋锐悼词,
+        //         [3]=Skill04 光明消歇, [4]=Skill06 步入良夜, [5]=Skill07 如水逝于水中.
+        EliteAiKind::DeathMemeBoss => {
+            if state.boss_phase <= 1 {
+                match state.ai_flag {
+                    1 => {
+                        state.death_used_eulogy_in_cycle = false;
+                        state.ai_flag = 2;
+                        Some(1) // Skill02 沦没黑雨
+                    }
+                    2 => {
+                        state.ai_flag = 3;
+                        Some(0) // Skill01 葬仪之吻
+                    }
+                    3 => {
+                        state.ai_flag = 4;
+                        Some(0) // Skill01 葬仪之吻
+                    }
+                    4 => {
+                        state.ai_flag = 5;
+                        if state.death_sunset_active {
+                            Some(0) // Skill01 葬仪之吻
+                        } else {
+                            Some(3) // Skill04 光明消歇
+                        }
+                    }
+                    5 => {
+                        state.ai_flag = 6;
+                        Some(1) // Skill02 沦没黑雨
+                    }
+                    _ => {
+                        state.ai_flag = 1;
+                        if ctx.living_teammates < 1 && !state.death_used_eulogy_in_cycle {
+                            state.death_used_eulogy_in_cycle = true;
+                            Some(2) // Skill03 锋锐悼词
+                        } else {
+                            Some(0) // Skill01 葬仪之吻
+                        }
+                    }
+                }
+            } else {
+                match state.ai_flag {
+                    1 => {
+                        state.ai_flag = 2;
+                        Some(4) // Skill06 步入良夜 (ends turn)
+                    }
+                    2 => {
+                        state.ai_flag = 3;
+                        Some(5) // Skill07 如水逝于水中
+                    }
+                    3 => {
+                        state.ai_flag = 4;
+                        Some(0) // Skill01 葬仪之吻
+                    }
+                    4 => {
+                        state.ai_flag = 5;
+                        Some(0) // Skill01 葬仪之吻
+                    }
+                    5 => {
+                        state.ai_flag = 6;
+                        if ctx.living_teammates < 1 {
+                            Some(2) // Skill03 锋锐悼词
+                        } else {
+                            Some(1) // Skill02 沦没黑雨
+                        }
+                    }
+                    6 => {
+                        state.ai_flag = 7;
+                        Some(1) // Skill02 沦没黑雨
+                    }
+                    _ => {
+                        state.ai_flag = 1;
+                        state.death_end_turn_after_action = true;
+                        Some(0) // Skill01 葬仪之吻 (removes OneMorePerTurn)
+                    }
+                }
+            }
+        }
+        // 3012030 永眠墓碣: never acts (301203002 一切逝去的时间).
+        EliteAiKind::DeathTomb => Some(0),
+        // 3024020 「星核猎手」萨姆: 1-phase Boss, Monster_W3_Sam_00_AI.
+        // Skills: [0]=Skill01 轰炎推进, [1]=Skill02 天火, [2]=Skill03 焦土作战,
+        //         [3]=Skill04 次级燃烧, [4]=Skill05 超新星过载.
+        EliteAiKind::SamBoss => {
+            if !state.enhanced_state {
+                match state.ai_flag {
+                    1 => {
+                        state.ai_flag = 2;
+                        Some(1) // Skill02 BHF-天火
+                    }
+                    _ => {
+                        state.ai_flag = 0;
+                        Some(3) // Skill04 DHGDR-次级燃烧
+                    }
+                }
+            } else {
+                match state.ai_flag {
+                    0 => {
+                        state.ai_flag = 3;
+                        Some(1) // Skill02 BHF-天火 (强化)
+                    }
+                    1 => {
+                        state.ai_flag = 2;
+                        Some(2) // Skill03 BBHF-焦土作战
+                    }
+                    2 => {
+                        state.ai_flag = 3;
+                        Some(1) // Skill02 BHF-天火 (强化)
+                    }
+                    3 => {
+                        state.ai_flag = 4;
+                        Some(0) // Skill01 BHF-轰炎推进
+                    }
+                    _ => {
+                        state.ai_flag = 1;
+                        Some(4) // Skill05 DHGDR-超新星过载
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -4866,7 +5067,7 @@ fn catalog() -> Result<&'static EnemyCatalog, BattleError> {
 /// Xianzhou regular units + Batch 10 of 5 Jarilo-VI / Xianzhou Elites & IPC Performance Point team)
 /// whose AI state machines, skill multipliers, hit splits, passive hooks, and secondary effects
 /// have been verified against `ConfigAI`, `ConfigCharacter`, and `ConfigAbility`.
-const VERIFIED_OFFICIAL_ENEMIES: [&str; 125] = [
+const VERIFIED_OFFICIAL_ENEMIES: [&str; 127] = [
     "8001010", // 炎华造物
     "8001020", // 霜晶造物
     "1002040", // 银鬃近卫
@@ -5004,6 +5205,9 @@ const VERIFIED_OFFICIAL_ENEMIES: [&str; 125] = [
     // Batch 23: Penacony Standard Bosses
     "3024010", // 银枝
     "8034010", // 「石心十人」诡弈砂金
+    // Batch 22: Penacony Dual Bosses (Something Unto Death & Sam)
+    "3014020", // 忆域迷因「何物朝向死亡」
+    "3024020", // 「星核猎手」萨姆
 ];
 
 pub fn supports_official_enemy(enemy_id: &str) -> bool {
@@ -6040,6 +6244,93 @@ pub(super) fn build_official_enemy_summon(
             debuff_resist_bp: Vec::new(),
             selector: EnemyActionSelector::Sequence(vec![0]),
             skills,
+        };
+        let stats = Stats {
+            level: enemy.level,
+            hp,
+            base_hp: hp,
+            attack,
+            base_attack: attack,
+            defense,
+            base_defense: defense,
+            base_aggro: 100,
+            base_speed_micros: speed_micros,
+            flat_speed_micros: 0,
+            resist_bp,
+            crit_rate_bp: 0,
+            crit_damage_bp: 0,
+            element_damage_bp: [0; Element::COUNT],
+            break_effect_bp: 0,
+            effect_hit_rate_bp: ehr_bp,
+            effect_resistance_bp: eres_bp,
+            energy_regeneration_bp: 0,
+        };
+        return Ok((kit, stats));
+    }
+    if enemy.enemy_id == "3012030" {
+        // 3012030 永眠墓碣 (Monster_W3_DeathPart_00), summoned by 3014020 忆域迷因「何物朝向死亡」.
+        // Verified against MonsterTemplateConfig (3012030), MonsterConfig, MonsterSkillConfig (301203001..301203003):
+        // Rank=MinionLv2 (普通), HPBase=186, AttackBase=18, DefenceBase=210, SpeedBase=200, StanceBase=90 (30 toughness),
+        // StatusResistanceBase=0.1, Weaknesses=[Fire, Wind, Imaginary], 20% RES to others,
+        // DebuffResist=[STAT_CTRL_Frozen=100%, STAT_Entangle=100%], fixed 5 HP pips (301203003 param[0]=5),
+        // releases captive with +50% Max HP & 300 Energy (301402005 params=[0.5, 300]).
+        let catalog = catalog()?;
+        let curves = catalog.level_curves.get(&1).ok_or_else(|| {
+            BattleError::UnsupportedData("enemy 3012030 missing hardLevelGroup 1".into())
+        })?;
+        let curve = curves
+            .get(usize::from(enemy.level - 1))
+            .filter(|row| row.level == enemy.level)
+            .ok_or_else(|| {
+                BattleError::InvalidInput(format!(
+                    "enemy 3012030 missing level curve {}",
+                    enemy.level
+                ))
+            })?;
+        let hp = scaled_u32(186.0 * curve.hp_ratio, "hp", "3012030")?;
+        let attack = scaled_u32(18.0 * curve.attack_ratio, "attack", "3012030")?;
+        let defense = scaled_u32(210.0 * curve.defense_ratio, "defense", "3012030")?;
+        let speed_micros = scaled_u64(200.0 * curve.speed_ratio * 1_000_000.0, "speed", "3012030")?;
+        let toughness = u16::try_from(scaled_u32(
+            90.0 * curve.stance_ratio / 3.0,
+            "toughness",
+            "3012030",
+        )?)
+        .map_err(|_| BattleError::InvalidInput("enemy 3012030 toughness overflow".into()))?;
+        let ehr_bp = ratio_to_bp(curve.status_probability, "statusProbability", "3012030")?;
+        let eres_bp = ratio_to_bp(0.1 + curve.status_resistance, "statusResistance", "3012030")?;
+        let mut weaknesses = [false; Element::COUNT];
+        weaknesses[Element::Fire.index()] = true;
+        weaknesses[Element::Wind.index()] = true;
+        weaknesses[Element::Imaginary.index()] = true;
+        let mut resist_bp = [2_000_i16; Element::COUNT];
+        resist_bp[Element::Fire.index()] = 0;
+        resist_bp[Element::Wind.index()] = 0;
+        resist_bp[Element::Imaginary.index()] = 0;
+        let kit = OfficialEnemyKit {
+            enemy_id: "3012030".into(),
+            rank_tier: 1,
+            max_toughness: toughness,
+            weakness: weaknesses,
+            initial_delay_ratio_bp: 10_000,
+            actions_per_turn: 1,
+            starts_dormant: true,
+            prefers_team_target_lock: false,
+            summon_specs: Vec::new(),
+            passive: EnemyPassiveKind::DeathTomb {
+                max_pips: 5,
+                rescue_hp_ratio_bp: 5_000,
+                rescue_energy_milli: 300_000,
+            },
+            debuff_resist_bp: vec![
+                ("STAT_CTRL_Frozen".into(), 10_000),
+                ("STAT_Entangle".into(), 10_000),
+            ],
+            selector: EnemyActionSelector::Elite(EliteAiKind::DeathTomb),
+            skills: vec![EnemySkillPlan {
+                id: "301203002".into(),
+                action: EnemySkillAction::DeathTombIdle,
+            }],
         };
         let stats = Stats {
             level: enemy.level,
@@ -12132,6 +12423,195 @@ fn build_verified_elite_kit(raw: &RawEnemy) -> Result<Option<EliteKitSpec>, Batt
                     skill06_sp_milli: sp_milli(s6)?,
                     skill06_imprison_chance_bp: param_bp(s6, 1)?,
                     skill06_imprison_delay_bp: param_u16_bp(s6, 2)?,
+                },
+                skills,
+            }))
+        }
+        // 3014020 忆域迷因「何物朝向死亡」 (Monster_W3_Death_00) — 2-phase Boss, 2 actions/turn.
+        // Verified against Monster_W3_Death_00_AI.json, Monster_W3_Death_00_Config.json,
+        // and MonsterSkillConfig (301402001..301402009):
+        // - Skill01 葬仪之吻 (301402001): Single Physical 4.0, 15 EN.
+        // - Skill02 沦没黑雨 (301402002): AoE Physical 2.5, 10 EN.
+        // - Skill03 锋锐悼词 (301402003): +100% DMG for 1 turn, cleared on Weakness Break.
+        // - Skill04 光明消歇 (301402004): Phase 1 【白日西沉】; 3 ally actions -> immediate capture via 301402005.
+        // - Skill05 已在黄昏失色 (301402005): params=[0.5, 300, 1, 0]; inflicts 【梦死】 + summons 3012030 永眠墓碣.
+        // - Skill06 步入良夜 (301402006): Phase 2 【夜幕将临】; restores full Energy to all allies, locks first 2 acting allies, ends turn.
+        // - Skill07 如水逝于水中 (301402007): captures locked allies (or up to 2 random allies if none locked) into 【梦死】.
+        // - PassiveSkill02 无从凭吊的荒场 (301402009): param[0]=3; all allies in 【梦死】 or defeated -> immediate Defeat.
+        "3014020" => {
+            let s1 = find_skill("301402001")?;
+            let s2 = find_skill("301402002")?;
+            let s3 = find_skill("301402003")?;
+            let s4 = find_skill("301402004")?;
+            let s5 = find_skill("301402005")?;
+            let s6 = find_skill("301402006")?;
+            let s7 = find_skill("301402007")?;
+            let sp = find_skill("301402009")?;
+            let sunset_threshold = u8::try_from(param_turns(sp, 0)?).map_err(|_| {
+                BattleError::UnsupportedData("enemy 3014020 sunset threshold overflow".into())
+            })?;
+            let rescue_energy_milli = scaled_u32(
+                s5.params.get(1).copied().ok_or_else(|| {
+                    BattleError::UnsupportedData("enemy 3014020 missing rescue energy".into())
+                })? * 1_000.0,
+                "rescue_energy",
+                "3014020",
+            )?;
+            let skills = vec![
+                EnemySkillPlan {
+                    id: s1.id.clone(),
+                    action: EnemySkillAction::SingleAttack {
+                        element: Element::Physical,
+                        multiplier_bp: param_bp(s1, 0)?,
+                        sp_hit_milli: sp_milli(s1)?,
+                        on_hit: None,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s2.id.clone(),
+                    action: EnemySkillAction::AllAttack {
+                        element: Element::Physical,
+                        multiplier_bp: param_bp(s2, 0)?,
+                        sp_hit_milli: sp_milli(s2)?,
+                        on_hit: None,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s3.id.clone(),
+                    action: EnemySkillAction::DeathSharpEulogy {
+                        damage_bonus_bp: param_bp(s3, 0)?,
+                        turns: param_turns(s3, 1)?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s4.id.clone(),
+                    action: EnemySkillAction::DeathFadingLight,
+                },
+                EnemySkillPlan {
+                    id: s6.id.clone(),
+                    action: EnemySkillAction::DeathEnterNightfall,
+                },
+                EnemySkillPlan {
+                    id: s7.id.clone(),
+                    action: EnemySkillAction::DeathWateryGrave,
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::DeathMemeBoss),
+                actions_per_turn: 2,
+                summon_specs: vec![
+                    "3012030".into(),
+                    "3012030".into(),
+                    "3012030".into(),
+                    "3012030".into(),
+                ],
+                passive: EnemyPassiveKind::DeathMemeBoss {
+                    sunset_threshold,
+                    rescue_hp_ratio_bp: param_bp(s5, 0)?,
+                    rescue_energy_milli,
+                },
+                skills,
+            }))
+        }
+        // 3024020 「星核猎手」萨姆 (Monster_W3_Sam_00) — 1-phase Boss, 1 action normal / 2 actions in Secondary Combustion.
+        // Verified against Monster_W3_Sam_00_AI.json, Monster_W3_Sam_00_Config.json,
+        // and MonsterSkillConfig (302402001..302402007):
+        // - Starts with 【弱点无效】 (toughness_locked = true).
+        // - Skill01 BHF-轰炎推进 (302402001): Single Fire 2.0, 10 EN.
+        // - Skill02 BHF-天火 (302402002): Blast Fire 2.2/1.6 normal, 2.4/1.6 enhanced, 10 EN.
+        // - Skill03 BBHF-焦土作战 (302402003): AoE Fire 1.8, 15 EN.
+        // - Skill04 DHGDR-次级燃烧 (302402004): params=[0.5, 0.03, 180, 0.28, 0.5, 5];
+        //   3% Max HP self-cost, removes toughness_locked, +50% SPD, +28% DMG, +1 action/turn, 5 Molten Energy.
+        // - Skill05 DHGDR-超新星过载 (302402005): AoE Fire 2.7, 20 EN, 80% base chance Burn 1.2 ATK for 3 turns.
+        // - PassiveSkill01 SGE-熔火垓心 (302402006): params=[0.01, 1.5, 0.3, 1.6, 0.9];
+        //   burning SP costs ally HP (1.6*Sam ATK per SP, 1% Max HP floor), +30% extra Fire DMG on SP-spending attacks,
+        //   -90% non-self healing received.
+        // - Skill06 SGE-熔火引擎 (302402007): SP-spending attacks reduce Molten Energy; at 0 or on Break,
+        //   exits Secondary Combustion (60 toughness reduction on Molten Energy depletion), +50% Vulnerability, restores all SP.
+        "3024020" => {
+            let s1 = find_skill("302402001")?;
+            let s2 = find_skill("302402002")?;
+            let s3 = find_skill("302402003")?;
+            let s4 = find_skill("302402004")?;
+            let s5 = find_skill("302402005")?;
+            let sp = find_skill("302402006")?;
+            let exit_toughness_damage = u16::try_from(scaled_u32(
+                s4.params.get(2).copied().ok_or_else(|| {
+                    BattleError::UnsupportedData("enemy 3024020 missing exit toughness".into())
+                })? / 3.0,
+                "exit_toughness",
+                "3024020",
+            )?)
+            .map_err(|_| {
+                BattleError::UnsupportedData("enemy 3024020 exit toughness overflow".into())
+            })?;
+            let molten_energy_max = u8::try_from(param_turns(s4, 5)?).map_err(|_| {
+                BattleError::UnsupportedData("enemy 3024020 molten energy overflow".into())
+            })?;
+            let burn_multiplier_bp = u16::try_from(param_bp(s5, 1)?).map_err(|_| {
+                BattleError::UnsupportedData("enemy 3024020 burn multiplier overflow".into())
+            })?;
+            let skills = vec![
+                EnemySkillPlan {
+                    id: s1.id.clone(),
+                    action: EnemySkillAction::SingleAttack {
+                        element: Element::Fire,
+                        multiplier_bp: param_bp(s1, 0)?,
+                        sp_hit_milli: sp_milli(s1)?,
+                        on_hit: None,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s2.id.clone(),
+                    action: EnemySkillAction::SamCombustionBlastAttack {
+                        element: Element::Fire,
+                        normal_main_bp: param_bp(s2, 0)?,
+                        normal_adj_bp: param_bp(s2, 1)?,
+                        enhanced_main_bp: param_bp(s2, 2)?,
+                        enhanced_adj_bp: param_bp(s2, 3)?,
+                        sp_hit_milli: sp_milli(s2)?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s3.id.clone(),
+                    action: EnemySkillAction::AllAttack {
+                        element: Element::Fire,
+                        multiplier_bp: param_bp(s3, 0)?,
+                        sp_hit_milli: sp_milli(s3)?,
+                        on_hit: None,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s4.id.clone(),
+                    action: EnemySkillAction::SamEnterSecondaryCombustion,
+                },
+                EnemySkillPlan {
+                    id: s5.id.clone(),
+                    action: EnemySkillAction::SamSupernovaOverload {
+                        element: Element::Fire,
+                        multiplier_bp: param_bp(s5, 0)?,
+                        sp_hit_milli: sp_milli(s5)?,
+                        burn_multiplier_bp,
+                        burn_turns: param_turns(s5, 2)?,
+                        burn_chance_bp: param_bp(s5, 3)?,
+                    },
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::SamBoss),
+                actions_per_turn: 2,
+                summon_specs: Vec::new(),
+                passive: EnemyPassiveKind::SamSecondaryCombustion {
+                    speed_bonus_bp: param_bp(s4, 0)?,
+                    self_hp_cost_bp: param_bp(s4, 1)?,
+                    exit_toughness_damage,
+                    enhanced_dmg_bonus_bp: param_bp(s4, 3)?,
+                    exit_vuln_bp: param_bp(s4, 4)?,
+                    molten_energy_max,
+                    burning_sp_hp_floor_bp: param_bp(sp, 0)?,
+                    burning_sp_bonus_fire_bp: param_bp(sp, 2)?,
+                    burning_sp_hp_cost_atk_bp: param_bp(sp, 3)?,
+                    heal_reduction_bp: param_bp(sp, 4)?,
                 },
                 skills,
             }))

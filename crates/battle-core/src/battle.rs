@@ -298,6 +298,7 @@ pub struct Battle<'a> {
     aha: Option<AhaState>,
     standalone_punchline: u32,
     attack_spent_skill_points: bool,
+    attack_sp_spent: u8,
     attack_targets: Vec<usize>,
     attack_implants: Vec<(usize, usize)>,
     attack_damage: Option<u64>,
@@ -527,6 +528,7 @@ impl<'a> Battle<'a> {
             aha: None,
             standalone_punchline: 0,
             attack_spent_skill_points: false,
+            attack_sp_spent: 0,
             attack_targets: Vec::new(),
             attack_implants: Vec::new(),
             attack_damage: None,
@@ -858,6 +860,7 @@ impl<'a> Battle<'a> {
         self.notify_ally_action_finished(actor, command.action);
         if self.is_party_unit(actor) {
             self.trigger_enemy_action_edicts(actor, command.action);
+            self.on_death_meme_ally_action(actor, command.action);
         }
         self.units[actor].active_attack_bonus_bp = 0;
         self.units[actor].active_penetration_bp = 0;
@@ -1383,6 +1386,7 @@ impl<'a> Battle<'a> {
 
     fn begin_attack(&mut self) {
         self.attack_spent_skill_points = false;
+        self.attack_sp_spent = 0;
         self.attack_targets.clear();
         self.attack_implants.clear();
         self.attack_damage = self.tracks_attack_damage.then_some(0);
@@ -1884,7 +1888,10 @@ impl<'a> Battle<'a> {
         // Energy recovery and resource expiration can queue attacks without an attacking action.
         self.resolve_follow_ups();
         loop {
-            if !self.allies().any(|unit| self.units[unit].hp > 0) {
+            if !self
+                .allies()
+                .any(|unit| self.units[unit].hp > 0 && !self.is_ally_in_morbid_dream(unit))
+            {
                 self.end(Outcome::Defeat);
                 return;
             }
@@ -2005,10 +2012,16 @@ impl<'a> Battle<'a> {
     }
 
     fn spend_skill_points_with_substitute(&mut self, actor: usize, shared: u8, substitute: u8) {
-        if self.aha.is_some() && shared > 0 {
-            self.attack_spent_skill_points = true;
+        if shared > 0 {
+            self.attack_sp_spent = self.attack_sp_spent.saturating_add(shared);
+            if self.aha.is_some() {
+                self.attack_spent_skill_points = true;
+            }
         }
         self.set_skill_points(actor, self.skill_points - shared);
+        if shared > 0 && self.is_party_unit(actor) {
+            self.apply_sam_burning_sp_hp_cost(actor, shared);
+        }
         let points = shared + substitute;
         for owner in self.allies() {
             if self.units[owner].hp > 0

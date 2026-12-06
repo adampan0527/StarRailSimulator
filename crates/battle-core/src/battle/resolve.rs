@@ -770,7 +770,14 @@ impl Battle<'_> {
         target: usize,
         amount: u32,
     ) -> u32 {
-        let amount = self.incoming_healing_amount(target, amount);
+        let mut amount = self.incoming_healing_amount(target, amount);
+        if self.is_party_unit(target) && actor != target {
+            let sam_heal_reduction_bp = self.active_sam_heal_reduction_bp();
+            if sam_heal_reduction_bp > 0 {
+                let keep_bp = 10_000_u32.saturating_sub(sam_heal_reduction_bp);
+                amount = percentage_of(amount, keep_bp);
+            }
+        }
         let restored = self.restore_hp_unmodified(actor, target, amount);
         if restored > 0
             && let Some(rules) = self.mechanics(target)
@@ -8633,7 +8640,205 @@ impl Battle<'_> {
                 self.units[actor].enemy_state.enhanced_state = false;
                 EnemyTurnFlow::Continue
             }
+            EnemySkillAction::DeathSharpEulogy {
+                damage_bonus_bp,
+                turns,
+            } => {
+                self.notify_active_ability(actor);
+                let expires = self.units[actor].normal_turns.saturating_add(turns);
+                self.units[actor]
+                    .enemy_state
+                    .add_temp_damage_stack(damage_bonus_bp, 1, expires);
+                self.emit(
+                    EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                    Some(actor),
+                    Some(actor),
+                );
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::DeathFadingLight => {
+                self.notify_active_ability(actor);
+                let state = &mut self.units[actor].enemy_state;
+                state.death_sunset_active = true;
+                state.death_sunset_stacks = 0;
+                self.emit(
+                    EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                    Some(actor),
+                    Some(actor),
+                );
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::DeathEnterNightfall => {
+                self.notify_active_ability(actor);
+                {
+                    let state = &mut self.units[actor].enemy_state;
+                    state.death_nightfall_active = true;
+                    state.death_nightfall_locked = [None, None];
+                }
+                self.emit(
+                    EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                    Some(actor),
+                    Some(actor),
+                );
+                // 301402006 步入良夜: restores full Energy to all living targetable allies.
+                let allies: Vec<_> = self
+                    .allies()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .collect();
+                for ally in allies {
+                    let max_en = self.plan.units[ally].kit.max_energy_milli();
+                    if max_en > 0 {
+                        self.gain_energy(actor, ally, max_en);
+                    }
+                }
+                EnemyTurnFlow::EndTurn
+            }
+            EnemySkillAction::DeathWateryGrave => {
+                self.notify_active_ability(actor);
+                let locked = self.units[actor].enemy_state.death_nightfall_locked;
+                self.units[actor].enemy_state.death_nightfall_active = false;
+                self.units[actor].enemy_state.death_nightfall_locked = [None, None];
+                let mut victims: Vec<usize> = locked
+                    .into_iter()
+                    .flatten()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .collect();
+                if victims.is_empty() {
+                    let mut pool: Vec<_> = self
+                        .allies()
+                        .filter(|&unit| self.can_enemy_target(unit))
+                        .collect();
+                    for _ in 0..2 {
+                        if pool.is_empty() {
+                            break;
+                        }
+                        let pick = self.random_index(pool.len());
+                        victims.push(pool.remove(pick));
+                    }
+                }
+                for victim in victims {
+                    self.inflict_morbid_dream(actor, victim);
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::DeathTombIdle => EnemyTurnFlow::EndTurn,
+            EnemySkillAction::SamEnterSecondaryCombustion => {
+                self.notify_active_ability(actor);
+                if let EnemyPassiveKind::SamSecondaryCombustion {
+                    speed_bonus_bp,
+                    self_hp_cost_bp,
+                    enhanced_dmg_bonus_bp,
+                    molten_energy_max,
+                    ..
+                } = kit.passive
+                {
+                    self.apply_sam_self_hp_cost(actor, self_hp_cost_bp);
+                    let had_vuln = self.units[actor].enemy_state.sam_exit_vuln_bp > 0;
+                    let state = &mut self.units[actor].enemy_state;
+                    state.enhanced_state = true;
+                    state.toughness_locked = false;
+                    state.extra_action_enabled = true;
+                    state.speed_ratio_bonus_bp = speed_bonus_bp;
+                    state.enhanced_damage_bonus_bp = enhanced_dmg_bonus_bp;
+                    state.sam_molten_energy = molten_energy_max;
+                    state.sam_exit_vuln_bp = 0;
+                    if had_vuln {
+                        self.emit(
+                            EventKind::StatusExpired(StatusKind::Vulnerability),
+                            Some(actor),
+                            Some(actor),
+                        );
+                    }
+                    self.emit(
+                        EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                        Some(actor),
+                        Some(actor),
+                    );
+                }
+                EnemyTurnFlow::EndTurn
+            }
+            EnemySkillAction::SamCombustionBlastAttack {
+                element,
+                normal_main_bp,
+                normal_adj_bp,
+                enhanced_main_bp,
+                enhanced_adj_bp,
+                sp_hit_milli,
+            } => {
+                let enhanced = self.units[actor].enemy_state.enhanced_state;
+                let (main_bp, adj_bp) = if enhanced {
+                    (enhanced_main_bp, enhanced_adj_bp)
+                } else {
+                    (normal_main_bp, normal_adj_bp)
+                };
+                if let Some(primary) = self.select_official_enemy_target(actor) {
+                    let targets = self.blast_enemy_targets(
+                        primary,
+                        main_bp,
+                        adj_bp,
+                        sp_hit_milli,
+                        sp_hit_milli,
+                    );
+                    self.resolve_official_enemy_multi_hit(actor, primary, &targets, element, None);
+                }
+                if enhanced
+                    && let EnemyPassiveKind::SamSecondaryCombustion {
+                        self_hp_cost_bp, ..
+                    } = kit.passive
+                {
+                    self.apply_sam_self_hp_cost(actor, self_hp_cost_bp);
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::SamSupernovaOverload {
+                element,
+                multiplier_bp,
+                sp_hit_milli,
+                burn_multiplier_bp,
+                burn_turns,
+                burn_chance_bp,
+            } => {
+                let targets: Vec<_> = self
+                    .party_units()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .map(|unit| (unit, multiplier_bp, sp_hit_milli))
+                    .collect();
+                if let Some(&(primary, _, _)) = targets.first() {
+                    let on_hit = Some(EnemyOnHit::Dot {
+                        element: Element::Fire,
+                        scale: EnemyDotScale::Attack(burn_multiplier_bp),
+                        base_chance_bp: burn_chance_bp,
+                        turns: burn_turns,
+                    });
+                    self.resolve_official_enemy_multi_hit(
+                        actor, primary, &targets, element, on_hit,
+                    );
+                }
+                if self.units[actor].enemy_state.enhanced_state
+                    && let EnemyPassiveKind::SamSecondaryCombustion {
+                        self_hp_cost_bp, ..
+                    } = kit.passive
+                {
+                    self.apply_sam_self_hp_cost(actor, self_hp_cost_bp);
+                }
+                EnemyTurnFlow::Continue
+            }
         };
+        if std::mem::take(&mut self.units[actor].enemy_state.death_end_turn_after_action) {
+            return EnemyTurnFlow::EndTurn;
+        }
+        if matches!(kit.passive, EnemyPassiveKind::SamSecondaryCombustion { .. })
+            && self.units[actor].enemy_state.enhanced_state
+            && matches!(
+                skill.action,
+                EnemySkillAction::SingleAttack { .. } | EnemySkillAction::AllAttack { .. }
+            )
+            && let EnemyPassiveKind::SamSecondaryCombustion {
+                self_hp_cost_bp, ..
+            } = kit.passive
+        {
+            self.apply_sam_self_hp_cost(actor, self_hp_cost_bp);
+        }
         if kit.passive == EnemyPassiveKind::HarpySwiftMonitor {
             let harpies: Vec<_> = self
                 .enemies()
@@ -11380,6 +11585,21 @@ impl Battle<'_> {
                 EnemyPassiveKind::W4ClaymoreBeacon { .. } => {
                     self.on_beacon_attacked_by_ally(enemy);
                 }
+                EnemyPassiveKind::SamSecondaryCombustion { .. }
+                    if self.units[enemy].enemy_state.enhanced_state
+                        && self.attack_sp_spent > 0
+                        && !self.resolving_follow_up =>
+                {
+                    let spent = self.attack_sp_spent;
+                    let remaining = self.units[enemy]
+                        .enemy_state
+                        .sam_molten_energy
+                        .saturating_sub(spent);
+                    self.units[enemy].enemy_state.sam_molten_energy = remaining;
+                    if remaining == 0 {
+                        self.exit_sam_secondary_combustion(enemy, attacker, true);
+                    }
+                }
                 EnemyPassiveKind::WarArmor {
                     break_damage_max_hp_bp,
                     break_delay_bp,
@@ -12696,6 +12916,17 @@ impl Battle<'_> {
                 state.enhanced_state = false;
             }
             Some(EliteAiKind::KafkaBoss) | Some(EliteAiKind::XuanluBoss) => {}
+            Some(EliteAiKind::DeathMemeBoss) => {
+                // 3014020 忆域迷因「何物朝向死亡」: Break removes 锋锐悼词 & 白日西沉; preserves ai_flag and 夜幕将临.
+                had_enhanced = state.temp_damage_stacks > 0 || state.death_sunset_active;
+                state.temp_damage_stacks = 0;
+                state.temp_damage_per_stack_bp = 0;
+                state.temp_damage_expires_after_turn = 0;
+                state.death_sunset_active = false;
+                state.death_sunset_stacks = 0;
+            }
+            Some(EliteAiKind::DeathTomb) => {}
+            Some(EliteAiKind::SamBoss) => {}
             _ => {
                 state.ai_phase = 1;
                 state.ai_flag = 1;
@@ -12774,6 +13005,12 @@ impl Battle<'_> {
                 transferred_pp = Some((stacks, per_stack_bp));
             }
             _ => {}
+        }
+
+        if matches!(passive, EnemyPassiveKind::SamSecondaryCombustion { .. })
+            && self.units[target].enemy_state.enhanced_state
+        {
+            self.exit_sam_secondary_combustion(target, actor, false);
         }
 
         if let Some((stacks, per_stack_bp)) = transferred_pp {
@@ -16087,7 +16324,8 @@ impl Battle<'_> {
         }
         vulnerability = vulnerability
             .saturating_add(state.enemy_state.incoming_vulnerability_bp)
-            .saturating_add(state.enemy_state.temp_vulnerability_bp);
+            .saturating_add(state.enemy_state.temp_vulnerability_bp)
+            .saturating_add(state.enemy_state.sam_exit_vuln_bp);
         vulnerability = vulnerability.saturating_add(
             state
                 .debuffs
@@ -18262,9 +18500,53 @@ impl Battle<'_> {
             }
         }
         let preserved_hp = u32::from(self.protect_from_fatal_hp_overflow(target, incoming));
-        let state = &mut self.units[target];
-        let hp_loss = state.hp.saturating_sub(preserved_hp).min(incoming);
-        state.hp -= hp_loss;
+        let tomb_max_pips = match &self.plan.units[target].kit {
+            Kit::OfficialEnemy(kit) => match kit.passive {
+                EnemyPassiveKind::DeathTomb { max_pips, .. } => Some(max_pips),
+                _ => None,
+            },
+            _ => None,
+        };
+        let hp_loss = if let Some(max_pips) = tomb_max_pips {
+            // 3012030 永眠墓碣 (301203003 化入永恒的延续): fixed 5 HP pips; loses 1 pip per attack,
+            // Weakness Break, or DoT tick regardless of raw damage numbers.
+            let should_deduct = match kind {
+                DamageKind::DamageOverTime | DamageKind::WeaknessBreak => amount > 0,
+                _ => {
+                    if amount > 0
+                        && self.units[target].enemy_state.death_tomb_attack_index_hit
+                            != self.attack_index
+                    {
+                        self.units[target].enemy_state.death_tomb_attack_index_hit =
+                            self.attack_index;
+                        true
+                    } else {
+                        false
+                    }
+                }
+            };
+            if should_deduct && self.units[target].enemy_state.death_tomb_pips > 0 {
+                self.units[target].enemy_state.death_tomb_pips -= 1;
+            }
+            let remaining_pips = self.units[target].enemy_state.death_tomb_pips;
+            let max_hp = self.effective_max_hp(target).max(1);
+            let target_hp = if remaining_pips == 0 {
+                0
+            } else {
+                let scaled = u64::from(max_hp).saturating_mul(u64::from(remaining_pips))
+                    / u64::from(max_pips.max(1));
+                u32::try_from(scaled).unwrap_or(max_hp).max(1)
+            };
+            let before = self.units[target].hp;
+            let loss = before.saturating_sub(target_hp);
+            self.units[target].hp = target_hp;
+            loss
+        } else {
+            let state = &mut self.units[target];
+            let loss = state.hp.saturating_sub(preserved_hp).min(incoming);
+            state.hp -= loss;
+            loss
+        };
         if matches!(
             self.plan.units[target].kit,
             Kit::Enemy(_) | Kit::OfficialEnemy(_)
@@ -18313,6 +18595,22 @@ impl Battle<'_> {
             && matches!(kind, DamageKind::Direct | DamageKind::FollowUp))
         .then_some(self.attack_index);
         self.record_team_hp_loss(target, hp_loss, attack_index);
+        // 302402006 SGE-熔火垓心: ally attacks that spent burning SP deal +30% extra fixed Fire damage.
+        if amount > 0
+            && matches!(kind, DamageKind::Direct)
+            && self.attack_sp_spent > 0
+            && self.is_party_unit(actor)
+            && self.enemies().contains(&target)
+            && self.units[target].hp > 0
+        {
+            let bonus_bp = self.active_sam_burning_sp_bonus_fire_bp();
+            if bonus_bp > 0 {
+                let extra = percentage_of(amount, bonus_bp);
+                if extra > 0 {
+                    self.deal_damage(actor, target, DamageKind::Additional, extra, false);
+                }
+            }
+        }
         if amount > 0 {
             self.notify_ally_health_event(target, attack_index);
             if self.enemy_action == Some(actor)
@@ -18765,6 +19063,18 @@ impl Battle<'_> {
             EnemyPassiveKind::AventurineBoss { .. } => {
                 self.cleanup_aventurine_gamble_artifacts(target);
             }
+            EnemyPassiveKind::DeathMemeBoss { .. } if new_phase >= 2 => {
+                let state = &mut self.units[target].enemy_state;
+                state.death_sunset_active = false;
+                state.death_sunset_stacks = 0;
+                state.death_nightfall_active = false;
+                state.death_nightfall_locked = [None, None];
+                state.death_used_eulogy_in_cycle = false;
+                state.death_end_turn_after_action = false;
+                state.temp_damage_stacks = 0;
+                state.temp_damage_per_stack_bp = 0;
+                state.temp_damage_expires_after_turn = 0;
+            }
             _ => {}
         }
     }
@@ -18904,6 +19214,273 @@ impl Battle<'_> {
                 }
             }
         }
+    }
+
+    pub(super) fn is_ally_in_morbid_dream(&self, ally: usize) -> bool {
+        self.units[ally].departed
+            && self.enemies().any(|enemy| {
+                self.units[enemy].hp > 0
+                    && self.units[enemy].enemy_state.death_tomb_captive == Some(ally)
+            })
+    }
+
+    pub(super) fn on_death_meme_ally_action(&mut self, ally: usize, action: Action) {
+        if !matches!(
+            action,
+            Action::Basic
+                | Action::Skill
+                | Action::EnhancedSkill
+                | Action::Ultimate
+                | Action::EnhancedUltimate
+        ) {
+            return;
+        }
+        let bosses: Vec<_> = self
+            .enemies()
+            .filter(|&unit| {
+                self.units[unit].hp > 0
+                    && matches!(
+                        &self.plan.units[unit].kit,
+                        Kit::OfficialEnemy(kit)
+                            if matches!(kit.passive, EnemyPassiveKind::DeathMemeBoss { .. })
+                    )
+            })
+            .collect();
+        for boss in bosses {
+            let threshold = match &self.plan.units[boss].kit {
+                Kit::OfficialEnemy(kit) => match kit.passive {
+                    EnemyPassiveKind::DeathMemeBoss {
+                        sunset_threshold, ..
+                    } => sunset_threshold,
+                    _ => continue,
+                },
+                _ => continue,
+            };
+            if self.units[boss].enemy_state.death_sunset_active {
+                self.units[boss].enemy_state.death_sunset_stacks = self.units[boss]
+                    .enemy_state
+                    .death_sunset_stacks
+                    .saturating_add(1);
+                if self.units[boss].enemy_state.death_sunset_stacks >= threshold {
+                    self.units[boss].enemy_state.death_sunset_active = false;
+                    self.units[boss].enemy_state.death_sunset_stacks = 0;
+                    self.inflict_morbid_dream(boss, ally);
+                }
+            } else if self.units[boss].enemy_state.death_nightfall_active
+                && self.can_enemy_target(ally)
+            {
+                let locked = &mut self.units[boss].enemy_state.death_nightfall_locked;
+                if !locked.contains(&Some(ally)) {
+                    if locked[0].is_none() {
+                        locked[0] = Some(ally);
+                    } else if locked[1].is_none() {
+                        locked[1] = Some(ally);
+                    }
+                }
+            }
+        }
+    }
+
+    fn inflict_morbid_dream(&mut self, boss: usize, victim: usize) {
+        if victim >= self.plan.ally_count || !self.can_enemy_target(victim) {
+            return;
+        }
+        let max_pips = 5_u8;
+        self.units[victim].departed = true;
+        self.emit(
+            EventKind::StatusApplied(StatusKind::TargetLock),
+            Some(boss),
+            Some(victim),
+        );
+        let owner_root = self.units[boss].enemy_state.summon_owner.unwrap_or(boss);
+        let owner_prefix = format!("{}:summon:", self.plan.units[owner_root].id);
+        let tomb_slot = self.enemies().find(|&unit| {
+            unit != boss
+                && self.units[unit].enemy_state.dormant_summon
+                && self.units[unit].hp == 0
+                && self.plan.units[unit].id.starts_with(&owner_prefix)
+                && self.is_official_enemy_id(unit, "3012030")
+        });
+        if let Some(tomb) = tomb_slot {
+            self.activate_dormant_summon(boss, tomb, false, None);
+            let state = &mut self.units[tomb].enemy_state;
+            state.death_tomb_captive = Some(victim);
+            state.death_tomb_pips = max_pips;
+            state.death_tomb_attack_index_hit = 0;
+        }
+    }
+
+    fn release_death_tomb_captive(&mut self, tomb: usize) {
+        let Some(victim) = self.units[tomb].enemy_state.death_tomb_captive.take() else {
+            return;
+        };
+        if victim >= self.plan.ally_count || self.units[victim].hp == 0 {
+            return;
+        }
+        let (hp_ratio_bp, energy_milli) = match &self.plan.units[tomb].kit {
+            Kit::OfficialEnemy(kit) => match kit.passive {
+                EnemyPassiveKind::DeathTomb {
+                    rescue_hp_ratio_bp,
+                    rescue_energy_milli,
+                    ..
+                } => (rescue_hp_ratio_bp, rescue_energy_milli),
+                _ => (5_000, 300_000),
+            },
+            _ => (5_000, 300_000),
+        };
+        self.units[victim].departed = false;
+        self.emit(
+            EventKind::StatusExpired(StatusKind::TargetLock),
+            Some(tomb),
+            Some(victim),
+        );
+        let heal = percentage_of(self.effective_max_hp(victim), hp_ratio_bp);
+        if heal > 0 {
+            self.restore_hp_unmodified(tomb, victim, heal);
+        }
+        if energy_milli > 0 {
+            self.gain_energy(tomb, victim, energy_milli);
+        }
+    }
+
+    fn active_sam_heal_reduction_bp(&self) -> u32 {
+        self.enemies()
+            .filter_map(|unit| {
+                if self.units[unit].hp == 0 || !self.units[unit].enemy_state.enhanced_state {
+                    return None;
+                }
+                match &self.plan.units[unit].kit {
+                    Kit::OfficialEnemy(kit) => match kit.passive {
+                        EnemyPassiveKind::SamSecondaryCombustion {
+                            heal_reduction_bp, ..
+                        } => Some(heal_reduction_bp),
+                        _ => None,
+                    },
+                    _ => None,
+                }
+            })
+            .max()
+            .unwrap_or(0)
+    }
+
+    fn active_sam_burning_sp_bonus_fire_bp(&self) -> u32 {
+        self.enemies()
+            .filter_map(|unit| {
+                if self.units[unit].hp == 0 || !self.units[unit].enemy_state.enhanced_state {
+                    return None;
+                }
+                match &self.plan.units[unit].kit {
+                    Kit::OfficialEnemy(kit) => match kit.passive {
+                        EnemyPassiveKind::SamSecondaryCombustion {
+                            burning_sp_bonus_fire_bp,
+                            ..
+                        } => Some(burning_sp_bonus_fire_bp),
+                        _ => None,
+                    },
+                    _ => None,
+                }
+            })
+            .max()
+            .unwrap_or(0)
+    }
+
+    pub(super) fn apply_sam_burning_sp_hp_cost(&mut self, ally: usize, spent_sp: u8) {
+        if spent_sp == 0 || self.units[ally].hp == 0 {
+            return;
+        }
+        let sam_entry = self.enemies().find_map(|unit| {
+            if self.units[unit].hp == 0 || !self.units[unit].enemy_state.enhanced_state {
+                return None;
+            }
+            match &self.plan.units[unit].kit {
+                Kit::OfficialEnemy(kit) => match kit.passive {
+                    EnemyPassiveKind::SamSecondaryCombustion {
+                        burning_sp_hp_floor_bp,
+                        burning_sp_hp_cost_atk_bp,
+                        ..
+                    } => Some((unit, burning_sp_hp_floor_bp, burning_sp_hp_cost_atk_bp)),
+                    _ => None,
+                },
+                _ => None,
+            }
+        });
+        let Some((sam, floor_bp, cost_atk_bp)) = sam_entry else {
+            return;
+        };
+        let sam_atk = self.effective_attack(sam);
+        let cost = percentage_of(sam_atk, cost_atk_bp).saturating_mul(u32::from(spent_sp));
+        if cost == 0 {
+            return;
+        }
+        let max_hp = self.effective_max_hp(ally).max(1);
+        let floor_hp = percentage_of(max_hp, floor_bp).max(1);
+        self.spend_ally_hp(sam, ally, cost, floor_hp);
+    }
+
+    fn apply_sam_self_hp_cost(&mut self, sam: usize, self_hp_cost_bp: u32) {
+        if self.units[sam].hp <= 1 || self_hp_cost_bp == 0 {
+            return;
+        }
+        let cost = percentage_of(self.effective_max_hp(sam), self_hp_cost_bp);
+        let before = self.units[sam].hp;
+        let loss = cost.min(before - 1);
+        if loss > 0 {
+            self.units[sam].hp = before - loss;
+            self.emit(EventKind::HpSpent { amount: loss }, Some(sam), Some(sam));
+        }
+    }
+
+    fn exit_sam_secondary_combustion(
+        &mut self,
+        sam: usize,
+        trigger: usize,
+        apply_exit_toughness: bool,
+    ) {
+        let (exit_toughness_damage, exit_vuln_bp) = match &self.plan.units[sam].kit {
+            Kit::OfficialEnemy(kit) => match kit.passive {
+                EnemyPassiveKind::SamSecondaryCombustion {
+                    exit_toughness_damage,
+                    exit_vuln_bp,
+                    ..
+                } => (exit_toughness_damage, exit_vuln_bp),
+                _ => return,
+            },
+            _ => return,
+        };
+        {
+            let state = &mut self.units[sam].enemy_state;
+            state.enhanced_state = false;
+            state.extra_action_enabled = false;
+            state.speed_ratio_bonus_bp = 0;
+            state.enhanced_damage_bonus_bp = 0;
+            state.sam_molten_energy = 0;
+            state.sam_exit_vuln_bp = exit_vuln_bp;
+            state.ai_flag = 1;
+        }
+        self.emit(
+            EventKind::StatusExpired(StatusKind::EnemyEnhanced),
+            Some(trigger),
+            Some(sam),
+        );
+        if exit_vuln_bp > 0 {
+            self.emit(
+                EventKind::StatusApplied(StatusKind::Vulnerability),
+                Some(sam),
+                Some(sam),
+            );
+        }
+        let sp_cap = self.skill_point_cap();
+        self.restore_skill_points(sam, sp_cap);
+        if apply_exit_toughness && self.units[sam].toughness > 0 && exit_toughness_damage > 0 {
+            self.fixed_attack_toughness(
+                (trigger, trigger),
+                sam,
+                Element::Fire,
+                Action::Skill,
+                exit_toughness_damage.saturating_mul(100),
+            );
+        }
+        self.units[sam].enemy_state.toughness_locked = true;
     }
 
     fn unit_has_shock(&self, target: usize) -> bool {
@@ -19379,6 +19956,21 @@ impl Battle<'_> {
             );
             self.clear_beacon_effects_if_source(target);
             self.release_svarog_capture(target, false);
+            self.release_death_tomb_captive(target);
+            if self.is_official_enemy_id(target, "3014020") {
+                let tombs: Vec<_> = self
+                    .enemies()
+                    .filter(|&unit| {
+                        self.units[unit].hp > 0
+                            && self.units[unit].enemy_state.summon_owner == Some(target)
+                            && self.is_official_enemy_id(unit, "3012030")
+                    })
+                    .collect();
+                for tomb in tombs {
+                    self.units[tomb].enemy_state.summon_owner = None;
+                    self.confirm_defeat(actor, tomb);
+                }
+            }
             if self.is_official_enemy_id(target, "1012040")
                 && let Some(owner) = self.units[target].enemy_state.summon_owner
                 && self.units[owner].hp > 0
