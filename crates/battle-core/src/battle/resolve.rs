@@ -1999,6 +1999,7 @@ impl Battle<'_> {
         }
         let mut xuanlu_twig_counts = [0_u8; 4];
         let mut xuanlu_boss_has_atk_buff = false;
+        let mut living_swarm_teammates = 0_u8;
         for enemy in self.enemies() {
             if self.units[enemy].hp == 0 {
                 continue;
@@ -2011,6 +2012,9 @@ impl Battle<'_> {
                     "2022100" => xuanlu_twig_counts[3] = xuanlu_twig_counts[3].saturating_add(1),
                     "2024010" if self.units[enemy].enemy_state.temp_attack_stacks > 0 => {
                         xuanlu_boss_has_atk_buff = true;
+                    }
+                    "8022010" | "8022020" | "8024011" if enemy != actor => {
+                        living_swarm_teammates = living_swarm_teammates.saturating_add(1);
                     }
                     _ => {}
                 }
@@ -2049,6 +2053,7 @@ impl Battle<'_> {
                 svarog_summoner_disabled,
                 xuanlu_twig_counts,
                 xuanlu_boss_has_atk_buff,
+                living_swarm_teammates,
             },
             &mut self.rng,
         ) else {
@@ -7717,6 +7722,187 @@ impl Battle<'_> {
                 }
                 EnemyTurnFlow::Continue
             }
+            EnemySkillAction::TrueStingDetonateWindShear {
+                element,
+                multiplier_bp,
+                sp_hit_milli,
+            } => {
+                // 8024011 Skill02 战争兵器: prefers ally with highest Wind Shear stacks, deals Wind damage,
+                // and immediately triggers 1x Wind Shear DoT if target has Wind Shear.
+                let target = self
+                    .random_party_target_matching(|battle, unit| {
+                        battle.has_elemental_dot(unit, Element::Wind)
+                    })
+                    .or_else(|| self.select_official_enemy_target(actor));
+                if let Some(target) = target {
+                    self.resolve_official_enemy_single_hit(
+                        actor,
+                        target,
+                        element,
+                        multiplier_bp,
+                        sp_hit_milli,
+                        None,
+                    );
+                    if self.units[target].hp > 0 && self.has_elemental_dot(target, Element::Wind) {
+                        self.detonate_dots(actor, target, Element::Wind, 10_000, Action::Skill);
+                    }
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::TrueStingBreed => {
+                self.notify_active_ability(actor);
+                let phase = self.units[actor].enemy_state.boss_phase;
+                if phase <= 1 {
+                    self.summon_specific_enemy(actor, "8022010", None);
+                } else {
+                    self.summon_specific_enemy(actor, "8022020", None);
+                    self.summon_specific_enemy(actor, "8022010", None);
+                }
+                self.finish_enemy_action();
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::TrueStingSwarmOnslaught {
+                main_multiplier_bp,
+                sp_hit_milli,
+                wind_shear_bp,
+                wind_shear_turns,
+                wind_shear_max_stacks,
+                minion_multiplier_bp,
+                minion_sp_hit_milli,
+                rally_minions,
+            } => {
+                if self.units[actor].enemy_state.enhanced_state {
+                    self.units[actor].enemy_state.enhanced_state = false;
+                    self.emit(
+                        EventKind::StatusExpired(StatusKind::EnemyEnhanced),
+                        Some(actor),
+                        Some(actor),
+                    );
+                }
+                if rally_minions {
+                    // Cleanse control debuffs & Weakness Break on all living Swarm teammates,
+                    // then each Swarm teammate performs its Skill03 follow-up on a random ally.
+                    let teammates: Vec<_> = self
+                        .enemies()
+                        .filter(|&unit| {
+                            unit != actor
+                                && self.units[unit].hp > 0
+                                && matches!(
+                                    &self.plan.units[unit].kit,
+                                    Kit::OfficialEnemy(other)
+                                        if matches!(
+                                            other.enemy_id.as_str(),
+                                            "8022010" | "8022020" | "8024011"
+                                        )
+                                )
+                        })
+                        .collect();
+                    for mate in teammates {
+                        self.units[mate].frozen = None;
+                        self.units[mate].entanglement = None;
+                        self.units[mate]
+                            .debuffs
+                            .retain(|status| !status.kind.is_control());
+                        let mate_max_toughness = self.plan.units[mate].kit.max_toughness();
+                        if self.units[mate].toughness == 0 && mate_max_toughness > 0 {
+                            self.set_toughness(actor, mate, mate_max_toughness);
+                        }
+                        if let Some(target) = self.random_party_target_matching(|_, _| true) {
+                            self.resolve_official_enemy_single_hit(
+                                mate,
+                                target,
+                                Element::Wind,
+                                minion_multiplier_bp,
+                                minion_sp_hit_milli,
+                                Some(EnemyOnHit::WindShearStacks {
+                                    stacks: 1,
+                                    scale: EnemyDotScale::Attack(wind_shear_bp),
+                                    base_chance_bp: 10_000,
+                                    turns: wind_shear_turns,
+                                    max_stacks: wind_shear_max_stacks,
+                                }),
+                            );
+                        }
+                    }
+                }
+                let targets: Vec<_> = self
+                    .party_units()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .collect();
+                if let Some(&primary) = targets.first() {
+                    self.resolve_official_enemy_split_aoe(
+                        actor,
+                        primary,
+                        &targets,
+                        Element::Wind,
+                        &[10_000],
+                        main_multiplier_bp,
+                        sp_hit_milli,
+                        Some(EnemyOnHit::WindShearStacks {
+                            stacks: 1,
+                            scale: EnemyDotScale::Attack(wind_shear_bp),
+                            base_chance_bp: 10_000,
+                            turns: wind_shear_turns,
+                            max_stacks: wind_shear_max_stacks,
+                        }),
+                    );
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::StarcrusherRadiantVenom {
+                element,
+                multiplier_bp,
+                sp_hit_milli,
+                entangle_chance_bp,
+                entangle_delay_bp,
+                entangle_dot_bp,
+            } => {
+                // 8025010 Skill02 辐裂蛰毒: prefers ally NOT currently Entangled, deals Quantum Single,
+                // inflicts Entanglement, and summons 1x 8022030 蚀蛰虫.
+                let target = self
+                    .random_party_target_matching(|battle, unit| {
+                        battle.units[unit].entanglement.is_none()
+                    })
+                    .or_else(|| self.select_official_enemy_target(actor));
+                if let Some(target) = target {
+                    self.resolve_official_enemy_single_hit(
+                        actor,
+                        target,
+                        element,
+                        multiplier_bp,
+                        sp_hit_milli,
+                        Some(EnemyOnHit::Entanglement {
+                            base_chance_bp: entangle_chance_bp,
+                            delay_bp: entangle_delay_bp,
+                            damage_multiplier_bp: entangle_dot_bp,
+                        }),
+                    );
+                }
+                self.summon_specific_enemy(actor, "8022030", None);
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::StarcrusherCarapace {
+                is_phase2,
+                dr_bp,
+                next_turn_delay_ratio_bp,
+            } => {
+                self.notify_active_ability(actor);
+                let state = &mut self.units[actor].enemy_state;
+                let was_enhanced = state.enhanced_state;
+                state.enhanced_state = true;
+                state.aux_flag = is_phase2;
+                state.damage_reduction_bp = dr_bp;
+                state.next_turn_delay_ratio_bp = Some(next_turn_delay_ratio_bp);
+                if !was_enhanced {
+                    self.emit(
+                        EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                        Some(actor),
+                        Some(actor),
+                    );
+                }
+                self.finish_enemy_action();
+                EnemyTurnFlow::EndTurn
+            }
             EnemySkillAction::SingleSplitAttack {
                 element,
                 multiplier_bp,
@@ -8602,6 +8788,20 @@ impl Battle<'_> {
         ) {
             self.clear_scholar_preach_from(actor);
         }
+        if matches!(kit.passive, EnemyPassiveKind::StarcrusherCarapace { .. })
+            && self.units[actor].enemy_state.enhanced_state
+        {
+            // 【增殖】 lasts until Starcrusher Swarm King's next action.
+            let state = &mut self.units[actor].enemy_state;
+            state.enhanced_state = false;
+            state.damage_reduction_bp = 0;
+            state.aux_flag = false;
+            self.emit(
+                EventKind::StatusExpired(StatusKind::EnemyEnhanced),
+                Some(actor),
+                Some(actor),
+            );
+        }
         if let EnemyPassiveKind::JuvenileStingSplit {
             split_delay_ratio_bp,
             ..
@@ -8685,6 +8885,16 @@ impl Battle<'_> {
             self.units[slot].enemy_state.toughness_locked = true;
             self.units[slot].enemy_state.beacon_enhanced_dr_bp =
                 u32::from(layers).saturating_mul(dr_per_layer_bp);
+        }
+        // 8024011 PassiveSkill01 传衍信息素: whenever a Swarm bug is spawned while True Sting is alive,
+        // all living Swarm units gain +1 stack of +8% DMG dealt (only 1 Pheromone aura active).
+        let spawned_is_swarm = matches!(
+            &self.plan.units[slot].kit,
+            Kit::OfficialEnemy(other)
+                if matches!(other.enemy_id.as_str(), "8022010" | "8022020" | "8022030")
+        );
+        if spawned_is_swarm {
+            self.trigger_true_sting_pheromone();
         }
     }
 
@@ -11337,6 +11547,7 @@ impl Battle<'_> {
         let mut had_counter = false;
         let mut extra_break_delay_bp: u16 = 0;
         let mut peacock_break_hits: Option<(usize, u32)> = None;
+        let mut starcrusher_break_splash: Option<(u16, u8, u32, u8, u32)> = None;
 
         match elite_kind {
             Some(EliteAiKind::AutomatonDirewolf) => {
@@ -11466,6 +11677,18 @@ impl Battle<'_> {
                 had_enhanced = state.enhanced_state;
                 state.enhanced_state = false;
                 state.ai_flag = 1;
+            }
+            Some(EliteAiKind::TrueStingBoss) => {
+                if state.enhanced_state {
+                    had_enhanced = true;
+                    state.enhanced_state = false;
+                    if state.ai_flag == 5 {
+                        state.ai_flag = 6;
+                    }
+                }
+            }
+            Some(EliteAiKind::StarcrusherSwarmKing) => {
+                // Carapace break splash, Vulnerability, and Phase 2 charge cancellation are handled in the passive match below.
             }
             Some(
                 EliteAiKind::Vagrant
@@ -11817,6 +12040,30 @@ impl Battle<'_> {
                     had_enhanced = true;
                 }
             }
+            EnemyPassiveKind::StarcrusherCarapace {
+                break_vuln_stacks,
+                break_vuln_per_stack_bp,
+                break_vuln_max_stacks,
+                break_vuln_turns,
+                ..
+            } if state.enhanced_state => {
+                state.enhanced_state = false;
+                state.damage_reduction_bp = 0;
+                if state.aux_flag && state.ai_flag == 3 {
+                    // Breaking during Phase 2 孕灾虫甲 cancels 坍星之卵 charge.
+                    state.ai_flag = 4;
+                }
+                state.aux_flag = false;
+                had_enhanced = true;
+                let boss_max_toughness = self.plan.units[target].kit.max_toughness();
+                starcrusher_break_splash = Some((
+                    boss_max_toughness,
+                    break_vuln_stacks,
+                    break_vuln_per_stack_bp,
+                    break_vuln_max_stacks,
+                    break_vuln_turns,
+                ));
+            }
             EnemyPassiveKind::PerformancePoint { .. }
                 if state.performance_points > 0 && !state.performance_point_transferred =>
             {
@@ -11847,6 +12094,42 @@ impl Battle<'_> {
         }
         if matches!(passive, EnemyPassiveKind::SvarogRobotArm) {
             self.release_svarog_capture(target, true);
+        }
+        if let Some((
+            boss_max_toughness,
+            vuln_stacks,
+            vuln_per_stack_bp,
+            vuln_max_stacks,
+            vuln_turns,
+        )) = starcrusher_break_splash
+        {
+            let teammates: Vec<_> = self
+                .enemies()
+                .filter(|&unit| unit != target && self.units[unit].hp > 0)
+                .collect();
+            for mate in teammates {
+                if self.units[mate].hp == 0 {
+                    continue;
+                }
+                let current_toughness = self.units[mate].toughness;
+                if current_toughness > 0 && !self.units[mate].enemy_state.toughness_locked {
+                    let next_toughness = current_toughness.saturating_sub(boss_max_toughness);
+                    self.set_toughness(actor, mate, next_toughness);
+                    if next_toughness == 0 {
+                        self.on_enemy_weakness_broken(actor, mate);
+                    }
+                }
+                if self.units[mate].hp > 0 {
+                    self.apply_swarm_vulnerability(
+                        target,
+                        mate,
+                        vuln_stacks,
+                        vuln_per_stack_bp,
+                        vuln_max_stacks,
+                        vuln_turns,
+                    );
+                }
+            }
         }
 
         if let Some((remaining_pigments, color_break_max_hp_bp)) = peacock_break_hits {
@@ -12679,6 +12962,16 @@ impl Battle<'_> {
                 vuln_max_stacks,
                 vuln_turns,
                 ..
+            }
+            | EnemyPassiveKind::TrueStingSwarm {
+                deathrattle_element: element,
+                deathrattle_max_hp_ratio_bp: caster_max_hp_ratio_bp,
+                deathrattle_toughness: toughness,
+                deathrattle_vuln_stacks: vuln_stacks_added,
+                deathrattle_vuln_per_stack_bp: vuln_per_stack_bp,
+                deathrattle_vuln_max_stacks: vuln_max_stacks,
+                deathrattle_vuln_turns: vuln_turns,
+                ..
             } => {
                 self.units[dead_enemy].enemy_state.deathrattle_triggered = true;
                 let teammates: Vec<_> = self
@@ -12709,6 +13002,48 @@ impl Battle<'_> {
                             vuln_per_stack_bp,
                             vuln_max_stacks,
                             vuln_turns,
+                        );
+                    }
+                }
+            }
+            EnemyPassiveKind::StarcrusherCarapace {
+                deathrattle_max_hp_ratio_bp,
+                deathrattle_toughness,
+                deathrattle_vuln_stacks,
+                deathrattle_vuln_per_stack_bp,
+                deathrattle_vuln_max_stacks,
+                deathrattle_vuln_turns,
+                ..
+            } => {
+                self.units[dead_enemy].enemy_state.deathrattle_triggered = true;
+                let teammates: Vec<_> = self
+                    .enemies()
+                    .filter(|&unit| unit != dead_enemy && self.is_targetable(unit))
+                    .collect();
+                for mate in teammates {
+                    if self.units[mate].hp == 0 {
+                        continue;
+                    }
+                    self.strike(
+                        dead_enemy,
+                        mate,
+                        DamageKind::Direct,
+                        Hit {
+                            element: Element::Quantum,
+                            multiplier_bp: deathrattle_max_hp_ratio_bp,
+                            toughness: deathrattle_toughness,
+                            origin: None,
+                            scale: DamageScale::MaxHp,
+                        },
+                    );
+                    if self.units[mate].hp > 0 {
+                        self.apply_swarm_vulnerability(
+                            dead_enemy,
+                            mate,
+                            deathrattle_vuln_stacks,
+                            deathrattle_vuln_per_stack_bp,
+                            deathrattle_vuln_max_stacks,
+                            deathrattle_vuln_turns,
                         );
                     }
                 }
@@ -14059,6 +14394,42 @@ impl Battle<'_> {
                         max_stacks,
                     },
                 );
+            }
+            EnemyOnHit::WindShearStacks {
+                stacks,
+                scale,
+                base_chance_bp,
+                turns,
+                max_stacks,
+            } => {
+                let damage = match scale {
+                    EnemyDotScale::Attack(bp) => DotScale::Attack(bp),
+                    EnemyDotScale::TargetMaxHp(hp_bp) => DotScale::TargetHp {
+                        hp_bp,
+                        attack_cap_bp: u16::MAX,
+                    },
+                    EnemyDotScale::TargetMaxHpCapped {
+                        hp_bp,
+                        attack_cap_bp,
+                    } => DotScale::TargetHp {
+                        hp_bp,
+                        attack_cap_bp,
+                    },
+                };
+                for _ in 0..stacks {
+                    self.apply_skill_dot(
+                        actor,
+                        target,
+                        base_chance_bp,
+                        SkillDot {
+                            element: Element::Wind,
+                            damage,
+                            origin: Action::Basic,
+                            turns,
+                            max_stacks,
+                        },
+                    );
+                }
             }
             EnemyOnHit::Reverberation {
                 base_chance_bp,
@@ -15512,6 +15883,39 @@ impl Battle<'_> {
                     }
                     if should_advance && self.units[target].toughness > 0 {
                         self.shift_gauge(target, target, 0, true);
+                    }
+                }
+                EnemyPassiveKind::StarcrusherCarapace { .. } => {
+                    let attacker_is_party = self.is_party_unit(actor);
+                    let target_unbroken = self.units[target].toughness > 0;
+                    let summon_id = {
+                        let state = &mut self.units[target].enemy_state;
+                        if attacker_is_party
+                            && state.enhanced_state
+                            && target_unbroken
+                            && !matches!(kind, DamageKind::DamageOverTime | DamageKind::Additional)
+                            && state.last_hit_attack_index != self.attack_index
+                        {
+                            state.last_hit_attack_index = self.attack_index;
+                            if state.aux_flag {
+                                // Phase 2 孕灾虫甲: alternates summoning 蚀蛰虫 (8022030) and 次蛰虫 (8022020).
+                                let next_idx = state.aux_counter;
+                                state.aux_counter = state.aux_counter.wrapping_add(1);
+                                Some(if next_idx.is_multiple_of(2) {
+                                    "8022030"
+                                } else {
+                                    "8022020"
+                                })
+                            } else {
+                                // Phase 1 孳孽虫甲: summons 蚀蛰虫 (8022030).
+                                Some("8022030")
+                            }
+                        } else {
+                            None
+                        }
+                    };
+                    if let Some(enemy_id) = summon_id {
+                        self.summon_specific_enemy(target, enemy_id, None);
                     }
                 }
                 _ => {}
@@ -17285,6 +17689,18 @@ impl Battle<'_> {
                     self.summon_hoolay_wolves(target, wolf_delay_bp);
                 }
             }
+            EnemyPassiveKind::StarcrusherCarapace {
+                phase2_max_hp_ratio_bp,
+                ..
+            } if new_phase >= 2 => {
+                let state = &mut self.units[target].enemy_state;
+                state.damage_reduction_bp = 0;
+                state.aux_flag = false;
+                state.aux_counter = 0;
+                state.max_hp_scale_bp = phase2_max_hp_ratio_bp;
+                let scaled_full_hp = self.effective_max_hp(target).max(1);
+                self.units[target].hp = scaled_full_hp;
+            }
             _ => {}
         }
     }
@@ -17367,6 +17783,73 @@ impl Battle<'_> {
             if self.units[target].hp > 0 && self.unit_has_shock(target) {
                 self.detonate_dots(kafka, target, Element::Thunder, 10_000, Action::Skill);
             }
+        }
+    }
+
+    fn summon_specific_enemy(&mut self, actor: usize, enemy_id: &str, delay_ratio_bp: Option<u32>) {
+        let living_enemies = self
+            .enemies()
+            .filter(|&unit| self.units[unit].hp > 0)
+            .count();
+        if living_enemies >= 5 {
+            return;
+        }
+        let owner_root = self.units[actor].enemy_state.summon_owner.unwrap_or(actor);
+        let owner_prefix = format!("{}:summon:", self.plan.units[owner_root].id);
+        let slot = self.enemies().find(|&unit| {
+            unit != actor
+                && self.units[unit].hp == 0
+                && self.units[unit].enemy_state.dormant_summon
+                && self.plan.units[unit].id.starts_with(&owner_prefix)
+                && matches!(
+                    &self.plan.units[unit].kit,
+                    Kit::OfficialEnemy(other) if other.enemy_id == enemy_id
+                )
+        });
+        if let Some(slot) = slot {
+            self.activate_dormant_summon(actor, slot, false, delay_ratio_bp);
+        }
+    }
+
+    fn trigger_true_sting_pheromone(&mut self) {
+        // 8024011 PassiveSkill01 传衍信息素: at most 1 Pheromone aura active across the field.
+        let bonus_bp = self.enemies().find_map(|enemy| {
+            if self.units[enemy].hp == 0 {
+                return None;
+            }
+            match &self.plan.units[enemy].kit {
+                Kit::OfficialEnemy(kit) => match kit.passive {
+                    EnemyPassiveKind::TrueStingSwarm {
+                        pheromone_dmg_per_stack_bp,
+                        ..
+                    } => Some(pheromone_dmg_per_stack_bp),
+                    _ => None,
+                },
+                _ => None,
+            }
+        });
+        let Some(bonus_bp) = bonus_bp else {
+            return;
+        };
+        let swarm_units: Vec<_> = self
+            .enemies()
+            .filter(|&unit| {
+                self.units[unit].hp > 0
+                    && matches!(
+                        &self.plan.units[unit].kit,
+                        Kit::OfficialEnemy(other)
+                            if matches!(
+                                other.enemy_id.as_str(),
+                                "8024011" | "8022010" | "8022020" | "8022030"
+                            )
+                    )
+            })
+            .collect();
+        for unit in swarm_units {
+            self.units[unit].enemy_state.enhanced_damage_bonus_bp = self.units[unit]
+                .enemy_state
+                .enhanced_damage_bonus_bp
+                .saturating_add(bonus_bp);
         }
     }
 

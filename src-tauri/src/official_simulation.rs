@@ -418,7 +418,7 @@ mod tests {
             name: "未接入首领".into(),
             slots: [
                 Some(Slot {
-                    enemy_id: "8024011".into(),
+                    enemy_id: "3014020".into(),
                     level: 80,
                 }),
                 None,
@@ -429,7 +429,7 @@ mod tests {
         };
         let report = check_encounter(&archive, &team_id, &unsupported).unwrap();
         assert!(!report.ready);
-        assert_eq!(report.unsupported_enemies, vec!["虫群•真蛰虫"]);
+        assert_eq!(report.unsupported_enemies, vec!["忆域迷因「何物朝向死亡」"]);
 
         let supported = EnemyFormation {
             id: 2,
