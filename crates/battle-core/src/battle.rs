@@ -93,6 +93,10 @@ enum TurnSlot {
     EnemyCountdown,
     EnemyMantaCountdown,
     EnemyZandarCountdown,
+    EnemyApoliMitosisCountdown,
+    EnemyApoliInstabilityCountdown,
+    EnemyGuijiGuestCountdown,
+    EnemyGuijiShowtimeCountdown,
     Aha,
 }
 
@@ -269,6 +273,10 @@ struct UnitState {
     zandar_antinomy_turns: u8,
     zandar_antinomy_hp_loss_bp: u32,
     zandar_antinomy_saved_energy_milli: u32,
+    apoli_decay_stacks: u8,
+    apoli_phantom_turns: u8,
+    guiji_punchline_bomb_stacks: u8,
+    guiji_tragedy_core_turns: u8,
     enemy_state: enemy::EnemyRuntimeState,
 }
 
@@ -339,6 +347,10 @@ pub struct Battle<'a> {
     enemy_moon_rage_countdown: Option<SummonTurn>,
     enemy_manta_countdown: Option<SummonTurn>,
     enemy_zandar_countdown: Option<SummonTurn>,
+    enemy_apoli_mitosis_countdown: Option<SummonTurn>,
+    enemy_apoli_instability_countdown: Option<SummonTurn>,
+    enemy_guiji_guest_countdown: Option<SummonTurn>,
+    enemy_guiji_showtime_countdown: Option<SummonTurn>,
     manta_passive_up_threshold_reduction: u8,
     manta_passive_up_transfer_bp: u32,
     manta_passive_up_virus_turns: u32,
@@ -523,6 +535,10 @@ impl<'a> Battle<'a> {
                     zandar_antinomy_turns: 0,
                     zandar_antinomy_hp_loss_bp: 0,
                     zandar_antinomy_saved_energy_milli: 0,
+                    apoli_decay_stacks: 0,
+                    apoli_phantom_turns: 0,
+                    guiji_punchline_bomb_stacks: 0,
+                    guiji_tragedy_core_turns: 0,
                     enemy_state: match &unit.kit {
                         Kit::OfficialEnemy(kit) => kit.init_runtime_state(),
                         _ => enemy::EnemyRuntimeState::default(),
@@ -600,6 +616,10 @@ impl<'a> Battle<'a> {
             enemy_moon_rage_countdown: None,
             enemy_manta_countdown: None,
             enemy_zandar_countdown: None,
+            enemy_apoli_mitosis_countdown: None,
+            enemy_apoli_instability_countdown: None,
+            enemy_guiji_guest_countdown: None,
+            enemy_guiji_showtime_countdown: None,
             manta_passive_up_threshold_reduction: 0,
             manta_passive_up_transfer_bp: 0,
             manta_passive_up_virus_turns: 0,
@@ -838,6 +858,10 @@ impl<'a> Battle<'a> {
         if self.is_party_unit(actor) && command.action.is_ultimate() {
             self.trigger_zandar_antinomy_on_ultimate(actor);
         }
+        if self.is_party_unit(actor) && self.units[actor].apoli_decay_stacks > 0 {
+            self.units[actor].apoli_decay_stacks =
+                self.units[actor].apoli_decay_stacks.saturating_sub(1);
+        }
         self.notify_ally_targets(actor, target, ability.target, command.action);
         if !keeps_turn || attacking {
             self.activate_attack_bonuses(actor, command.action);
@@ -1023,6 +1047,22 @@ impl<'a> Battle<'a> {
                     }
                     TurnSlot::EnemyZandarCountdown => {
                         let countdown = self.enemy_zandar_countdown?;
+                        format!("countdown:{}", countdown.name)
+                    }
+                    TurnSlot::EnemyApoliMitosisCountdown => {
+                        let countdown = self.enemy_apoli_mitosis_countdown?;
+                        format!("countdown:{}", countdown.name)
+                    }
+                    TurnSlot::EnemyApoliInstabilityCountdown => {
+                        let countdown = self.enemy_apoli_instability_countdown?;
+                        format!("countdown:{}", countdown.name)
+                    }
+                    TurnSlot::EnemyGuijiGuestCountdown => {
+                        let countdown = self.enemy_guiji_guest_countdown?;
+                        format!("countdown:{}", countdown.name)
+                    }
+                    TurnSlot::EnemyGuijiShowtimeCountdown => {
+                        let countdown = self.enemy_guiji_showtime_countdown?;
                         format!("countdown:{}", countdown.name)
                     }
                 };
@@ -1587,6 +1627,35 @@ impl<'a> Battle<'a> {
                 TurnSlot::EnemyZandarCountdown,
             )
         });
+        let enemy_apoli_mitosis_countdown = self.enemy_apoli_mitosis_countdown.map(|countdown| {
+            (
+                countdown.gauge_quanta.div_ceil(countdown.speed_micros),
+                !countdown.advanced_to_front,
+                TurnSlot::EnemyApoliMitosisCountdown,
+            )
+        });
+        let enemy_apoli_instability_countdown =
+            self.enemy_apoli_instability_countdown.map(|countdown| {
+                (
+                    countdown.gauge_quanta.div_ceil(countdown.speed_micros),
+                    !countdown.advanced_to_front,
+                    TurnSlot::EnemyApoliInstabilityCountdown,
+                )
+            });
+        let enemy_guiji_guest_countdown = self.enemy_guiji_guest_countdown.map(|countdown| {
+            (
+                countdown.gauge_quanta.div_ceil(countdown.speed_micros),
+                !countdown.advanced_to_front,
+                TurnSlot::EnemyGuijiGuestCountdown,
+            )
+        });
+        let enemy_guiji_showtime_countdown = self.enemy_guiji_showtime_countdown.map(|countdown| {
+            (
+                countdown.gauge_quanta.div_ceil(countdown.speed_micros),
+                !countdown.advanced_to_front,
+                TurnSlot::EnemyGuijiShowtimeCountdown,
+            )
+        });
         let aha = self
             .aha
             .as_ref()
@@ -1598,6 +1667,10 @@ impl<'a> Battle<'a> {
             .chain(enemy_countdown)
             .chain(enemy_manta_countdown)
             .chain(enemy_zandar_countdown)
+            .chain(enemy_apoli_mitosis_countdown)
+            .chain(enemy_apoli_instability_countdown)
+            .chain(enemy_guiji_guest_countdown)
+            .chain(enemy_guiji_showtime_countdown)
             .chain(aha)
     }
 
@@ -1647,6 +1720,26 @@ impl<'a> Battle<'a> {
                     .saturating_sub(delta * countdown.speed_micros);
             }
             if let Some(countdown) = &mut self.enemy_zandar_countdown {
+                countdown.gauge_quanta = countdown
+                    .gauge_quanta
+                    .saturating_sub(delta * countdown.speed_micros);
+            }
+            if let Some(countdown) = &mut self.enemy_apoli_mitosis_countdown {
+                countdown.gauge_quanta = countdown
+                    .gauge_quanta
+                    .saturating_sub(delta * countdown.speed_micros);
+            }
+            if let Some(countdown) = &mut self.enemy_apoli_instability_countdown {
+                countdown.gauge_quanta = countdown
+                    .gauge_quanta
+                    .saturating_sub(delta * countdown.speed_micros);
+            }
+            if let Some(countdown) = &mut self.enemy_guiji_guest_countdown {
+                countdown.gauge_quanta = countdown
+                    .gauge_quanta
+                    .saturating_sub(delta * countdown.speed_micros);
+            }
+            if let Some(countdown) = &mut self.enemy_guiji_showtime_countdown {
                 countdown.gauge_quanta = countdown
                     .gauge_quanta
                     .saturating_sub(delta * countdown.speed_micros);
@@ -1711,6 +1804,26 @@ impl<'a> Battle<'a> {
                 }
                 TurnSlot::EnemyZandarCountdown => {
                     self.resolve_zandar_event_turn();
+                    self.resolve_wave_or_end();
+                    continue;
+                }
+                TurnSlot::EnemyApoliMitosisCountdown => {
+                    self.resolve_apoli_mitosis_turn();
+                    self.resolve_wave_or_end();
+                    continue;
+                }
+                TurnSlot::EnemyApoliInstabilityCountdown => {
+                    self.resolve_apoli_instability_turn();
+                    self.resolve_wave_or_end();
+                    continue;
+                }
+                TurnSlot::EnemyGuijiGuestCountdown => {
+                    self.resolve_guiji_guest_turn();
+                    self.resolve_wave_or_end();
+                    continue;
+                }
+                TurnSlot::EnemyGuijiShowtimeCountdown => {
+                    self.resolve_guiji_showtime_turn();
                     self.resolve_wave_or_end();
                     continue;
                 }
@@ -1959,6 +2072,7 @@ impl<'a> Battle<'a> {
                 self.units[unit].hp > 0
                     && !self.is_ally_in_morbid_dream(unit)
                     && !self.units[unit].aquila_black_erosion
+                    && self.units[unit].apoli_phantom_turns == 0
             }) {
                 self.end(Outcome::Defeat);
                 return;
@@ -1976,6 +2090,10 @@ impl<'a> Battle<'a> {
             self.enemy_moon_rage_countdown = None;
             self.enemy_manta_countdown = None;
             self.enemy_zandar_countdown = None;
+            self.enemy_apoli_mitosis_countdown = None;
+            self.enemy_apoli_instability_countdown = None;
+            self.enemy_guiji_guest_countdown = None;
+            self.enemy_guiji_showtime_countdown = None;
             self.manta_passive_up_threshold_reduction = 0;
             self.manta_passive_up_transfer_bp = 0;
             self.manta_passive_up_virus_turns = 0;
@@ -2065,6 +2183,24 @@ impl<'a> Battle<'a> {
                 )
             {
                 self.init_zandar_wave(enemy);
+            }
+            if self.units[enemy].hp > 0
+                && matches!(
+                    &self.plan.units[enemy].kit,
+                    Kit::OfficialEnemy(kit)
+                        if matches!(kit.passive, enemy::EnemyPassiveKind::ApoliFallenBlood { .. })
+                )
+            {
+                self.init_apoli_wave(enemy);
+            }
+            if self.units[enemy].hp > 0
+                && matches!(
+                    &self.plan.units[enemy].kit,
+                    Kit::OfficialEnemy(kit)
+                        if matches!(kit.passive, enemy::EnemyPassiveKind::GuijiAsatPramad { .. })
+                )
+            {
+                self.init_guiji_wave(enemy);
             }
         }
         self.activate_initial_war_armor_halos();

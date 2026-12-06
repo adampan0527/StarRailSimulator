@@ -265,6 +265,12 @@ pub(super) struct EnemyRuntimeState {
     pub judge_of_oblivion_marked_targets: Vec<usize>,
     pub judge_of_oblivion_broken_vuln_active: bool,
     pub judge_of_oblivion_execution_owner: Option<usize>,
+    pub apoli_barrier_hp: u32,
+    pub apoli_barrier_max: u32,
+    pub apoli_barrier_triggered_phase: u8,
+    pub apoli_gluttonous_eyes: u8,
+    pub apoli_instability_charges: u8,
+    pub guiji_charged: bool,
 }
 
 impl EnemyRuntimeState {
@@ -922,6 +928,36 @@ pub(super) enum EnemyPassiveKind {
         broken_vuln_bp: u32,
         break_self_dmg_bp: u32,
         execution_death_toughness: u16,
+    },
+    ApoliFallenBlood {
+        phase1_hit_advance_bp: u32,
+        barrier_hp_threshold_bp: u32,
+        barrier_dr_bp: u32,
+        barrier_speed_bp: u32,
+        barrier_break_dmg_bp: u32,
+        instability_per_charge_bp: u32,
+        sprout_death_hp_loss_bp: u32,
+        eye_trigger_count: u8,
+        ultimate_multiplier_bp: u32,
+        ultimate_sp_hit_milli: u32,
+        ultimate_hp_drain_bp: u32,
+        phase1_mitosis_speed: u32,
+        phase2_mitosis_speed: u32,
+    },
+    ApoliSprout {
+        decay_threshold: u8,
+        phantom_turns: u8,
+        hp_drain_bp: u32,
+    },
+    GuijiAsatPramad {
+        showtime_p2_multiplier_bp: u32,
+        showtime_p3_multiplier_bp: u32,
+        showtime_p3_hp_drain_bp: u32,
+        showtime_sp_hit_milli: u32,
+    },
+    GuijiComedian {
+        tragedy_vuln_bp: u32,
+        tragedy_turns: u8,
     },
 }
 
@@ -2129,6 +2165,84 @@ pub(super) enum EnemySkillAction {
         sp_hit_milli: u32,
         sin_blood_dot_ratio_bp: u32,
     },
+    ApoliHuntMark {
+        element: Element,
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+        decay_threshold: u8,
+        phantom_turns: u8,
+    },
+    ApoliHungerRoar {
+        element: Element,
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+    },
+    ApoliMacroEcosystem {
+        dmg_bonus_bp: u32,
+        dmg_turns: u32,
+        heal_ratio_bp: u32,
+        max_stacks: u8,
+    },
+    ApoliAllInMe {
+        element: Element,
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+        hp_drain_bp: u32,
+    },
+    ApoliPhase1Ritual,
+    ApoliSproutStrike {
+        element: Element,
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+        decay_threshold: u8,
+        phantom_turns: u8,
+        hp_drain_bp: u32,
+    },
+    ApoliSproutFeedforward {
+        heal_ratio_bp: u32,
+        dmg_bonus_bp: u32,
+        dmg_turns: u32,
+        max_stacks: u8,
+    },
+    GuijiFarceAoe {
+        element: Element,
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+    },
+    GuijiMockingGaze {
+        element: Element,
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+    },
+    GuijiSetupPunchline {
+        total_stacks: u8,
+        sp_hit_milli: u32,
+    },
+    GuijiDetonatePunchline {
+        element: Element,
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+        stun_chance_bp: u32,
+        hp_drain_bp: u32,
+    },
+    GuijiFateGamble,
+    GuijiExistenceOrb {
+        element: Element,
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+        stun_chance_bp: u32,
+    },
+    GuijiShowtimeUltimate {
+        element: Element,
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+        hp_drain_bp: u32,
+    },
+    GuijiComedianStrike {
+        element: Element,
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+    },
     SingleSplitAttack {
         element: Element,
         multiplier_bp: u32,
@@ -2462,6 +2576,8 @@ pub(super) enum EliteAiKind {
     PolluxArm,
     ZandarBoss,
     JudgeOfOblivionBoss,
+    ApoliBoss,
+    GuijiBoss,
 }
 
 #[derive(Clone, Debug)]
@@ -2510,7 +2626,10 @@ impl OfficialEnemyKit {
     pub fn max_boss_phases(&self) -> u8 {
         match self.selector {
             EnemyActionSelector::Elite(
-                EliteAiKind::SundayBoss | EliteAiKind::AquilaBoss | EliteAiKind::AntiCreatorCore,
+                EliteAiKind::SundayBoss
+                | EliteAiKind::AquilaBoss
+                | EliteAiKind::AntiCreatorCore
+                | EliteAiKind::GuijiBoss,
             ) => 3,
             EnemyActionSelector::Elite(
                 EliteAiKind::SamSwarmBoss | EliteAiKind::IrontombPhantom | EliteAiKind::ZandarBoss,
@@ -2561,6 +2680,7 @@ impl OfficialEnemyKit {
                         | EliteAiKind::AurumatonGatekeeper
                         | EliteAiKind::PalettePeacock
                         | EliteAiKind::SamBoss
+                        | EliteAiKind::ApoliBoss
                 )
             );
         let (initial_enhanced_state, initial_enhanced_damage_bonus_bp, initial_damage_reduction_bp) =
@@ -2841,6 +2961,12 @@ impl OfficialEnemyKit {
             judge_of_oblivion_marked_targets: Vec::new(),
             judge_of_oblivion_broken_vuln_active: false,
             judge_of_oblivion_execution_owner: None,
+            apoli_barrier_hp: 0,
+            apoli_barrier_max: 0,
+            apoli_barrier_triggered_phase: 0,
+            apoli_gluttonous_eyes: 0,
+            apoli_instability_charges: 0,
+            guiji_charged: false,
         }
     }
 
@@ -6095,6 +6221,131 @@ fn select_elite_skill(
                 }
             }
         }
+        // 5034010 堕神之血•亚婆离 (Monster_W5_Fallen_00_AI):
+        // Phase 1: AIFlag=1 -> Skill05 (Ritual);
+        // Phase 2+:
+        //   AIFlag=1 -> AIFlag=2, (has non-phantom ally ? Skill01 : Skill02)
+        //   AIFlag=2 -> AIFlag=3, Skill02
+        //   AIFlag=3 -> AIFlag=1, (has living sprout ? Skill03 : (has_more_actions ? Skill02 : (has non-phantom ally ? Skill01 : Skill02)))
+        //   AIFlag=4 -> AIFlag=1, (has non-phantom ally ? Skill01 : Skill02)
+        //   AIFlag=5 -> AIFlag=1, Skill04
+        EliteAiKind::ApoliBoss => {
+            if state.boss_phase <= 1 {
+                return Some(4); // Skill05 (Phase 1 Ritual)
+            }
+            let has_target = ctx.living_allies > 0;
+            match state.ai_flag {
+                1 => {
+                    state.ai_flag = 2;
+                    if has_target { Some(0) } else { Some(1) }
+                }
+                2 => {
+                    state.ai_flag = 3;
+                    Some(1) // Skill02 饥饿的鸣响
+                }
+                3 => {
+                    state.ai_flag = 1;
+                    if ctx.living_own_summons > 0 {
+                        Some(2) // Skill03 宏观生态系统
+                    } else if ctx.has_more_actions {
+                        Some(1) // Skill02 饥饿的鸣响
+                    } else if has_target {
+                        Some(0) // Skill01 猎食标记
+                    } else {
+                        Some(1)
+                    }
+                }
+                4 => {
+                    state.ai_flag = 1;
+                    if has_target { Some(0) } else { Some(1) }
+                }
+                _ => {
+                    state.ai_flag = 1;
+                    Some(3) // Skill04 万物于我之中
+                }
+            }
+        }
+        // 8015030 万色返空主，归寂 (Monster_W5_AsatPramad_00_AI):
+        // Phase 1: 1->2 Skill01; 2->3 Skill03; 3->4 Skill04; 4->1 Skill02.
+        // Phase 2: 1->2 Skill02; 2->3 Skill03; 3->4 Skill02; 4->5 Skill05;
+        //          5->6 Skill04; 6->7 Skill01; 7->8 Skill01; 8->1 Skill05.
+        // Phase 3: 1->2 Skill01P3; 2->3 Skill06; 3->4 Skill02P3; 4->1 Skill06.
+        EliteAiKind::GuijiBoss => {
+            if state.boss_phase <= 1 {
+                match state.ai_flag {
+                    1 => {
+                        state.ai_flag = 2;
+                        Some(0) // Skill01 存在的闹剧
+                    }
+                    2 => {
+                        state.ai_flag = 3;
+                        Some(4) // Skill03 埋梗时刻
+                    }
+                    3 => {
+                        state.ai_flag = 4;
+                        Some(5) // Skill04 爆梗狂欢
+                    }
+                    _ => {
+                        state.ai_flag = 1;
+                        Some(1) // Skill02 讥讽的目光
+                    }
+                }
+            } else if state.boss_phase == 2 {
+                match state.ai_flag {
+                    1 => {
+                        state.ai_flag = 2;
+                        Some(1) // Skill02 讥讽的目光
+                    }
+                    2 => {
+                        state.ai_flag = 3;
+                        Some(4) // Skill03 埋梗时刻
+                    }
+                    3 => {
+                        state.ai_flag = 4;
+                        Some(1) // Skill02 讥讽的目光
+                    }
+                    4 => {
+                        state.ai_flag = 5;
+                        Some(6) // Skill05 收束命运的博弈
+                    }
+                    5 => {
+                        state.ai_flag = 6;
+                        Some(5) // Skill04 爆梗狂欢
+                    }
+                    6 => {
+                        state.ai_flag = 7;
+                        Some(0) // Skill01 存在的闹剧
+                    }
+                    7 => {
+                        state.ai_flag = 8;
+                        Some(0) // Skill01 存在的闹剧
+                    }
+                    _ => {
+                        state.ai_flag = 1;
+                        Some(6) // Skill05 收束命运的博弈
+                    }
+                }
+            } else {
+                match state.ai_flag {
+                    1 => {
+                        state.ai_flag = 2;
+                        Some(2) // Skill01P3 虚无的愉悦
+                    }
+                    2 => {
+                        state.ai_flag = 3;
+                        Some(7) // Skill06 清除存在的球戏
+                    }
+                    3 => {
+                        state.ai_flag = 4;
+                        Some(3) // Skill02P3 三重的蔑视
+                    }
+                    _ => {
+                        state.ai_flag = 1;
+                        Some(7) // Skill06 清除存在的球戏
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -6209,7 +6460,7 @@ fn catalog() -> Result<&'static EnemyCatalog, BattleError> {
 /// Xianzhou regular units + Batch 10 of 5 Jarilo-VI / Xianzhou Elites & IPC Performance Point team)
 /// whose AI state machines, skill multipliers, hit splits, passive hooks, and secondary effects
 /// have been verified against `ConfigAI`, `ConfigCharacter`, and `ConfigAbility`.
-const VERIFIED_OFFICIAL_ENEMIES: [&str; 135] = [
+const VERIFIED_OFFICIAL_ENEMIES: [&str; 137] = [
     "8001010", // 炎华造物
     "8001020", // 霜晶造物
     "1002040", // 银鬃近卫
@@ -6362,6 +6613,9 @@ const VERIFIED_OFFICIAL_ENEMIES: [&str; 135] = [
     // Batch 28: Amphoreus Dual Bosses (Zandar & Judge of Oblivion)
     "4044010", // 第一位天才，隐德来希，赞达尔
     "4064010", // 金血忆灵•裁定忘却之形
+    // Batch 31: Planarcadia Bosses (Apoli & Guiji)
+    "5034010", // 堕神之血•亚婆离
+    "8015030", // 万色返空主，归寂
 ];
 
 pub fn supports_official_enemy(enemy_id: &str) -> bool {
@@ -7961,6 +8215,191 @@ pub(super) fn build_official_enemy_summon(
                     },
                 },
             ],
+        };
+        let stats = Stats {
+            level: enemy.level,
+            hp,
+            base_hp: hp,
+            attack,
+            base_attack: attack,
+            defense,
+            base_defense: defense,
+            base_aggro: 100,
+            base_speed_micros: speed_micros,
+            flat_speed_micros: 0,
+            resist_bp,
+            crit_rate_bp: 0,
+            crit_damage_bp: 0,
+            element_damage_bp: [0; Element::COUNT],
+            break_effect_bp: 0,
+            effect_hit_rate_bp: ehr_bp,
+            effect_resistance_bp: eres_bp,
+            energy_regeneration_bp: 0,
+        };
+        return Ok((kit, stats));
+    }
+    if enemy.enemy_id == "5032010" {
+        // 5032010 狂兽的胚芽 (Monster_W5_Witch_00), summoned by 5034010 堕神之血•亚婆离.
+        // Verified against MonsterTemplateConfig (5032010), MonsterConfig (503201002), MonsterSkillConfig (503201001..503201002):
+        // Rank=MinionLv2, HPBase=279, AttackBase=18, DefenceBase=210, SpeedBase=132, StanceBase=90 (30 toughness),
+        // StatusResistanceBase=0.1, Weaknesses=[Fire, Wind, Imaginary], 20% RES to [Physical, Ice, Thunder, Quantum].
+        let catalog = catalog()?;
+        let curves = catalog.level_curves.get(&1).ok_or_else(|| {
+            BattleError::UnsupportedData("enemy 5032010 missing hardLevelGroup 1".into())
+        })?;
+        let curve = curves
+            .get(usize::from(enemy.level - 1))
+            .filter(|row| row.level == enemy.level)
+            .ok_or_else(|| {
+                BattleError::InvalidInput(format!(
+                    "enemy 5032010 missing level curve {}",
+                    enemy.level
+                ))
+            })?;
+        let hp = scaled_u32(279.0 * curve.hp_ratio, "hp", "5032010")?;
+        let attack = scaled_u32(18.0 * curve.attack_ratio, "attack", "5032010")?;
+        let defense = scaled_u32(210.0 * curve.defense_ratio, "defense", "5032010")?;
+        let speed_micros = scaled_u64(132.0 * curve.speed_ratio * 1_000_000.0, "speed", "5032010")?;
+        let toughness = u16::try_from(scaled_u32(
+            90.0 * curve.stance_ratio / 3.0,
+            "toughness",
+            "5032010",
+        )?)
+        .map_err(|_| BattleError::InvalidInput("enemy 5032010 toughness overflow".into()))?;
+        let ehr_bp = ratio_to_bp(curve.status_probability, "statusProbability", "5032010")?;
+        let eres_bp = ratio_to_bp(0.1 + curve.status_resistance, "statusResistance", "5032010")?;
+        let mut weaknesses = [false; Element::COUNT];
+        weaknesses[Element::Fire.index()] = true;
+        weaknesses[Element::Wind.index()] = true;
+        weaknesses[Element::Imaginary.index()] = true;
+        let mut resist_bp = [2_000_i16; Element::COUNT];
+        resist_bp[Element::Fire.index()] = 0;
+        resist_bp[Element::Wind.index()] = 0;
+        resist_bp[Element::Imaginary.index()] = 0;
+        let kit = OfficialEnemyKit {
+            enemy_id: "5032010".into(),
+            rank_tier: 1,
+            max_toughness: toughness,
+            weakness: weaknesses,
+            initial_delay_ratio_bp: 10_000,
+            actions_per_turn: 1,
+            starts_dormant: true,
+            prefers_team_target_lock: false,
+            summon_specs: Vec::new(),
+            passive: EnemyPassiveKind::ApoliSprout {
+                decay_threshold: 3,
+                phantom_turns: 2,
+                hp_drain_bp: 1_000, // 10% max HP reduction (params[4]=0.1)
+            },
+            debuff_resist_bp: Vec::new(),
+            selector: EnemyActionSelector::Sequence(vec![0, 1]),
+            skills: vec![
+                EnemySkillPlan {
+                    id: "503201001".into(),
+                    action: EnemySkillAction::ApoliSproutStrike {
+                        element: Element::Quantum,
+                        multiplier_bp: 22_000, // params[0]=2.2
+                        sp_hit_milli: 10_000,  // spHitBase=10
+                        decay_threshold: 3,
+                        phantom_turns: 2,
+                        hp_drain_bp: 1_000,
+                    },
+                },
+                EnemySkillPlan {
+                    id: "503201002".into(),
+                    action: EnemySkillAction::ApoliSproutFeedforward {
+                        heal_ratio_bp: 200,  // params[0]=0.02
+                        dmg_bonus_bp: 1_000, // params[1]=0.1
+                        dmg_turns: 2,        // params[2]=2
+                        max_stacks: 5,       // params[3]=5
+                    },
+                },
+            ],
+        };
+        let stats = Stats {
+            level: enemy.level,
+            hp,
+            base_hp: hp,
+            attack,
+            base_attack: attack,
+            defense,
+            base_defense: defense,
+            base_aggro: 100,
+            base_speed_micros: speed_micros,
+            flat_speed_micros: 0,
+            resist_bp,
+            crit_rate_bp: 0,
+            crit_damage_bp: 0,
+            element_damage_bp: [0; Element::COUNT],
+            break_effect_bp: 0,
+            effect_hit_rate_bp: ehr_bp,
+            effect_resistance_bp: eres_bp,
+            energy_regeneration_bp: 0,
+        };
+        return Ok((kit, stats));
+    }
+    if enemy.enemy_id == "8012040" {
+        // 8012040 喜剧学家 (Monster_W5_Shell_00), summoned by 8015030 万色返空主，归寂.
+        // Verified against MonsterTemplateConfig (8012040), MonsterConfig (801204001), MonsterSkillConfig (801204001..801204003):
+        // Rank=MinionLv2, HPBase=279, AttackBase=18, DefenceBase=210, SpeedBase=167, StanceBase=90 (30 toughness),
+        // StatusResistanceBase=0.1, Weaknesses=[Physical, Fire, Imaginary], 20% RES to [Ice, Thunder, Wind, Quantum].
+        let catalog = catalog()?;
+        let curves = catalog.level_curves.get(&1).ok_or_else(|| {
+            BattleError::UnsupportedData("enemy 8012040 missing hardLevelGroup 1".into())
+        })?;
+        let curve = curves
+            .get(usize::from(enemy.level - 1))
+            .filter(|row| row.level == enemy.level)
+            .ok_or_else(|| {
+                BattleError::InvalidInput(format!(
+                    "enemy 8012040 missing level curve {}",
+                    enemy.level
+                ))
+            })?;
+        let hp = scaled_u32(279.0 * curve.hp_ratio, "hp", "8012040")?;
+        let attack = scaled_u32(18.0 * curve.attack_ratio, "attack", "8012040")?;
+        let defense = scaled_u32(210.0 * curve.defense_ratio, "defense", "8012040")?;
+        let speed_micros = scaled_u64(167.0 * curve.speed_ratio * 1_000_000.0, "speed", "8012040")?;
+        let toughness = u16::try_from(scaled_u32(
+            90.0 * curve.stance_ratio / 3.0,
+            "toughness",
+            "8012040",
+        )?)
+        .map_err(|_| BattleError::InvalidInput("enemy 8012040 toughness overflow".into()))?;
+        let ehr_bp = ratio_to_bp(curve.status_probability, "statusProbability", "8012040")?;
+        let eres_bp = ratio_to_bp(0.1 + curve.status_resistance, "statusResistance", "8012040")?;
+        let mut weaknesses = [false; Element::COUNT];
+        weaknesses[Element::Physical.index()] = true;
+        weaknesses[Element::Fire.index()] = true;
+        weaknesses[Element::Imaginary.index()] = true;
+        let mut resist_bp = [2_000_i16; Element::COUNT];
+        resist_bp[Element::Physical.index()] = 0;
+        resist_bp[Element::Fire.index()] = 0;
+        resist_bp[Element::Imaginary.index()] = 0;
+        let kit = OfficialEnemyKit {
+            enemy_id: "8012040".into(),
+            rank_tier: 1,
+            max_toughness: toughness,
+            weakness: weaknesses,
+            initial_delay_ratio_bp: 10_000,
+            actions_per_turn: 1,
+            starts_dormant: true,
+            prefers_team_target_lock: false,
+            summon_specs: Vec::new(),
+            passive: EnemyPassiveKind::GuijiComedian {
+                tragedy_vuln_bp: 1_500, // 15% incoming vulnerability (悲剧内核)
+                tragedy_turns: 2,
+            },
+            debuff_resist_bp: Vec::new(),
+            selector: EnemyActionSelector::Sequence(vec![0]),
+            skills: vec![EnemySkillPlan {
+                id: "801204001".into(),
+                action: EnemySkillAction::GuijiComedianStrike {
+                    element: Element::Quantum,
+                    multiplier_bp: 20_000, // params[0]=2.0
+                    sp_hit_milli: 5_000,   // spHitBase=5
+                },
+            }],
         };
         let stats = Stats {
             level: enemy.level,
@@ -15211,6 +15650,202 @@ fn build_verified_elite_kit(raw: &RawEnemy) -> Result<Option<EliteKitSpec>, Batt
                     broken_vuln_bp: param_bp(sp, 2)?,
                     break_self_dmg_bp: param_bp(sp, 3)?,
                     execution_death_toughness: s2_death_tough,
+                },
+                skills,
+            }))
+        }
+        "5034010" => {
+            // 5034010 堕神之血•亚婆离 (Monster_W5_Fallen_00): 2-phase Boss, summons 5032010 狂兽的胚芽.
+            let s1 = find_skill("503401001")?; // 猎食标记 params=[5], spHit=10
+            let s2 = find_skill("503401002")?; // 饥饿的鸣响 params=[1.8], spHit=10
+            let s3 = find_skill("503401003")?; // 宏观生态系统 params=[0.1, 2, 0.04, 5]
+            let s4 = find_skill("503401004")?; // 万物于我之中 params=[5, 0.1], spHit=20
+            let p1 = find_skill("503401005")?; // 集群连带应激 params=[0.08, 0.7, ..., 66]
+            let p2 = find_skill("503401006")?; // 兽瞳百相 params=[0.7, ..., 1, 0.5, ..., 40]
+            let p3 = find_skill("503401007")?; // 胎儿之梦 params=[3, 2, 3, 0.02]
+            let p4 = find_skill("503401008")?; // 血脑屏障 params=[0.3, 0.2, 0.98, 1]
+            let decay_threshold = u8::try_from(param_turns(p3, 0)?).unwrap_or(3);
+            let phantom_turns = u8::try_from(param_turns(p3, 1)?).unwrap_or(2);
+            let s3_max_stacks = u8::try_from(param_turns(s3, 3)?).unwrap_or(5);
+            let phase1_mitosis_speed = param_turns(p1, 9)?.max(1);
+            let phase2_mitosis_speed = param_turns(p2, 9)?.max(1);
+            let skills = vec![
+                EnemySkillPlan {
+                    id: s1.id.clone(),
+                    action: EnemySkillAction::ApoliHuntMark {
+                        element: Element::Quantum,
+                        multiplier_bp: param_bp(s1, 0)?,
+                        sp_hit_milli: sp_milli(s1)?,
+                        decay_threshold,
+                        phantom_turns,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s2.id.clone(),
+                    action: EnemySkillAction::ApoliHungerRoar {
+                        element: Element::Quantum,
+                        multiplier_bp: param_bp(s2, 0)?,
+                        sp_hit_milli: sp_milli(s2)?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s3.id.clone(),
+                    action: EnemySkillAction::ApoliMacroEcosystem {
+                        dmg_bonus_bp: param_bp(s3, 0)?,
+                        dmg_turns: param_turns(s3, 1)?,
+                        heal_ratio_bp: param_bp(s3, 2)?,
+                        max_stacks: s3_max_stacks,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s4.id.clone(),
+                    action: EnemySkillAction::ApoliAllInMe {
+                        element: Element::Quantum,
+                        multiplier_bp: param_bp(s4, 0)?,
+                        sp_hit_milli: sp_milli(s4)?,
+                        hp_drain_bp: param_bp(s4, 1)?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: "503401005_ritual".into(),
+                    action: EnemySkillAction::ApoliPhase1Ritual,
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::ApoliBoss),
+                actions_per_turn: 2,
+                summon_specs: vec![
+                    "5032010".into(),
+                    "5032010".into(),
+                    "5032010".into(),
+                    "5032010".into(),
+                ],
+                passive: EnemyPassiveKind::ApoliFallenBlood {
+                    phase1_hit_advance_bp: param_bp(p1, 0)?,
+                    barrier_hp_threshold_bp: param_bp(p1, 1)?,
+                    barrier_dr_bp: param_bp(p4, 2)?,
+                    barrier_speed_bp: param_bp(p2, 5)?,
+                    barrier_break_dmg_bp: param_bp(p4, 0)?,
+                    instability_per_charge_bp: param_bp(p4, 1)?,
+                    sprout_death_hp_loss_bp: param_bp(p3, 3)?,
+                    eye_trigger_count: 3,
+                    ultimate_multiplier_bp: param_bp(s4, 0)?,
+                    ultimate_sp_hit_milli: sp_milli(s4)?,
+                    ultimate_hp_drain_bp: param_bp(s4, 1)?,
+                    phase1_mitosis_speed,
+                    phase2_mitosis_speed,
+                },
+                skills,
+            }))
+        }
+        "8015030" => {
+            // 8015030 万色返空主，归寂 (Monster_W5_AsatPramad_00): 3-phase Boss, summons 8012040 喜剧学家.
+            let s1 = find_skill("801503001")?; // 存在的闹剧 params=[2.5], spHit=10
+            let s2 = find_skill("801503002")?; // 讥讽的目光 params=[3.5], spHit=10
+            let s1p3 = find_skill("801503003")?; // 虚无的愉悦 params=[2.5], spHit=10
+            let s2p3 = find_skill("801503004")?; // 三重的蔑视 params=[3.5], spHit=10
+            let s3 = find_skill("801503005")?; // 埋梗时刻 params=[3, 0.15, 5, 0.6, 0, 0], spHit=10
+            let s4 = find_skill("801503006")?; // 爆梗狂欢 params=[5.6], spHit=10
+            let s5 = find_skill("801503007")?; // 收束命运的博弈 params=[]
+            let s6 = find_skill("801503008")?; // 清除存在的球戏 params=[3, 0.6], spHit=10
+            let s7 = find_skill("801503009")?; // 愿此行终抵毁灭 params=[5.6], spHit=20
+            let s8 = find_skill("801503010")?; // 令欢愉终归死寂 params=[5.6, 0.35], spHit=20
+            let skills = vec![
+                EnemySkillPlan {
+                    id: s1.id.clone(),
+                    action: EnemySkillAction::GuijiFarceAoe {
+                        element: Element::Quantum,
+                        multiplier_bp: param_bp(s1, 0)?,
+                        sp_hit_milli: sp_milli(s1)?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s2.id.clone(),
+                    action: EnemySkillAction::GuijiMockingGaze {
+                        element: Element::Quantum,
+                        multiplier_bp: param_bp(s2, 0)?,
+                        sp_hit_milli: sp_milli(s2)?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s1p3.id.clone(),
+                    action: EnemySkillAction::GuijiFarceAoe {
+                        element: Element::Quantum,
+                        multiplier_bp: param_bp(s1p3, 0)?,
+                        sp_hit_milli: sp_milli(s1p3)?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s2p3.id.clone(),
+                    action: EnemySkillAction::GuijiFarceAoe {
+                        element: Element::Quantum,
+                        multiplier_bp: param_bp(s2p3, 0)?,
+                        sp_hit_milli: sp_milli(s2p3)?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s3.id.clone(),
+                    action: EnemySkillAction::GuijiSetupPunchline {
+                        total_stacks: 4,
+                        sp_hit_milli: sp_milli(s3)?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s4.id.clone(),
+                    action: EnemySkillAction::GuijiDetonatePunchline {
+                        element: Element::Quantum,
+                        multiplier_bp: param_bp(s4, 0)?,
+                        sp_hit_milli: sp_milli(s4)?,
+                        stun_chance_bp: param_bp(s3, 3)?,
+                        hp_drain_bp: param_bp(s3, 1)?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s5.id.clone(),
+                    action: EnemySkillAction::GuijiFateGamble,
+                },
+                EnemySkillPlan {
+                    id: s6.id.clone(),
+                    action: EnemySkillAction::GuijiExistenceOrb {
+                        element: Element::Imaginary,
+                        multiplier_bp: param_bp(s6, 0)?,
+                        sp_hit_milli: sp_milli(s6)?,
+                        stun_chance_bp: param_bp(s6, 1)?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s7.id.clone(),
+                    action: EnemySkillAction::GuijiShowtimeUltimate {
+                        element: Element::Quantum,
+                        multiplier_bp: param_bp(s7, 0)?,
+                        sp_hit_milli: sp_milli(s7)?,
+                        hp_drain_bp: 0,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s8.id.clone(),
+                    action: EnemySkillAction::GuijiShowtimeUltimate {
+                        element: Element::Quantum,
+                        multiplier_bp: param_bp(s8, 0)?,
+                        sp_hit_milli: sp_milli(s8)?,
+                        hp_drain_bp: param_bp(s8, 1)?,
+                    },
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::GuijiBoss),
+                actions_per_turn: 2,
+                summon_specs: vec![
+                    "8012040".into(),
+                    "8012040".into(),
+                    "8012040".into(),
+                    "8012040".into(),
+                ],
+                passive: EnemyPassiveKind::GuijiAsatPramad {
+                    showtime_p2_multiplier_bp: param_bp(s7, 0)?,
+                    showtime_p3_multiplier_bp: param_bp(s8, 0)?,
+                    showtime_p3_hp_drain_bp: param_bp(s8, 1)?,
+                    showtime_sp_hit_milli: sp_milli(s7)?,
                 },
                 skills,
             }))
