@@ -186,6 +186,14 @@ pub(super) struct EnemyRuntimeState {
     pub xuanlu_can_use_ultra: bool,
     pub hoolay_bloodlust: u8,
     pub hoolay_summon_cd: u8,
+    pub rapid_evolution: bool,
+    pub sam_erosion_pool: u32,
+    pub sam_break_vuln_active: bool,
+    pub toughness_layers_remaining: u8,
+    pub layer_max_toughness: u16,
+    pub sunday_time_pause_active: bool,
+    pub sunday_time_pause_counter: u8,
+    pub attack_def_ignore_bp: u16,
 }
 
 impl EnemyRuntimeState {
@@ -340,6 +348,7 @@ pub(super) struct EnemySelectContext {
     pub xuanlu_twig_counts: [u8; 4],
     pub xuanlu_boss_has_atk_buff: bool,
     pub living_swarm_teammates: u8,
+    pub sunday_active_echoes: u8,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -683,6 +692,34 @@ pub(super) enum EnemyPassiveKind {
         deathrattle_vuln_per_stack_bp: u32,
         deathrattle_vuln_max_stacks: u8,
         deathrattle_vuln_turns: u32,
+    },
+    SamSwarmBoss {
+        erosion_ratio_bp: u32,
+        instinct_per_hit: u8,
+        instinct_threshold: u8,
+        exit_vuln_bp: u32,
+    },
+    SamJuvenileSting {
+        element: Element,
+        caster_max_hp_ratio_bp: u32,
+        toughness: u16,
+        vuln_stacks_added: u8,
+        vuln_per_stack_bp: u32,
+        vuln_max_stacks: u8,
+        vuln_turns: u32,
+        split_delay_ratio_bp: u32,
+    },
+    SundayChoir {
+        p12_layers: u8,
+        p3_layers: u8,
+        p3_hp_ratio_bp: u32,
+        p3_stance_ratio_bp: u32,
+        p3_break_delay_bp: u16,
+        echo_break_delay_bp: u16,
+        shield_ratio_bp: u32,
+    },
+    SundayEchoSharedHp {
+        break_delay_bp: u16,
     },
 }
 
@@ -1735,6 +1772,64 @@ pub(super) enum EnemySkillAction {
         dr_bp: u32,
         next_turn_delay_ratio_bp: u32,
     },
+    SamSingleAttack {
+        element: Element,
+        multiplier_bp: u32,
+        extra_per_sting_bp: u32,
+        sp_hit_milli: u32,
+    },
+    SamBlastAttack {
+        element: Element,
+        main_multiplier_bp: u32,
+        adj_multiplier_bp: u32,
+        extra_per_sting_bp: u32,
+        sp_hit_milli: u32,
+    },
+    SamGeneReplication {
+        speed_ratio_bp: u32,
+        predator_break_bp: u32,
+        summon_count: u8,
+        predator_turns: u32,
+    },
+    SamSwarmApocalypse {
+        element: Element,
+        multiplier_bp: u32,
+        extra_per_sting_bp: u32,
+        sp_hit_milli: u32,
+    },
+    SamPrimalHunger {
+        speed_flat_micros: u64,
+        turns: u32,
+    },
+    SamStingAttack {
+        element: Element,
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+        wind_shear_bp: u16,
+        wind_shear_turns: u32,
+    },
+    SundayCharge {
+        next_is_phase2: bool,
+    },
+    SundayChorusDance {
+        echo_multiplier_bp: u32,
+        failed: bool,
+    },
+    SundayTempest {
+        main_multiplier_bp: u32,
+        echo_multiplier_bp: u32,
+        sp_hit_milli: u32,
+    },
+    SundayInTheLight {
+        shield_max_hp_bp: u32,
+        dmg_bonus_bp: u32,
+        dr_bp: u32,
+    },
+    SundayWordCharge,
+    SundayWordUnleash {
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+    },
     SingleSplitAttack {
         element: Element,
         multiplier_bp: u32,
@@ -1840,6 +1935,8 @@ pub(super) enum EliteAiKind {
     HoolayBoss,
     TrueStingBoss,
     StarcrusherSwarmKing,
+    SamSwarmBoss,
+    SundayBoss,
 }
 
 #[derive(Clone, Debug)]
@@ -1886,7 +1983,12 @@ pub(super) struct OfficialEnemyKit {
 
 impl OfficialEnemyKit {
     pub fn max_boss_phases(&self) -> u8 {
-        if self.rank_tier >= 3 { 2 } else { 1 }
+        match self.selector {
+            EnemyActionSelector::Elite(EliteAiKind::SundayBoss) => 3,
+            EnemyActionSelector::Elite(EliteAiKind::SamSwarmBoss) => 1,
+            _ if self.rank_tier >= 3 => 2,
+            _ => 1,
+        }
     }
 
     pub fn init_runtime_state(&self) -> EnemyRuntimeState {
@@ -2084,6 +2186,20 @@ impl OfficialEnemyKit {
             xuanlu_can_use_ultra: false,
             hoolay_bloodlust: 0,
             hoolay_summon_cd: 0,
+            rapid_evolution: false,
+            sam_erosion_pool: 0,
+            sam_break_vuln_active: false,
+            toughness_layers_remaining: match self.passive {
+                EnemyPassiveKind::SundayChoir { p12_layers, .. } => p12_layers,
+                _ => 0,
+            },
+            layer_max_toughness: match self.passive {
+                EnemyPassiveKind::SundayChoir { .. } => self.max_toughness,
+                _ => 0,
+            },
+            sunday_time_pause_active: false,
+            sunday_time_pause_counter: 0,
+            attack_def_ignore_bp: 0,
         }
     }
 
@@ -4238,6 +4354,128 @@ fn select_elite_skill(
                 }
             }
         }
+        // 3024030 示死祸源：深魇蝗灾 (Monster_W3_Sam_01_AI): 1 phase, 2 actions/turn.
+        // AIFlag 1:Skill01Pre->2; 2:Skill04 变身->3; 3:Skill03 超单攻->4; 4:Skill06 提速->5;
+        // 5:Skill01 单攻->6; 6:Skill02 扩散->3; 7:Skill05 群攻(死灭本能满)->5.
+        EliteAiKind::SamSwarmBoss => match state.ai_flag {
+            1 => {
+                state.ai_flag = 2;
+                Some(0) // Skill01Pre
+            }
+            2 => {
+                state.ai_flag = 3;
+                Some(4) // Skill04 分裂，腐化，吞吃
+            }
+            3 => {
+                state.ai_flag = 4;
+                Some(3) // Skill03 侵掠，撕碎，进食
+            }
+            4 => {
+                state.ai_flag = 5;
+                Some(6) // Skill06 原始饥饿
+            }
+            5 => {
+                state.ai_flag = 6;
+                Some(1) // Skill01 恶变鞘翅
+            }
+            6 => {
+                state.ai_flag = 3;
+                Some(2) // Skill02 饕虐外肢
+            }
+            7 => {
+                state.ai_flag = 5;
+                Some(5) // Skill05 荒潮到临，蝗灾示死
+            }
+            _ => {
+                state.ai_flag = 2;
+                Some(0)
+            }
+        },
+        // 3025010 「齐响诗班」神主日 (Monster_W3_Sunday_00_AI): 3 phases, 2 actions/turn (P1-2), 1/turn (P3).
+        // P1: 1:Skill01->2; 2:Skill04 渐快->3; 3:(active_echoes>=1 ? Skill05 : Skill052)->4;
+        //     4:Skill02->5; 5:Skill01->6; 6:Skill03 在梦中的->1.
+        // P2: 1|8:Skill01->+1; 2:Skill07 渐宽广->3; 9:Skill07->5; 3|5:Skill02->+1; 4:Skill03->5;
+        //     6:(OneMore ? Skill02 keep 6 : Skill042 渐强->7); 7:Skill06 暴风骤雨的->1.
+        // P3: (!time_pause || counter>=1) -> Skill09 太初有道; else -> Skill10 太初有为 (AIFlag=1).
+        EliteAiKind::SundayBoss => {
+            if state.boss_phase <= 1 {
+                match state.ai_flag {
+                    1 | 5 => {
+                        state.ai_flag = state.ai_flag.saturating_add(1);
+                        Some(0) // Skill01 幽雅的
+                    }
+                    2 => {
+                        state.ai_flag = 3;
+                        Some(3) // Skill04 渐快
+                    }
+                    3 => {
+                        state.ai_flag = 4;
+                        if ctx.sunday_active_echoes >= 1 {
+                            Some(5) // Skill05 翩翩起舞的
+                        } else {
+                            Some(6) // Skill052 施放失败
+                        }
+                    }
+                    4 => {
+                        state.ai_flag = 5;
+                        Some(1) // Skill02 庄严的
+                    }
+                    6 => {
+                        state.ai_flag = 1;
+                        Some(2) // Skill03 在梦中的
+                    }
+                    _ => {
+                        state.ai_flag = 2;
+                        Some(0)
+                    }
+                }
+            } else if state.boss_phase == 2 {
+                match state.ai_flag {
+                    1 | 8 => {
+                        state.ai_flag = state.ai_flag.saturating_add(1);
+                        Some(0) // Skill01 幽雅的
+                    }
+                    2 => {
+                        state.ai_flag = 3;
+                        Some(8) // Skill07 渐宽广
+                    }
+                    9 => {
+                        state.ai_flag = 5;
+                        Some(8) // Skill07 渐宽广
+                    }
+                    3 | 5 => {
+                        state.ai_flag = state.ai_flag.saturating_add(1);
+                        Some(1) // Skill02 庄严的
+                    }
+                    4 => {
+                        state.ai_flag = 5;
+                        Some(2) // Skill03 在梦中的
+                    }
+                    6 => {
+                        if ctx.has_more_actions {
+                            state.ai_flag = 6;
+                            Some(1) // Skill02 庄严的 (OneMore)
+                        } else {
+                            state.ai_flag = 7;
+                            Some(4) // Skill042 渐强
+                        }
+                    }
+                    7 => {
+                        state.ai_flag = 1;
+                        Some(7) // Skill06 暴风骤雨的
+                    }
+                    _ => {
+                        state.ai_flag = 2;
+                        Some(0)
+                    }
+                }
+            } else if !state.sunday_time_pause_active || state.sunday_time_pause_counter >= 1 {
+                Some(9) // Skill09 太初有道
+            } else {
+                state.ai_flag = 1;
+                Some(10) // Skill10 太初有为
+            }
+        }
     }
 }
 
@@ -4352,7 +4590,7 @@ fn catalog() -> Result<&'static EnemyCatalog, BattleError> {
 /// Xianzhou regular units + Batch 10 of 5 Jarilo-VI / Xianzhou Elites & IPC Performance Point team)
 /// whose AI state machines, skill multipliers, hit splits, passive hooks, and secondary effects
 /// have been verified against `ConfigAI`, `ConfigCharacter`, and `ConfigAbility`.
-const VERIFIED_OFFICIAL_ENEMIES: [&str; 121] = [
+const VERIFIED_OFFICIAL_ENEMIES: [&str; 123] = [
     "8001010", // 炎华造物
     "8001020", // 霜晶造物
     "1002040", // 银鬃近卫
@@ -4484,6 +4722,9 @@ const VERIFIED_OFFICIAL_ENEMIES: [&str; 121] = [
     // Batch 21: Herta Space Station Swarm Bosses
     "8024011", // 虫群•真蛰虫
     "8025010", // 碎星王虫•斯喀拉卡巴兹（拟造）
+    // Batch 24: Penacony Bosses
+    "3024030", // 示死祸源：深魇蝗灾
+    "3025010", // 「齐响诗班」神主日
 ];
 
 pub fn supports_official_enemy(enemy_id: &str) -> bool {
@@ -5278,6 +5519,160 @@ pub(super) fn build_official_enemy_summon(
             passive,
             debuff_resist_bp: Vec::new(),
             selector,
+            skills,
+        };
+        let stats = Stats {
+            level: enemy.level,
+            hp,
+            base_hp: hp,
+            attack,
+            base_attack: attack,
+            defense,
+            base_defense: defense,
+            base_aggro: 100,
+            base_speed_micros: speed_micros,
+            flat_speed_micros: 0,
+            resist_bp,
+            crit_rate_bp: 0,
+            crit_damage_bp: 0,
+            element_damage_bp: [0; Element::COUNT],
+            break_effect_bp: 0,
+            effect_hit_rate_bp: ehr_bp,
+            effect_resistance_bp: eres_bp,
+            energy_regeneration_bp: 0,
+        };
+        return Ok((kit, stats));
+    }
+    if matches!(enemy.enemy_id.as_str(), "8022012" | "3022010") {
+        // Summon-only templates verified against 4.7.0 MonsterTemplateConfig, MonsterConfig, and MonsterSkillConfig:
+        // - 8022012 幼蛰虫 (SamMinion): HPBase 651, AttackBase 18, DefenceBase 210, SpeedBase 132,
+        //   StanceBase 180 (60 toughness), StatusResistanceBase 0.2, Weaknesses Quantum/Imaginary.
+        // - 3022010 旧梦的回声 (SundayPart): HPBase 279, AttackBase 18, DefenceBase 210, SpeedBase 144,
+        //   StanceBase 90 (30 toughness), StatusResistanceBase 0.1, Weaknesses Fire/Thunder/Imaginary.
+        let catalog = catalog()?;
+        let curves = catalog
+            .level_curves
+            .get(&1)
+            .ok_or_else(|| BattleError::UnsupportedData("missing hardLevelGroup 1".into()))?;
+        let curve = curves
+            .get(usize::from(enemy.level.saturating_sub(1)))
+            .filter(|row| row.level == enemy.level)
+            .ok_or_else(|| {
+                BattleError::InvalidInput(format!(
+                    "enemy {} missing level curve {}",
+                    enemy.enemy_id, enemy.level
+                ))
+            })?;
+        let (
+            hp_base,
+            atk_base,
+            def_base,
+            spd_base,
+            stance_base,
+            sres_base,
+            weaknesses,
+            passive,
+            skills,
+        ) = if enemy.enemy_id == "8022012" {
+            let mut w = [false; Element::COUNT];
+            w[Element::Quantum.index()] = true;
+            w[Element::Imaginary.index()] = true;
+            (
+                651.0_f64,
+                18.0_f64,
+                210.0_f64,
+                132.0_f64,
+                180.0_f64,
+                0.2_f64,
+                w,
+                EnemyPassiveKind::SamJuvenileSting {
+                    element: Element::Wind,
+                    caster_max_hp_ratio_bp: 1_500, // 802201204 param[0]=0.15
+                    toughness: 10,                 // 802201204 param[5]=30 / 3
+                    vuln_stacks_added: 1,          // 802201204 param[1]=1
+                    vuln_per_stack_bp: 1_000,      // 802201204 param[2]=0.1
+                    vuln_max_stacks: 10,           // 802201204 param[4]=10
+                    vuln_turns: 3,                 // 802201204 param[3]=3
+                    split_delay_ratio_bp: 5_000,
+                },
+                vec![EnemySkillPlan {
+                    id: "802201201".into(),
+                    action: EnemySkillAction::SamStingAttack {
+                        element: Element::Wind,
+                        multiplier_bp: 20_000, // 802201201 param[0]=2.0
+                        sp_hit_milli: 10_000,  // spHitBase=10
+                        wind_shear_bp: 5_000,  // param[2]=0.5
+                        wind_shear_turns: 3,   // param[3]=3
+                    },
+                }],
+            )
+        } else {
+            let mut w = [false; Element::COUNT];
+            w[Element::Fire.index()] = true;
+            w[Element::Thunder.index()] = true;
+            w[Element::Imaginary.index()] = true;
+            (
+                279.0_f64,
+                18.0_f64,
+                210.0_f64,
+                144.0_f64,
+                90.0_f64,
+                0.1_f64,
+                w,
+                EnemyPassiveKind::SundayEchoSharedHp {
+                    break_delay_bp: 5_000,
+                },
+                vec![EnemySkillPlan {
+                    id: "302201001".into(),
+                    action: EnemySkillAction::SingleAttack {
+                        element: Element::Imaginary,
+                        multiplier_bp: 30_000, // 302201001 param[0]=3.0
+                        sp_hit_milli: 10_000,  // spHitBase=10
+                        on_hit: Some(EnemyOnHit::ActionDelay {
+                            delay_bp: 500,
+                            base_chance_bp: 10_000,
+                        }), // param[1]=0.05
+                    },
+                }],
+            )
+        };
+        let hp = scaled_u32(hp_base * curve.hp_ratio, "hp", &enemy.enemy_id)?;
+        let attack = scaled_u32(atk_base * curve.attack_ratio, "attack", &enemy.enemy_id)?;
+        let defense = scaled_u32(def_base * curve.defense_ratio, "defense", &enemy.enemy_id)?;
+        let speed_micros = u64::from(scaled_u32(
+            spd_base * curve.speed_ratio * 1_000_000.0,
+            "speed",
+            &enemy.enemy_id,
+        )?);
+        let toughness = u16::try_from(scaled_u32(
+            stance_base * curve.stance_ratio / 3.0,
+            "toughness",
+            &enemy.enemy_id,
+        )?)
+        .map_err(|_| {
+            BattleError::InvalidInput(format!("enemy {} toughness overflow", enemy.enemy_id))
+        })?;
+        let ehr_bp = ratio_to_bp(curve.status_probability, "ehr", &enemy.enemy_id)?;
+        let eres_bp = ratio_to_bp(sres_base + curve.status_resistance, "eres", &enemy.enemy_id)?;
+        let mut resist_bp = [2_000_i16; Element::COUNT];
+        for (idx, is_weak) in weaknesses.iter().enumerate() {
+            if *is_weak {
+                resist_bp[idx] = 0;
+            }
+        }
+        let kit = OfficialEnemyKit {
+            enemy_id: enemy.enemy_id.clone(),
+            rank_tier: 1,
+            max_toughness: toughness,
+            weakness: weaknesses,
+            initial_delay_ratio_bp: 10_000,
+            actions_per_turn: 1,
+            starts_dormant: true,
+            prefers_team_target_lock: false,
+            summon_specs: Vec::new(),
+            passive,
+            debuff_resist_bp: Vec::new(),
+            selector: EnemyActionSelector::Sequence(vec![0]),
             skills,
         };
         let stats = Stats {
@@ -10970,6 +11365,238 @@ fn build_verified_elite_kit(raw: &RawEnemy) -> Result<Option<EliteKitSpec>, Batt
                 skills,
             }))
         }
+        // 3024030 示死祸源：深魇蝗灾 (Monster_W3_Sam_01): 1 phase, 2 actions/turn.
+        // Skill01Pre -> Skill04 (基因复制: +50% SPD, summon 2x 8022012 with 速效进化, grant 1 ally 100% advance + 天敌 +50% BE)
+        // -> Skill03 -> Skill06 (+20 SPD 2t to 8022012) -> Skill01 -> Skill02 loop;
+        // 5 stacks of 死灭本能 -> immediate Skill05 (300% Fire AoE + heals 侵蚀 pool + clears stacks).
+        // Defeating all 8022012 exits 基因复制, clears 侵蚀, and applies 易伤 (cleared on Break recovery).
+        "3024030" => {
+            let s1 = find_skill("302403001")?; // 恶变鞘翅 params=[2.4, 0.3], spHit=10
+            let s2 = find_skill("302403002")?; // 饕虐外肢 params=[2.4, 1.8, 0.3], spHit=10
+            let s3 = find_skill("302403003")?; // 侵掠，撕碎，进食 params=[3, 0.4], spHit=10
+            let s4 = find_skill("302403004")?; // 分裂，腐化，吞吃 params=[0.5, 0.5, 2, 2]
+            let s5 = find_skill("302403005")?; // 荒潮到临，蝗灾示死 params=[3, 0.5], spHit=10
+            let s6 = find_skill("302403006")?; // 原始饥饿 params=[20, 2]
+            let sp1 = find_skill("302403007")?; // 旋覆甲壳 params=[0.01, 0.1, 0.15]
+            let sp3 = find_skill("302403009")?; // 诸界噩兆，蚀生虫鸣 params=[1, 5, 0.75, 0.25]
+            let s1_pre = find_skill("302403010")?; // Skill01Pre spHit=10
+            let summon_count = u8::try_from(param_turns(s4, 2)?).unwrap_or(2);
+            let instinct_per_hit = u8::try_from(param_turns(sp3, 0)?).unwrap_or(1);
+            let instinct_threshold = u8::try_from(param_turns(sp3, 1)?).unwrap_or(5);
+            let speed_flat_micros = u64::from(scaled_u32(
+                s6.params.first().copied().unwrap_or(20.0) * 1_000_000.0,
+                "speed",
+                &raw.id,
+            )?);
+            let skills = vec![
+                EnemySkillPlan {
+                    id: s1_pre.id.clone(),
+                    action: EnemySkillAction::SamSingleAttack {
+                        element: Element::Fire,
+                        multiplier_bp: param_bp(s1, 0)?,
+                        extra_per_sting_bp: 0,
+                        sp_hit_milli: sp_milli(s1_pre)?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s1.id.clone(),
+                    action: EnemySkillAction::SamSingleAttack {
+                        element: Element::Fire,
+                        multiplier_bp: param_bp(s1, 0)?,
+                        extra_per_sting_bp: param_bp(s1, 1)?,
+                        sp_hit_milli: sp_milli(s1)?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s2.id.clone(),
+                    action: EnemySkillAction::SamBlastAttack {
+                        element: Element::Fire,
+                        main_multiplier_bp: param_bp(s2, 0)?,
+                        adj_multiplier_bp: param_bp(s2, 1)?,
+                        extra_per_sting_bp: param_bp(s2, 2)?,
+                        sp_hit_milli: sp_milli(s2)?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s3.id.clone(),
+                    action: EnemySkillAction::SamSingleAttack {
+                        element: Element::Fire,
+                        multiplier_bp: param_bp(s3, 0)?,
+                        extra_per_sting_bp: param_bp(s3, 1)?,
+                        sp_hit_milli: sp_milli(s3)?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s4.id.clone(),
+                    action: EnemySkillAction::SamGeneReplication {
+                        speed_ratio_bp: param_bp(s4, 0)?,
+                        predator_break_bp: param_bp(s4, 1)?,
+                        summon_count,
+                        predator_turns: param_turns(s4, 3)?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s5.id.clone(),
+                    action: EnemySkillAction::SamSwarmApocalypse {
+                        element: Element::Fire,
+                        multiplier_bp: param_bp(s5, 0)?,
+                        extra_per_sting_bp: param_bp(s5, 1)?,
+                        sp_hit_milli: sp_milli(s5)?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s6.id.clone(),
+                    action: EnemySkillAction::SamPrimalHunger {
+                        speed_flat_micros,
+                        turns: param_turns(s6, 1)?,
+                    },
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::SamSwarmBoss),
+                actions_per_turn: 2,
+                summon_specs: vec![
+                    "8022012".into(),
+                    "8022012".into(),
+                    "8022012".into(),
+                    "8022012".into(),
+                ],
+                passive: EnemyPassiveKind::SamSwarmBoss {
+                    erosion_ratio_bp: param_bp(sp1, 2)?,
+                    instinct_per_hit,
+                    instinct_threshold,
+                    exit_vuln_bp: param_bp(sp3, 3)?,
+                },
+                skills,
+            }))
+        }
+        // 3025010 「齐响诗班」神主日 (Monster_W3_Sunday_00): 3 phases, 2 actions/turn in P1-2, 1/turn in P3.
+        // P1-2: summons 4x 3022010 (shared HP), 3-layer toughness (60/layer), each layer break grants 在光明中行 team shield.
+        // P2 adds Skill07 渐宽广 (尔在光明中 shield + DMG + DR + toughness lock) and Skill06 暴风骤雨的.
+        // P3 (造物的工): 50% Max HP, 9-layer toughness (60% stance/layer = 36), all 7 weaknesses, 太初有力
+        // (immediate action after every ally action, immune to ally delay, 7t countdown -> Skill10 太初有为 750% DEF-ignoring AoE).
+        "3025010" => {
+            let s1 = find_skill("302501001")?; // 幽雅的 params=[3], spHit=10
+            let s2 = find_skill("302501002")?; // 庄严的 params=[4], spHit=10
+            let s3 = find_skill("302501003")?; // 在梦中的 params=[2, 2]
+            let s4 = find_skill("302501004")?; // 渐快
+            let s42 = find_skill("302501005")?; // 渐强
+            let s5 = find_skill("302501006")?; // 翩翩起舞的 params=[2.4]
+            let s52 = find_skill("302501007")?; // 翩翩起舞的(失败)
+            let s6 = find_skill("302501008")?; // 暴风骤雨的 params=[5, 3, 0.75], spHit=15
+            let s7 = find_skill("302501009")?; // 渐宽广 params=[0.125, 0.3, 0.75]
+            let s9 = find_skill("302501011")?; // 太初有道
+            let s10 = find_skill("302501012")?; // 太初有为 params=[7.5], spHit=15
+            let sp1 = find_skill("302501013")?; // 造物的工 params=[0.3, 0.6, 9, 0.5]
+            let sp2 = find_skill("302501014")?; // 有如大梦 params=[0.75, 0.5, 1, 4, 2]
+            let p3_layers = u8::try_from(param_turns(sp1, 2)?).unwrap_or(9);
+            let p3_break_delay_bp = u16::try_from(param_bp(sp1, 0)?).unwrap_or(3_000);
+            let echo_break_delay_bp = u16::try_from(param_bp(sp2, 1)?).unwrap_or(5_000);
+            let light_dr_bp = 10_000_u32.saturating_sub(param_bp(s7, 2)?);
+            let skills = vec![
+                EnemySkillPlan {
+                    id: s1.id.clone(),
+                    action: EnemySkillAction::SingleAttack {
+                        element: Element::Imaginary,
+                        multiplier_bp: param_bp(s1, 0)?,
+                        sp_hit_milli: sp_milli(s1)?,
+                        on_hit: None,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s2.id.clone(),
+                    action: EnemySkillAction::AllAttack {
+                        element: Element::Imaginary,
+                        multiplier_bp: param_bp(s2, 0)?,
+                        sp_hit_milli: sp_milli(s2)?,
+                        on_hit: None,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s3.id.clone(),
+                    action: EnemySkillAction::InflictAlienDream {
+                        aoe: false,
+                        base_chance_bp: 10_000,
+                        turns: param_turns(s3, 1)?,
+                        vuln_bp: 5_000,
+                        heal_ratio_bp: 1_000,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s4.id.clone(),
+                    action: EnemySkillAction::SundayCharge {
+                        next_is_phase2: false,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s42.id.clone(),
+                    action: EnemySkillAction::SundayCharge {
+                        next_is_phase2: true,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s5.id.clone(),
+                    action: EnemySkillAction::SundayChorusDance {
+                        echo_multiplier_bp: param_bp(s5, 0)?,
+                        failed: false,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s52.id.clone(),
+                    action: EnemySkillAction::SundayChorusDance {
+                        echo_multiplier_bp: 0,
+                        failed: true,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s6.id.clone(),
+                    action: EnemySkillAction::SundayTempest {
+                        main_multiplier_bp: param_bp(s6, 0)?,
+                        echo_multiplier_bp: param_bp(s6, 1)?,
+                        sp_hit_milli: sp_milli(s6)?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s7.id.clone(),
+                    action: EnemySkillAction::SundayInTheLight {
+                        shield_max_hp_bp: param_bp(s7, 0)?,
+                        dmg_bonus_bp: param_bp(s7, 1)?,
+                        dr_bp: light_dr_bp,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s9.id.clone(),
+                    action: EnemySkillAction::SundayWordCharge,
+                },
+                EnemySkillPlan {
+                    id: s10.id.clone(),
+                    action: EnemySkillAction::SundayWordUnleash {
+                        multiplier_bp: param_bp(s10, 0)?,
+                        sp_hit_milli: sp_milli(s10)?,
+                    },
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::SundayBoss),
+                actions_per_turn: 2,
+                summon_specs: vec![
+                    "3022010".into(),
+                    "3022010".into(),
+                    "3022010".into(),
+                    "3022010".into(),
+                ],
+                passive: EnemyPassiveKind::SundayChoir {
+                    p12_layers: 3,
+                    p3_layers,
+                    p3_hp_ratio_bp: param_bp(sp1, 3)?,
+                    p3_stance_ratio_bp: param_bp(sp1, 1)?,
+                    p3_break_delay_bp,
+                    echo_break_delay_bp,
+                    shield_ratio_bp: param_bp(sp2, 1)?,
+                },
+                skills,
+            }))
+        }
         _ => Ok(None),
     }
 }
@@ -11320,6 +11947,7 @@ mod tests {
             xuanlu_twig_counts: [0; 4],
             xuanlu_boss_has_atk_buff: false,
             living_swarm_teammates: 0,
+            sunday_active_echoes: 0,
         };
         let mut rng = Rng::new(1);
         let mut state = kit.init_runtime_state();
@@ -11385,6 +12013,7 @@ mod tests {
             xuanlu_twig_counts: [0; 4],
             xuanlu_boss_has_atk_buff: false,
             living_swarm_teammates: 0,
+            sunday_active_echoes: 0,
         };
         let mut rng = Rng::new(1);
         let mut state = kit.init_runtime_state();

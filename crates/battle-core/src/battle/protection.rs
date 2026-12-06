@@ -90,11 +90,16 @@ impl Battle<'_> {
     pub(super) fn shield_amount(&self, target: usize) -> u32 {
         let state = &self.units[target];
         let fixture = state.magnitude(StatusKind::Shield);
-        state
+        let unit_shield = state
             .shields
             .iter()
             .map(|shield| shield.amount)
-            .fold(fixture, u32::max)
+            .fold(fixture, u32::max);
+        if self.is_party_unit(target) {
+            unit_shield.saturating_add(self.sunday_team_shield)
+        } else {
+            unit_shield
+        }
     }
 
     pub(super) fn deplete_shields(&mut self, target: usize, amount: u32) {
