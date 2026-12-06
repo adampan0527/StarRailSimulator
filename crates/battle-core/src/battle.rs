@@ -257,6 +257,9 @@ struct UnitState {
     manta_virus_source: usize,
     sam_predator_break_bp: u32,
     sam_predator_expires_after_turn: u32,
+    nikador_glory_stacks: u8,
+    pollux_thirst_blood: bool,
+    pollux_slumber_active: bool,
     enemy_state: enemy::EnemyRuntimeState,
 }
 
@@ -498,6 +501,9 @@ impl<'a> Battle<'a> {
                     manta_virus_source: 0,
                     sam_predator_break_bp: 0,
                     sam_predator_expires_after_turn: 0,
+                    nikador_glory_stacks: 0,
+                    pollux_thirst_blood: false,
+                    pollux_slumber_active: false,
                     enemy_state: match &unit.kit {
                         Kit::OfficialEnemy(kit) => kit.init_runtime_state(),
                         _ => enemy::EnemyRuntimeState::default(),
@@ -861,6 +867,7 @@ impl<'a> Battle<'a> {
         if self.is_party_unit(actor) {
             self.trigger_enemy_action_edicts(actor, command.action);
             self.on_death_meme_ally_action(actor, command.action);
+            self.on_nikador_ally_action(actor, command.action);
         }
         self.units[actor].active_attack_bonus_bp = 0;
         self.units[actor].active_penetration_bp = 0;
@@ -1695,6 +1702,7 @@ impl<'a> Battle<'a> {
                     self.tick_heals_over_time(actor);
                     self.dot_timing = DotTiming::TurnStart(actor);
                     self.tick_skill_dots(actor);
+                    self.tick_pollux_thirst_blood(actor);
                     self.finish_dot_batch(DotTiming::TurnStart(actor));
                     self.dot_timing = DotTiming::Other;
                     self.check_enemy_dot_charge_monitors();
@@ -1950,6 +1958,15 @@ impl<'a> Battle<'a> {
                 )
             {
                 self.init_sunday_choir_wave(enemy);
+            }
+            if self.units[enemy].hp > 0
+                && matches!(
+                    &self.plan.units[enemy].kit,
+                    Kit::OfficialEnemy(kit)
+                        if matches!(kit.passive, enemy::EnemyPassiveKind::PolluxBoss { .. })
+                )
+            {
+                self.init_pollux_wave(enemy);
             }
         }
         self.activate_initial_war_armor_halos();

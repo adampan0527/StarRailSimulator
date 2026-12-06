@@ -791,6 +791,16 @@ impl Battle<'_> {
                 self.units[target].manta_virus_pool = 0;
                 self.units[target].manta_virus_turns = 0;
             }
+            if self.units[target].pollux_slumber_active
+                && self.units[target].hp >= percentage_of(self.effective_max_hp(target), 5_000)
+            {
+                self.units[target].pollux_slumber_active = false;
+                self.emit(
+                    EventKind::StatusExpired(StatusKind::Weaken),
+                    Some(actor),
+                    Some(target),
+                );
+            }
             self.notify_ally_sustain(actor, target);
             for owner in self.allies() {
                 if self.is_targetable(owner)
@@ -882,6 +892,9 @@ impl Battle<'_> {
                 rules.after_hp_spent(self, target, amount);
             }
             self.record_team_hp_loss(target, amount, None);
+            if self.is_party_unit(target) {
+                self.on_pollux_ally_hp_loss(amount);
+            }
             self.notify_ally_health_event(target, None);
             self.notify_ally_hp_loss(target);
         }
@@ -2090,6 +2103,42 @@ impl Battle<'_> {
         let Some(skill) = kit.skills.get(skill_index) else {
             return EnemyTurnFlow::Continue;
         };
+        let nikador_should_clear_glory =
+            matches!(kit.passive, EnemyPassiveKind::NikadorBoss { .. })
+                && !matches!(skill.action, EnemySkillAction::NikadorCalamity { .. })
+                && (self.units[actor].enemy_state.nikador_glory_clear_pending
+                    || self.units[actor].enemy_state.nikador_titan_body_layers > 0);
+        if let EnemyPassiveKind::NikadorBoss {
+            titan_next_dmg_bp, ..
+        } = kit.passive
+            && !matches!(skill.action, EnemySkillAction::NikadorCalamity { .. })
+            && self.units[actor].enemy_state.nikador_titan_body_layers > 0
+        {
+            self.units[actor].enemy_state.enhanced_damage_bonus_bp = titan_next_dmg_bp;
+            self.units[actor]
+                .enemy_state
+                .nikador_titan_imprison_this_action = true;
+        }
+        if matches!(kit.passive, EnemyPassiveKind::PolluxBoss { .. }) {
+            if !matches!(skill.action, EnemySkillAction::PolluxEmpowerArms { .. })
+                && self.units[actor].enemy_state.pollux_part_strong_turns > 0
+            {
+                self.units[actor].enemy_state.pollux_part_strong_turns = self.units[actor]
+                    .enemy_state
+                    .pollux_part_strong_turns
+                    .saturating_sub(1);
+            }
+            if self.units[actor].enemy_state.pollux_fragrance_active
+                && self.units[actor].enemy_state.ai_flag == 0
+                && !matches!(
+                    skill.action,
+                    EnemySkillAction::PolluxEnterFragrance { .. }
+                        | EnemySkillAction::PolluxDeathDesiresMore { .. }
+                )
+            {
+                self.exit_pollux_fragrance(actor, actor);
+            }
+        }
         let flow = match skill.action {
             EnemySkillAction::SingleAttack {
                 element,
@@ -8823,7 +8872,434 @@ impl Battle<'_> {
                 }
                 EnemyTurnFlow::Continue
             }
+            EnemySkillAction::NikadorCalamity {
+                element,
+                multiplier_bp,
+                sp_hit_milli,
+                titan_layers,
+            } => {
+                let targets: Vec<_> = self
+                    .party_units()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .map(|unit| (unit, multiplier_bp, sp_hit_milli))
+                    .collect();
+                if let Some(&(primary, _, _)) = targets.first() {
+                    self.resolve_official_enemy_multi_hit(actor, primary, &targets, element, None);
+                }
+                let titan_dr_bp = match kit.passive {
+                    EnemyPassiveKind::NikadorBoss { titan_dr_bp, .. } => titan_dr_bp,
+                    _ => 3_000,
+                };
+                let state = &mut self.units[actor].enemy_state;
+                state.nikador_titan_body_layers = titan_layers;
+                state.nikador_glory_clear_pending = true;
+                state.damage_reduction_bp = state.damage_reduction_bp.max(titan_dr_bp);
+                self.emit(
+                    EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                    Some(actor),
+                    Some(actor),
+                );
+                let allies: Vec<_> = self
+                    .party_units()
+                    .filter(|&unit| self.units[unit].hp > 0)
+                    .collect();
+                for ally in allies {
+                    if self.units[ally].nikador_glory_stacks == 0 {
+                        self.units[ally].nikador_glory_stacks = 1;
+                    }
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::NikadorSplitJudgment {
+                element,
+                total_multiplier_bp,
+                sp_hit_milli,
+            } => {
+                let living: Vec<_> = self
+                    .party_units()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .collect();
+                if let Some(&primary) = living.first() {
+                    let count = u32::try_from(living.len()).unwrap_or(1).max(1);
+                    let per_target_bp = (total_multiplier_bp / count).max(1);
+                    let targets: Vec<_> = living
+                        .into_iter()
+                        .map(|unit| (unit, per_target_bp, sp_hit_milli))
+                        .collect();
+                    self.resolve_official_enemy_multi_hit(actor, primary, &targets, element, None);
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::PolluxDecaySingle {
+                multiplier_bp,
+                decay_max_hp_bp,
+                hp_threshold_bp,
+                sp_hit_milli,
+            } => {
+                let target = self
+                    .party_units()
+                    .find(|&unit| {
+                        self.can_enemy_target(unit) && !self.units[unit].pollux_thirst_blood
+                    })
+                    .or_else(|| self.select_official_enemy_target(actor));
+                if let Some(target) = target {
+                    let max_hp = self.effective_max_hp(target).max(1);
+                    let high_hp = self.units[target].hp > percentage_of(max_hp, hp_threshold_bp);
+                    if high_hp {
+                        self.notify_active_ability(actor);
+                        self.deal_pollux_decay_damage(actor, target, decay_max_hp_bp, false);
+                        if self.units[target].hp > 0 && sp_hit_milli > 0 {
+                            self.gain_energy(actor, target, sp_hit_milli);
+                        }
+                        self.units[target].pollux_thirst_blood = true;
+                        self.finish_enemy_action();
+                        self.resolve_follow_ups();
+                    } else {
+                        self.resolve_official_enemy_single_hit(
+                            actor,
+                            target,
+                            Element::Quantum,
+                            multiplier_bp,
+                            sp_hit_milli,
+                            None,
+                        );
+                    }
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::PolluxDecaySplitAoe {
+                total_multiplier_bp,
+                decay_max_hp_bp,
+                hp_threshold_bp,
+                sp_hit_milli,
+            } => {
+                let living: Vec<_> = self
+                    .party_units()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .collect();
+                if !living.is_empty() {
+                    let count = u32::try_from(living.len()).unwrap_or(1).max(1);
+                    let per_target_bp = (total_multiplier_bp / count).max(1);
+                    let mut normal_targets = Vec::new();
+                    let mut decay_targets = Vec::new();
+                    for unit in living {
+                        let max_hp = self.effective_max_hp(unit).max(1);
+                        if self.units[unit].hp > percentage_of(max_hp, hp_threshold_bp) {
+                            decay_targets.push(unit);
+                        } else {
+                            normal_targets.push((unit, per_target_bp, sp_hit_milli));
+                        }
+                    }
+                    if let Some(&(primary, _, _)) = normal_targets.first() {
+                        self.resolve_official_enemy_multi_hit(
+                            actor,
+                            primary,
+                            &normal_targets,
+                            Element::Quantum,
+                            None,
+                        );
+                    }
+                    if !decay_targets.is_empty() {
+                        if normal_targets.is_empty() {
+                            self.notify_active_ability(actor);
+                        }
+                        for unit in decay_targets {
+                            self.deal_pollux_decay_damage(actor, unit, decay_max_hp_bp, false);
+                            if self.units[unit].hp > 0 && sp_hit_milli > 0 {
+                                self.gain_energy(actor, unit, sp_hit_milli);
+                            }
+                            self.units[unit].pollux_thirst_blood = true;
+                        }
+                        if normal_targets.is_empty() {
+                            self.finish_enemy_action();
+                            self.resolve_follow_ups();
+                        }
+                    }
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::PolluxDecayRandomThree {
+                decay_max_hp_bp,
+                sp_hit_milli,
+            } => {
+                let mut pool: Vec<_> = self
+                    .party_units()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .collect();
+                if !pool.is_empty() {
+                    self.notify_active_ability(actor);
+                    let picks = pool.len().min(3);
+                    for _ in 0..picks {
+                        let idx = self.rng.below(pool.len() as u64) as usize;
+                        let target = pool.swap_remove(idx);
+                        self.deal_pollux_decay_damage(actor, target, decay_max_hp_bp, true);
+                        if self.units[target].hp > 0 && sp_hit_milli > 0 {
+                            self.gain_energy(actor, target, sp_hit_milli);
+                        }
+                        self.units[target].pollux_thirst_blood = true;
+                    }
+                    self.finish_enemy_action();
+                    self.resolve_follow_ups();
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::PolluxEmpowerArms { advance_bp, turns } => {
+                self.notify_active_ability(actor);
+                self.units[actor].enemy_state.pollux_part_strong_turns = turns;
+                let arms: Vec<_> = self
+                    .enemies()
+                    .filter(|&unit| {
+                        self.units[unit].hp > 0
+                            && self.units[unit].enemy_state.summon_owner == Some(actor)
+                    })
+                    .collect();
+                for arm in arms {
+                    self.units[arm].enemy_state.pollux_arm_empowered_turns = turns;
+                    self.emit(
+                        EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                        Some(actor),
+                        Some(arm),
+                    );
+                    if advance_bp > 0 {
+                        self.advance(arm, advance_bp);
+                    }
+                }
+                self.finish_enemy_action();
+                self.resolve_follow_ups();
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::PolluxEnterFragrance {
+                leave_hp_ratio_bp,
+                sp_hit_milli,
+            } => {
+                self.notify_active_ability(actor);
+                let fragrance_speed_bp = match kit.passive {
+                    EnemyPassiveKind::PolluxBoss {
+                        fragrance_speed_bp, ..
+                    } => fragrance_speed_bp,
+                    _ => 6_000,
+                };
+                let is_phase2 = self.units[actor].enemy_state.boss_phase >= 2;
+                {
+                    let state = &mut self.units[actor].enemy_state;
+                    state.pollux_fragrance_active = true;
+                    state.damage_reduction_bp = 0;
+                    state.speed_ratio_bonus_bp = fragrance_speed_bp;
+                    if is_phase2 {
+                        state.toughness_locked = true;
+                        state.pollux_delay_immune = true;
+                    }
+                }
+                self.emit(
+                    EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                    Some(actor),
+                    Some(actor),
+                );
+                let arms: Vec<_> = self
+                    .enemies()
+                    .filter(|&unit| {
+                        self.units[unit].hp > 0
+                            && self.units[unit].enemy_state.summon_owner == Some(actor)
+                    })
+                    .collect();
+                for arm in arms {
+                    self.units[arm].enemy_state.damage_reduction_bp = 0;
+                }
+                let allies: Vec<_> = self
+                    .party_units()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .collect();
+                for ally in allies {
+                    let cur_hp = self.units[ally].hp;
+                    let floor_hp = percentage_of(cur_hp, leave_hp_ratio_bp).max(1);
+                    let loss = cur_hp.saturating_sub(floor_hp);
+                    if loss > 0 {
+                        self.units[ally].hp = cur_hp - loss;
+                        self.emit(
+                            EventKind::Damage {
+                                kind: DamageKind::Direct,
+                                amount: loss,
+                                hp_loss: loss,
+                                absorbed: 0,
+                                critical: false,
+                            },
+                            Some(actor),
+                            Some(ally),
+                        );
+                        self.notify_ally_damage(actor, ally, DamageKind::Direct, loss);
+                    }
+                    if sp_hit_milli > 0 {
+                        self.gain_energy(actor, ally, sp_hit_milli);
+                    }
+                    self.units[ally].pollux_thirst_blood = true;
+                    if !self.units[ally].pollux_slumber_active {
+                        self.units[ally].pollux_slumber_active = true;
+                        self.emit(
+                            EventKind::StatusApplied(StatusKind::Weaken),
+                            Some(actor),
+                            Some(ally),
+                        );
+                    }
+                }
+                self.finish_enemy_action();
+                self.resolve_follow_ups();
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::PolluxDeathDesiresMore {
+                base_decay_bp,
+                slumber_bonus_decay_bp,
+                slumber_delay_bp,
+                entangle_chance_bp,
+                sp_hit_milli,
+            } => {
+                self.notify_active_ability(actor);
+                self.units[actor].enemy_state.toughness_locked = false;
+                self.units[actor].enemy_state.pollux_delay_immune = false;
+                let allies: Vec<_> = self
+                    .party_units()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .collect();
+                for ally in allies {
+                    let in_slumber = self.units[ally].pollux_slumber_active;
+                    let base_decay = percentage_of(self.units[ally].hp, base_decay_bp).max(1);
+                    let bonus_decay = if in_slumber {
+                        percentage_of(self.effective_max_hp(ally), slumber_bonus_decay_bp)
+                    } else {
+                        0
+                    };
+                    let raw = base_decay.saturating_add(bonus_decay);
+                    let cur_hp = self.units[ally].hp;
+                    let loss = raw.min(cur_hp);
+                    self.units[ally].hp = cur_hp - loss;
+                    self.emit(
+                        EventKind::Damage {
+                            kind: DamageKind::Direct,
+                            amount: raw,
+                            hp_loss: loss,
+                            absorbed: 0,
+                            critical: false,
+                        },
+                        Some(actor),
+                        Some(ally),
+                    );
+                    self.notify_ally_damage(actor, ally, DamageKind::Direct, loss);
+                    if self.units[ally].hp == 0 {
+                        self.confirm_defeat(actor, ally);
+                    }
+                    if self.units[ally].hp > 0 {
+                        if sp_hit_milli > 0 {
+                            self.gain_energy(actor, ally, sp_hit_milli);
+                        }
+                        self.units[ally].pollux_thirst_blood = true;
+                        if in_slumber {
+                            if slumber_delay_bp > 0 {
+                                self.delay_action(actor, ally, slumber_delay_bp);
+                            }
+                            if self.roll_status(actor, ally, entangle_chance_bp, true) {
+                                self.apply_enemy_entanglement(actor, ally, slumber_delay_bp, 1_000);
+                            }
+                        }
+                    }
+                }
+                self.finish_enemy_action();
+                self.resolve_follow_ups();
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::PolluxArmBasic {
+                multiplier_bp,
+                sp_hit_milli,
+            } => {
+                if let Some(target) = self.select_official_enemy_target(actor) {
+                    self.resolve_official_enemy_single_hit(
+                        actor,
+                        target,
+                        Element::Quantum,
+                        multiplier_bp,
+                        sp_hit_milli,
+                        None,
+                    );
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::PolluxArmEmpoweredBlast {
+                main_multiplier_bp,
+                adjacent_multiplier_bp,
+                decay_max_hp_bp,
+                hp_threshold_bp,
+                sp_hit_milli,
+            } => {
+                if let Some(primary) = self.select_official_enemy_target(actor) {
+                    let blast = self.blast_enemy_targets(
+                        primary,
+                        main_multiplier_bp,
+                        adjacent_multiplier_bp,
+                        sp_hit_milli,
+                        sp_hit_milli,
+                    );
+                    let mut normal_targets = Vec::new();
+                    let mut decay_targets = Vec::new();
+                    for (unit, mult, sp) in blast {
+                        let max_hp = self.effective_max_hp(unit).max(1);
+                        if self.units[unit].hp > percentage_of(max_hp, hp_threshold_bp) {
+                            decay_targets.push((unit, sp));
+                        } else {
+                            normal_targets.push((unit, mult, sp));
+                        }
+                    }
+                    if let Some(&(first, _, _)) = normal_targets.first() {
+                        self.resolve_official_enemy_multi_hit(
+                            actor,
+                            first,
+                            &normal_targets,
+                            Element::Quantum,
+                            None,
+                        );
+                    }
+                    if !decay_targets.is_empty() {
+                        if normal_targets.is_empty() {
+                            self.notify_active_ability(actor);
+                        }
+                        for (unit, sp) in decay_targets {
+                            self.deal_pollux_decay_damage(actor, unit, decay_max_hp_bp, false);
+                            if self.units[unit].hp > 0 && sp > 0 {
+                                self.gain_energy(actor, unit, sp);
+                            }
+                            self.units[unit].pollux_thirst_blood = true;
+                        }
+                        if normal_targets.is_empty() {
+                            self.finish_enemy_action();
+                            self.resolve_follow_ups();
+                        }
+                    }
+                }
+                EnemyTurnFlow::Continue
+            }
         };
+        if nikador_should_clear_glory {
+            let war_armor_dr = match kit.passive {
+                EnemyPassiveKind::NikadorBoss { dr_bp, .. } => dr_bp,
+                _ => 0,
+            };
+            let state = &mut self.units[actor].enemy_state;
+            let had_titan = state.nikador_titan_body_layers > 0;
+            state.nikador_titan_body_layers = 0;
+            state.nikador_glory_clear_pending = false;
+            state.nikador_titan_imprison_this_action = false;
+            state.enhanced_damage_bonus_bp = 0;
+            state.damage_reduction_bp = if state.war_armor_layers > 0 {
+                war_armor_dr
+            } else {
+                0
+            };
+            if had_titan {
+                self.emit(
+                    EventKind::StatusExpired(StatusKind::EnemyEnhanced),
+                    Some(actor),
+                    Some(actor),
+                );
+            }
+            self.clear_all_nikador_glory();
+        }
         if std::mem::take(&mut self.units[actor].enemy_state.death_end_turn_after_action) {
             return EnemyTurnFlow::EndTurn;
         }
@@ -9111,6 +9587,26 @@ impl Battle<'_> {
                 if max_layers > 0 && state.war_armor_layers < max_layers {
                     state.war_armor_layers = max_layers;
                     state.damage_reduction_bp = dr_bp;
+                    state.war_armor_broken_this_attack = false;
+                    self.emit(
+                        EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                        Some(actor),
+                        Some(actor),
+                    );
+                }
+            }
+            EnemyPassiveKind::NikadorBoss {
+                dr_bp, titan_dr_bp, ..
+            } => {
+                let state = &mut self.units[actor].enemy_state;
+                let max_layers = state.effective_war_armor_max();
+                if max_layers > 0 && state.war_armor_layers < max_layers {
+                    state.war_armor_layers = max_layers;
+                    state.damage_reduction_bp = if state.nikador_titan_body_layers > 0 {
+                        titan_dr_bp.max(dr_bp)
+                    } else {
+                        dr_bp
+                    };
                     state.war_armor_broken_this_attack = false;
                     self.emit(
                         EventKind::StatusApplied(StatusKind::EnemyEnhanced),
@@ -11666,6 +12162,137 @@ impl Battle<'_> {
                         }
                     }
                 }
+                EnemyPassiveKind::NikadorBoss {
+                    dr_bp,
+                    break_damage_max_hp_bp,
+                    break_delay_bp,
+                    break_energy_ratio_bp,
+                    post_break_damage_max_hp_bp,
+                    titan_break_delay_bp,
+                    titan_break_energy_bp,
+                    titan_break_self_dmg_bp,
+                    ..
+                } => {
+                    // 1) War Armor (战甲)
+                    self.units[enemy].enemy_state.war_armor_broken_this_attack = false;
+                    if self.units[enemy].enemy_state.war_armor_layers > 0 {
+                        self.units[enemy].enemy_state.war_armor_layers -= 1;
+                        if self.units[enemy].enemy_state.war_armor_layers == 0 {
+                            if self.units[enemy].enemy_state.nikador_titan_body_layers == 0 {
+                                self.units[enemy].enemy_state.damage_reduction_bp = 0;
+                            }
+                            self.units[enemy].enemy_state.war_armor_broken_this_attack = true;
+                            self.emit(
+                                EventKind::StatusExpired(StatusKind::EnemyEnhanced),
+                                Some(attacker),
+                                Some(enemy),
+                            );
+                            if break_energy_ratio_bp > 0 {
+                                let energy_recipient =
+                                    self.memosprite_owner(attacker).unwrap_or(attacker);
+                                if self.units[energy_recipient].hp > 0 {
+                                    let max_energy =
+                                        self.plan.units[energy_recipient].kit.max_energy_milli();
+                                    let gain = percentage_of(max_energy, break_energy_ratio_bp);
+                                    if gain > 0 {
+                                        self.gain_energy(enemy, energy_recipient, gain);
+                                    }
+                                }
+                            }
+                            if break_delay_bp > 0 && self.units[enemy].hp > 0 {
+                                self.delay_action(attacker, enemy, break_delay_bp);
+                            }
+                            if break_damage_max_hp_bp > 0 && self.units[enemy].hp > 0 {
+                                let dmg = percentage_of(
+                                    self.effective_max_hp(enemy),
+                                    break_damage_max_hp_bp,
+                                );
+                                if dmg > 0 {
+                                    self.true_damage(
+                                        attacker,
+                                        enemy,
+                                        Action::Basic,
+                                        dmg,
+                                        Vec::new(),
+                                    );
+                                }
+                            }
+                        }
+                    } else if post_break_damage_max_hp_bp > 0 && self.units[enemy].hp > 0 {
+                        let dmg = percentage_of(
+                            self.effective_max_hp(enemy),
+                            post_break_damage_max_hp_bp,
+                        );
+                        if dmg > 0 {
+                            self.true_damage(attacker, enemy, Action::Basic, dmg, Vec::new());
+                        }
+                    }
+                    // 2) Titan Body (泰坦神躯): reduced by attacker's Glory stacks
+                    let glory_owner = self.memosprite_owner(attacker).unwrap_or(attacker);
+                    let glory = self.units[glory_owner].nikador_glory_stacks;
+                    if glory > 0
+                        && self.units[enemy].hp > 0
+                        && self.units[enemy].enemy_state.nikador_titan_body_layers > 0
+                    {
+                        let remaining = self.units[enemy]
+                            .enemy_state
+                            .nikador_titan_body_layers
+                            .saturating_sub(glory);
+                        self.units[enemy].enemy_state.nikador_titan_body_layers = remaining;
+                        if remaining == 0 {
+                            self.units[enemy].enemy_state.damage_reduction_bp =
+                                if self.units[enemy].enemy_state.war_armor_layers > 0 {
+                                    dr_bp
+                                } else {
+                                    0
+                                };
+                            self.emit(
+                                EventKind::StatusExpired(StatusKind::EnemyEnhanced),
+                                Some(attacker),
+                                Some(enemy),
+                            );
+                            if titan_break_delay_bp > 0 && self.units[enemy].hp > 0 {
+                                self.delay_action(attacker, enemy, titan_break_delay_bp);
+                            }
+                            if titan_break_energy_bp > 0 {
+                                let allies: Vec<_> = self
+                                    .party_units()
+                                    .filter(|&unit| self.units[unit].hp > 0)
+                                    .collect();
+                                for ally in allies {
+                                    let max_energy = self.plan.units[ally].kit.max_energy_milli();
+                                    let gain = percentage_of(max_energy, titan_break_energy_bp);
+                                    if gain > 0 {
+                                        self.gain_energy(enemy, ally, gain);
+                                    }
+                                }
+                            }
+                            if titan_break_self_dmg_bp > 0 && self.units[enemy].hp > 0 {
+                                let dmg = percentage_of(
+                                    self.effective_max_hp(enemy),
+                                    titan_break_self_dmg_bp,
+                                );
+                                if dmg > 0 {
+                                    self.true_damage(
+                                        attacker,
+                                        enemy,
+                                        Action::Basic,
+                                        dmg,
+                                        Vec::new(),
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+                EnemyPassiveKind::PolluxBoss { .. } => {
+                    self.on_pollux_fragrance_hit(enemy, attacker);
+                }
+                EnemyPassiveKind::PolluxArmSharedHp { .. } => {
+                    if let Some(boss) = self.units[enemy].enemy_state.summon_owner {
+                        self.on_pollux_fragrance_hit(boss, attacker);
+                    }
+                }
                 EnemyPassiveKind::DecayingShadowVeil { .. } => {
                     let state = &mut self.units[enemy].enemy_state;
                     if state.aux_counter > 0 {
@@ -13549,7 +14176,11 @@ impl Battle<'_> {
             }
             let has_war_armor_passive = matches!(
                 &self.plan.units[enemy].kit,
-                Kit::OfficialEnemy(kit) if matches!(kit.passive, EnemyPassiveKind::WarArmor { .. })
+                Kit::OfficialEnemy(kit)
+                    if matches!(
+                        kit.passive,
+                        EnemyPassiveKind::WarArmor { .. } | EnemyPassiveKind::NikadorBoss { .. }
+                    )
             );
             if !has_war_armor_passive {
                 continue;
@@ -15396,6 +16027,42 @@ impl Battle<'_> {
         }
         let upgraded_reverberation = self.trigger_reverberation_on_hit(actor, target);
         self.wake_alien_dream(target);
+        if self.units[actor]
+            .enemy_state
+            .nikador_titan_imprison_this_action
+        {
+            let delay_bp = match &self.plan.units[actor].kit {
+                Kit::OfficialEnemy(kit) => match kit.passive {
+                    EnemyPassiveKind::NikadorBoss {
+                        titan_break_delay_bp,
+                        ..
+                    } => titan_break_delay_bp,
+                    _ => 3_000,
+                },
+                _ => 3_000,
+            };
+            self.apply_enemy_on_hit_effect(
+                actor,
+                target,
+                EnemyOnHit::Imprisonment {
+                    base_chance_bp: 10_000,
+                    delay_bp,
+                    slow_bp: 1_000,
+                },
+                upgraded_reverberation,
+            );
+        }
+        if matches!(
+            &self.plan.units[actor].kit,
+            Kit::OfficialEnemy(kit)
+                if matches!(
+                    kit.passive,
+                    EnemyPassiveKind::PolluxBoss { .. } | EnemyPassiveKind::PolluxArmSharedHp { .. }
+                )
+        ) && self.is_party_unit(target)
+        {
+            self.units[target].pollux_thirst_blood = true;
+        }
         let Some(effect) = on_hit else {
             return;
         };
@@ -18367,6 +19034,13 @@ impl Battle<'_> {
                 remaining_bp = remaining_bp * 10_000_u32.saturating_sub(dr_bp) / 10_000;
             }
         }
+        // 4014030 玻吕刻斯 【沉沦于长眠】: target enemies take 50% less DMG from slumbering allies.
+        if self.enemies().contains(&target) {
+            let actual_actor = self.memosprite_owner(actor).unwrap_or(actor);
+            if self.units[actual_actor].pollux_slumber_active {
+                remaining_bp = remaining_bp * 5_000 / 10_000;
+            }
+        }
         if let Some(claymore) = self.units[target].deadlock_owner
             && actor != claymore
             && self.units[claymore].hp > 0
@@ -18426,7 +19100,11 @@ impl Battle<'_> {
         if matches!(
             &self.plan.units[target].kit,
             Kit::OfficialEnemy(kit)
-                if matches!(kit.passive, EnemyPassiveKind::SundayEchoSharedHp { .. })
+                if matches!(
+                    kit.passive,
+                    EnemyPassiveKind::SundayEchoSharedHp { .. }
+                        | EnemyPassiveKind::PolluxArmSharedHp { .. }
+                )
         ) && let Some(owner) = self.units[target].enemy_state.summon_owner
             && owner != target
             && self.units[owner].hp > 0
@@ -18566,6 +19244,9 @@ impl Battle<'_> {
         );
         self.record_aha_damage(actor, target, kind, amount);
         self.notify_ally_damage(actor, target, kind, hp_loss);
+        if self.is_party_unit(target) && hp_loss > 0 {
+            self.on_pollux_ally_hp_loss(hp_loss);
+        }
         self.accrue_elation_debt(actor, target, hp_loss);
         if shield_absorbed > 0 {
             self.deplete_shields(target, remaining_after_team);
@@ -19074,6 +19755,40 @@ impl Battle<'_> {
                 state.temp_damage_stacks = 0;
                 state.temp_damage_per_stack_bp = 0;
                 state.temp_damage_expires_after_turn = 0;
+            }
+            EnemyPassiveKind::NikadorBoss { dr_bp, .. } if new_phase >= 2 => {
+                let state = &mut self.units[target].enemy_state;
+                let max_layers = state.effective_war_armor_max();
+                state.war_armor_layers = max_layers;
+                state.damage_reduction_bp = dr_bp;
+                state.war_armor_broken_this_attack = false;
+                state.nikador_titan_body_layers = 0;
+                state.nikador_glory_clear_pending = false;
+                state.nikador_titan_imprison_this_action = false;
+                state.enhanced_damage_bonus_bp = 0;
+                self.clear_all_nikador_glory();
+            }
+            EnemyPassiveKind::PolluxBoss { init_dr_bp, .. } if new_phase >= 2 => {
+                let state = &mut self.units[target].enemy_state;
+                state.ai_flag = 0;
+                state.pollux_blood_pool_bp = 0;
+                state.pollux_fragrance_active = false;
+                state.pollux_delay_immune = false;
+                state.toughness_locked = false;
+                state.speed_ratio_bonus_bp = 0;
+                state.damage_reduction_bp = init_dr_bp;
+                state.pollux_part_strong_turns = 0;
+                let arms: Vec<_> = self
+                    .enemies()
+                    .filter(|&unit| {
+                        self.units[unit].hp > 0
+                            && self.units[unit].enemy_state.summon_owner == Some(target)
+                    })
+                    .collect();
+                for arm in arms {
+                    self.units[arm].enemy_state.damage_reduction_bp = init_dr_bp;
+                    self.units[arm].enemy_state.pollux_arm_empowered_turns = 0;
+                }
             }
             _ => {}
         }
@@ -19637,6 +20352,270 @@ impl Battle<'_> {
         }
     }
 
+    pub(super) fn on_nikador_ally_action(&mut self, actor: usize, action: Action) {
+        if !matches!(action, Action::Skill | Action::Ultimate) {
+            return;
+        }
+        let owner = self.memosprite_owner(actor).unwrap_or(actor);
+        if self.units[owner].nikador_glory_stacks == 0 {
+            return;
+        }
+        let max_stacks = self
+            .enemies()
+            .filter_map(|unit| {
+                if self.units[unit].hp == 0 {
+                    return None;
+                }
+                match &self.plan.units[unit].kit {
+                    Kit::OfficialEnemy(kit) => match kit.passive {
+                        EnemyPassiveKind::NikadorBoss {
+                            glory_max_stacks, ..
+                        } => Some(glory_max_stacks),
+                        _ => None,
+                    },
+                    _ => None,
+                }
+            })
+            .max()
+            .unwrap_or(0);
+        if max_stacks > 0 && self.units[owner].nikador_glory_stacks < max_stacks {
+            self.units[owner].nikador_glory_stacks += 1;
+        }
+    }
+
+    fn clear_all_nikador_glory(&mut self) {
+        for ally in self.party_units().collect::<Vec<_>>() {
+            self.units[ally].nikador_glory_stacks = 0;
+        }
+    }
+
+    pub(super) fn init_pollux_wave(&mut self, boss: usize) {
+        self.summon_specific_enemy(boss, "4012070", None);
+        self.summon_specific_enemy(boss, "4012071", None);
+    }
+
+    fn on_pollux_ally_hp_loss(&mut self, hp_loss: u32) {
+        if hp_loss == 0 {
+            return;
+        }
+        let team_max_hp: u64 = self
+            .party_units()
+            .map(|unit| u64::from(self.effective_max_hp(unit)))
+            .sum();
+        if team_max_hp == 0 {
+            return;
+        }
+        let polluxes: Vec<(usize, u32)> = self
+            .enemies()
+            .filter_map(|unit| {
+                if self.units[unit].hp == 0 || self.units[unit].enemy_state.pollux_fragrance_active
+                {
+                    return None;
+                }
+                match &self.plan.units[unit].kit {
+                    Kit::OfficialEnemy(kit) => match kit.passive {
+                        EnemyPassiveKind::PolluxBoss {
+                            pool_fill_team_hp_bp,
+                            ..
+                        } => Some((unit, pool_fill_team_hp_bp)),
+                        _ => None,
+                    },
+                    _ => None,
+                }
+            })
+            .collect();
+        for (boss, fill_bp) in polluxes {
+            let threshold_hp = (team_max_hp.saturating_mul(u64::from(fill_bp)) / 10_000).max(1);
+            let gain_bp = u32::try_from(
+                u64::from(hp_loss)
+                    .saturating_mul(10_000)
+                    .div_ceil(threshold_hp),
+            )
+            .unwrap_or(10_000);
+            let prev = self.units[boss].enemy_state.pollux_blood_pool_bp;
+            let next = prev.saturating_add(gain_bp).min(10_000);
+            self.units[boss].enemy_state.pollux_blood_pool_bp = next;
+            if prev < 10_000 && next >= 10_000 {
+                self.units[boss].enemy_state.ai_flag = 100;
+                self.advance(boss, 10_000);
+            }
+        }
+    }
+
+    fn on_pollux_fragrance_hit(&mut self, boss: usize, attacker: usize) {
+        if self.units[boss].hp == 0 || !self.units[boss].enemy_state.pollux_fragrance_active {
+            return;
+        }
+        let hits_to_end = match &self.plan.units[boss].kit {
+            Kit::OfficialEnemy(kit) => match kit.passive {
+                EnemyPassiveKind::PolluxBoss {
+                    fragrance_hits_to_end,
+                    ..
+                } => u32::from(fragrance_hits_to_end.max(1)),
+                _ => return,
+            },
+            _ => return,
+        };
+        let step_bp = (10_000 / hits_to_end).max(1);
+        let remaining = self.units[boss]
+            .enemy_state
+            .pollux_blood_pool_bp
+            .saturating_sub(step_bp);
+        self.units[boss].enemy_state.pollux_blood_pool_bp = remaining;
+        // Each attack during 【死亡的芬芳】 restores 10% Max HP to all living allies.
+        let allies: Vec<_> = self
+            .party_units()
+            .filter(|&unit| self.units[unit].hp > 0)
+            .collect();
+        for ally in allies {
+            let heal = percentage_of(self.effective_max_hp(ally), 1_000);
+            if heal > 0 {
+                self.heal_unit(boss, ally, heal);
+            }
+        }
+        if remaining == 0 {
+            self.exit_pollux_fragrance(boss, attacker);
+        }
+    }
+
+    fn exit_pollux_fragrance(&mut self, boss: usize, source: usize) {
+        let (init_dr_bp, exit_heal_bp, exit_self_dmg_bp) = match &self.plan.units[boss].kit {
+            Kit::OfficialEnemy(kit) => match kit.passive {
+                EnemyPassiveKind::PolluxBoss {
+                    init_dr_bp,
+                    exit_heal_bp,
+                    exit_self_dmg_bp,
+                    ..
+                } => (init_dr_bp, exit_heal_bp, exit_self_dmg_bp),
+                _ => return,
+            },
+            _ => return,
+        };
+        {
+            let state = &mut self.units[boss].enemy_state;
+            state.pollux_fragrance_active = false;
+            state.pollux_blood_pool_bp = 0;
+            state.damage_reduction_bp = init_dr_bp;
+            state.speed_ratio_bonus_bp = 0;
+            state.toughness_locked = false;
+            state.pollux_delay_immune = false;
+            state.ai_flag = 0;
+        }
+        self.emit(
+            EventKind::StatusExpired(StatusKind::EnemyEnhanced),
+            Some(source),
+            Some(boss),
+        );
+        let arms: Vec<_> = self
+            .enemies()
+            .filter(|&unit| {
+                self.units[unit].hp > 0 && self.units[unit].enemy_state.summon_owner == Some(boss)
+            })
+            .collect();
+        for arm in arms {
+            self.units[arm].enemy_state.damage_reduction_bp = init_dr_bp;
+        }
+        let allies: Vec<_> = self
+            .party_units()
+            .filter(|&unit| self.units[unit].hp > 0)
+            .collect();
+        for ally in allies {
+            let heal = percentage_of(self.effective_max_hp(ally), exit_heal_bp);
+            if heal > 0 {
+                self.heal_unit(boss, ally, heal);
+            }
+        }
+        if exit_self_dmg_bp > 0 && self.units[boss].hp > 0 {
+            let dmg = percentage_of(self.effective_max_hp(boss), exit_self_dmg_bp);
+            if dmg > 0 {
+                self.true_damage(source, boss, Action::Basic, dmg, Vec::new());
+            }
+        }
+    }
+
+    pub(super) fn tick_pollux_thirst_blood(&mut self, actor: usize) {
+        if !self.is_party_unit(actor)
+            || !self.units[actor].pollux_thirst_blood
+            || self.units[actor].hp <= 1
+        {
+            return;
+        }
+        let pollux = self.enemies().find_map(|unit| {
+            if self.units[unit].hp == 0 {
+                return None;
+            }
+            match &self.plan.units[unit].kit {
+                Kit::OfficialEnemy(kit) => match kit.passive {
+                    EnemyPassiveKind::PolluxBoss { thirst_dot_bp, .. } => {
+                        Some((unit, thirst_dot_bp))
+                    }
+                    _ => None,
+                },
+                _ => None,
+            }
+        });
+        let Some((boss, thirst_dot_bp)) = pollux else {
+            return;
+        };
+        let cur_hp = self.units[actor].hp;
+        let max_hp = self.effective_max_hp(actor).max(1);
+        // Non-lethal DoT scaling with current HP%: max_hp * thirst_dot_bp * (cur_hp / max_hp) = cur_hp * thirst_dot_bp.
+        let raw = percentage_of(cur_hp, thirst_dot_bp).max(1);
+        let loss = raw.min(cur_hp.saturating_sub(1));
+        if loss > 0 {
+            let _ = max_hp;
+            self.units[actor].hp = cur_hp - loss;
+            self.emit(
+                EventKind::Damage {
+                    kind: DamageKind::DamageOverTime,
+                    amount: loss,
+                    hp_loss: loss,
+                    absorbed: 0,
+                    critical: false,
+                },
+                Some(boss),
+                Some(actor),
+            );
+            self.notify_ally_damage(boss, actor, DamageKind::DamageOverTime, loss);
+            self.on_pollux_ally_hp_loss(loss);
+        }
+    }
+
+    fn deal_pollux_decay_damage(
+        &mut self,
+        actor: usize,
+        target: usize,
+        max_hp_ratio_bp: u32,
+        non_lethal: bool,
+    ) {
+        if self.units[target].hp == 0 {
+            return;
+        }
+        let raw = percentage_of(self.effective_max_hp(target), max_hp_ratio_bp).max(1);
+        let cur_hp = self.units[target].hp;
+        let min_hp = if non_lethal { 1 } else { 0 };
+        let loss = raw.min(cur_hp.saturating_sub(min_hp));
+        self.units[target].hp = cur_hp - loss;
+        self.emit(
+            EventKind::Damage {
+                kind: DamageKind::Direct,
+                amount: raw,
+                hp_loss: loss,
+                absorbed: 0,
+                critical: false,
+            },
+            Some(actor),
+            Some(target),
+        );
+        self.notify_ally_damage(actor, target, DamageKind::Direct, loss);
+        if self.is_party_unit(target) && loss > 0 {
+            self.on_pollux_ally_hp_loss(loss);
+        }
+        if self.units[target].hp == 0 {
+            self.confirm_defeat(actor, target);
+        }
+    }
+
     fn count_living_sam_stings(&self, boss: usize) -> u8 {
         let count = self
             .enemies()
@@ -19971,6 +20950,28 @@ impl Battle<'_> {
                     self.confirm_defeat(actor, tomb);
                 }
             }
+            if self.is_official_enemy_id(target, "4014010") {
+                self.clear_all_nikador_glory();
+            }
+            if self.is_official_enemy_id(target, "4014030") {
+                let arms: Vec<_> = self
+                    .enemies()
+                    .filter(|&unit| {
+                        self.units[unit].hp > 0
+                            && self.units[unit].enemy_state.summon_owner == Some(target)
+                            && (self.is_official_enemy_id(unit, "4012070")
+                                || self.is_official_enemy_id(unit, "4012071"))
+                    })
+                    .collect();
+                for arm in arms {
+                    self.units[arm].enemy_state.summon_owner = None;
+                    self.confirm_defeat(actor, arm);
+                }
+                for ally in self.party_units().collect::<Vec<_>>() {
+                    self.units[ally].pollux_thirst_blood = false;
+                    self.units[ally].pollux_slumber_active = false;
+                }
+            }
             if self.is_official_enemy_id(target, "1012040")
                 && let Some(owner) = self.units[target].enemy_state.summon_owner
                 && self.units[owner].hp > 0
@@ -20194,7 +21195,8 @@ impl Battle<'_> {
 
     pub(super) fn delay_action(&mut self, source: usize, target: usize, delay_bp: u16) {
         if self.enemies().contains(&target)
-            && self.units[target].enemy_state.sunday_time_pause_active
+            && (self.units[target].enemy_state.sunday_time_pause_active
+                || self.units[target].enemy_state.pollux_delay_immune)
             && self.is_party_unit(source)
         {
             return;
@@ -20372,10 +21374,12 @@ impl Battle<'_> {
         let bonus_bp = self.mechanics(target).map_or(0, |mechanics| {
             mechanics.energy_regeneration_bonus_bp(self, target)
         });
+        let glory_err_bp = u32::from(self.units[target].nikador_glory_stacks) * 2_000;
         let ratio = self.plan.units[target]
             .stats
             .energy_regeneration_bp
-            .saturating_add(bonus_bp);
+            .saturating_add(bonus_bp)
+            .saturating_add(glory_err_bp);
         saturating_stat(u64::from(amount_milli) * u64::from(ratio) / 10_000)
     }
 

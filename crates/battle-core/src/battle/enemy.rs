@@ -211,6 +211,14 @@ pub(super) struct EnemyRuntimeState {
     pub death_tomb_attack_index_hit: u32,
     pub sam_molten_energy: u8,
     pub sam_exit_vuln_bp: u32,
+    pub nikador_titan_body_layers: u8,
+    pub nikador_glory_clear_pending: bool,
+    pub nikador_titan_imprison_this_action: bool,
+    pub pollux_blood_pool_bp: u32,
+    pub pollux_fragrance_active: bool,
+    pub pollux_delay_immune: bool,
+    pub pollux_part_strong_turns: u8,
+    pub pollux_arm_empowered_turns: u8,
 }
 
 impl EnemyRuntimeState {
@@ -785,6 +793,34 @@ pub(super) enum EnemyPassiveKind {
         burning_sp_bonus_fire_bp: u32,
         burning_sp_hp_cost_atk_bp: u32,
         heal_reduction_bp: u32,
+    },
+    NikadorBoss {
+        max_layers: u8,
+        dr_bp: u32,
+        break_damage_max_hp_bp: u32,
+        break_delay_bp: u16,
+        break_energy_ratio_bp: u32,
+        post_break_damage_max_hp_bp: u32,
+        titan_dr_bp: u32,
+        glory_max_stacks: u8,
+        titan_next_dmg_bp: u32,
+        titan_break_delay_bp: u16,
+        titan_break_energy_bp: u32,
+        titan_break_self_dmg_bp: u32,
+    },
+    PolluxBoss {
+        init_dr_bp: u32,
+        fragrance_speed_bp: u32,
+        pool_fill_team_hp_bp: u32,
+        fragrance_hits_to_end: u8,
+        exit_heal_bp: u32,
+        exit_self_dmg_bp: u32,
+        thirst_dot_bp: u32,
+        slumber_dr_bp: u32,
+        slumber_heal_threshold_bp: u32,
+    },
+    PolluxArmSharedHp {
+        init_dr_bp: u32,
     },
 }
 
@@ -1981,6 +2017,59 @@ pub(super) enum EnemySkillAction {
         burn_turns: u32,
         burn_chance_bp: u32,
     },
+    NikadorCalamity {
+        element: Element,
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+        titan_layers: u8,
+    },
+    NikadorSplitJudgment {
+        element: Element,
+        total_multiplier_bp: u32,
+        sp_hit_milli: u32,
+    },
+    PolluxDecaySingle {
+        multiplier_bp: u32,
+        decay_max_hp_bp: u32,
+        hp_threshold_bp: u32,
+        sp_hit_milli: u32,
+    },
+    PolluxDecaySplitAoe {
+        total_multiplier_bp: u32,
+        decay_max_hp_bp: u32,
+        hp_threshold_bp: u32,
+        sp_hit_milli: u32,
+    },
+    PolluxDecayRandomThree {
+        decay_max_hp_bp: u32,
+        sp_hit_milli: u32,
+    },
+    PolluxEmpowerArms {
+        advance_bp: u16,
+        turns: u8,
+    },
+    PolluxEnterFragrance {
+        leave_hp_ratio_bp: u32,
+        sp_hit_milli: u32,
+    },
+    PolluxDeathDesiresMore {
+        base_decay_bp: u32,
+        slumber_bonus_decay_bp: u32,
+        slumber_delay_bp: u16,
+        entangle_chance_bp: u32,
+        sp_hit_milli: u32,
+    },
+    PolluxArmBasic {
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+    },
+    PolluxArmEmpoweredBlast {
+        main_multiplier_bp: u32,
+        adjacent_multiplier_bp: u32,
+        decay_max_hp_bp: u32,
+        hp_threshold_bp: u32,
+        sp_hit_milli: u32,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -2070,6 +2159,9 @@ pub(super) enum EliteAiKind {
     DeathMemeBoss,
     DeathTomb,
     SamBoss,
+    NikadorBoss,
+    PolluxBoss,
+    PolluxArm,
 }
 
 #[derive(Clone, Debug)]
@@ -2145,7 +2237,7 @@ impl OfficialEnemyKit {
             1
         };
         let initial_flag = match self.selector {
-            EnemyActionSelector::Elite(EliteAiKind::MrDomescreen) => 0,
+            EnemyActionSelector::Elite(EliteAiKind::MrDomescreen | EliteAiKind::PolluxBoss) => 0,
             EnemyActionSelector::Elite(EliteAiKind::WoodenLupus | EliteAiKind::Bronya) => 2,
             _ => 1,
         };
@@ -2178,11 +2270,15 @@ impl OfficialEnemyKit {
                     damage_reduction_bp,
                     ..
                 } => (true, damage_bonus_bp, damage_reduction_bp),
-                EnemyPassiveKind::WarArmor { dr_bp, .. } => (false, 0, dr_bp),
+                EnemyPassiveKind::WarArmor { dr_bp, .. }
+                | EnemyPassiveKind::NikadorBoss { dr_bp, .. } => (false, 0, dr_bp),
+                EnemyPassiveKind::PolluxBoss { init_dr_bp, .. }
+                | EnemyPassiveKind::PolluxArmSharedHp { init_dr_bp } => (false, 0, init_dr_bp),
                 _ => (false, 0, 0),
             };
         let (war_armor_layers, war_armor_base_max) = match self.passive {
-            EnemyPassiveKind::WarArmor { max_layers, .. } => (max_layers, max_layers),
+            EnemyPassiveKind::WarArmor { max_layers, .. }
+            | EnemyPassiveKind::NikadorBoss { max_layers, .. } => (max_layers, max_layers),
             _ => (0, 0),
         };
         let incoming_direct_reduction_bp = match self.passive {
@@ -2358,6 +2454,14 @@ impl OfficialEnemyKit {
             death_tomb_attack_index_hit: 0,
             sam_molten_energy: 0,
             sam_exit_vuln_bp: 0,
+            nikador_titan_body_layers: 0,
+            nikador_glory_clear_pending: false,
+            nikador_titan_imprison_this_action: false,
+            pollux_blood_pool_bp: 0,
+            pollux_fragrance_active: false,
+            pollux_delay_immune: false,
+            pollux_part_strong_turns: 0,
+            pollux_arm_empowered_turns: 0,
         }
     }
 
@@ -4953,6 +5057,146 @@ fn select_elite_skill(
                 }
             }
         }
+        // 4014010 蛮神，疯王，纷争的化身 (Monster_W4_Nikadory_00_AI):
+        // 2-phase Boss, 2 actions/turn. Initial AIFlag = 1.
+        // Phase 1: 1->Skill01(0)->2->Skill03(4)->3->Skill04(6)->4->Skill05(8)->5->Skill02(2)->2
+        // Phase 2: 1->Skill12(3)->2->Skill13(5)->3->Skill14(7)->4->(OneMore? Skill12(3) keep 4 : Skill05(8)->5)->5->Skill06(9)->6->Skill11(1)->1
+        EliteAiKind::NikadorBoss => {
+            if state.boss_phase <= 1 {
+                match state.ai_flag {
+                    1 => {
+                        state.ai_flag = 2;
+                        Some(0) // Skill01 曾为苍穹的雷枪
+                    }
+                    2 => {
+                        state.ai_flag = 3;
+                        Some(4) // Skill03 那战火漫无边际
+                    }
+                    3 => {
+                        state.ai_flag = 4;
+                        Some(6) // Skill04 那矛尖刺入天帷
+                    }
+                    4 => {
+                        state.ai_flag = 5;
+                        Some(8) // Skill05 不磨不灭的灾厄
+                    }
+                    _ => {
+                        state.ai_flag = 2;
+                        Some(2) // Skill02 劈断冥河的湍流
+                    }
+                }
+            } else {
+                match state.ai_flag {
+                    1 => {
+                        state.ai_flag = 2;
+                        Some(3) // Skill12 将生者掀入死水
+                    }
+                    2 => {
+                        state.ai_flag = 3;
+                        Some(5) // Skill13 点燃高山的坟堆
+                    }
+                    3 => {
+                        state.ai_flag = 4;
+                        Some(7) // Skill14 令昼与夜都焚毁
+                    }
+                    4 => {
+                        if ctx.has_more_actions {
+                            state.ai_flag = 4;
+                            Some(3) // Skill12 (wait for 2nd action to cast Skill05)
+                        } else {
+                            state.ai_flag = 5;
+                            Some(8) // Skill05 不磨不灭的灾厄
+                        }
+                    }
+                    5 => {
+                        state.ai_flag = 6;
+                        Some(9) // Skill06 千邦荡平，万军成灰
+                    }
+                    _ => {
+                        state.ai_flag = 1;
+                        Some(1) // Skill11 撕裂大地的脊髓
+                    }
+                }
+            }
+        }
+        // 4014030 冥魂渡者，死龙残躯，玻吕刻斯 (Monster_W4_Pollux_00_AI):
+        // 2-phase Boss, 1 action/turn. Initial AIFlag = 0.
+        // Phase 1: 100->Skill05(4)->255(-1); 0->Skill01(0)->1->Skill03(2)->2->Skill02(1)
+        //          ->3->(no PartStrong && pool>10% && living arm ? Skill04(3) : Skill01(0))->4->Skill03(2)->5->Skill02(1)->0
+        // Phase 2: 100->Skill05(4)->7; 7->(pool>0 ? Skill06(5)->255(-1) : Skill02(1)->0);
+        //          0->(no PartStrong && pool>10% && living arm ? Skill04(3) : Skill01(0))->1->Skill03(2)->2->Skill02(1)
+        //          ->3->(no PartStrong && pool>10% && living arm ? Skill04(3) : Skill01(0))->4->Skill03(2)->5->Skill02(1)->0
+        EliteAiKind::PolluxBoss => {
+            let can_empower_arms = state.pollux_part_strong_turns == 0
+                && state.pollux_blood_pool_bp > 1_000
+                && ctx.living_own_summons > 0;
+            if state.ai_flag == 100 {
+                if state.boss_phase <= 1 {
+                    state.ai_flag = 255;
+                } else {
+                    state.ai_flag = 7;
+                }
+                return Some(4); // Skill05 于痛苦的芬芳中死去
+            }
+            if state.boss_phase >= 2 && state.ai_flag == 7 {
+                if state.pollux_blood_pool_bp > 0 {
+                    state.ai_flag = 255;
+                    return Some(5); // Skill06 死亡想要更多的死亡
+                } else {
+                    state.ai_flag = 0;
+                    return Some(1); // Skill02 长眠者厚土安葬
+                }
+            }
+            if state.ai_flag == 255 {
+                state.ai_flag = 0;
+                return Some(1); // Skill02 (fallback after Fragrance cycle)
+            }
+            match state.ai_flag {
+                0 => {
+                    state.ai_flag = 1;
+                    if state.boss_phase >= 2 && can_empower_arms {
+                        Some(3) // Skill04 苦涩送来迟到的死讯
+                    } else {
+                        Some(0) // Skill01 沦殁者攫手挽留
+                    }
+                }
+                1 => {
+                    state.ai_flag = 2;
+                    Some(2) // Skill03 辞世者临别哀悼
+                }
+                2 => {
+                    state.ai_flag = 3;
+                    Some(1) // Skill02 长眠者厚土安葬
+                }
+                3 => {
+                    state.ai_flag = 4;
+                    if can_empower_arms {
+                        Some(3) // Skill04 苦涩送来迟到的死讯
+                    } else {
+                        Some(0) // Skill01 沦殁者攫手挽留
+                    }
+                }
+                4 => {
+                    state.ai_flag = 5;
+                    Some(2) // Skill03 辞世者临别哀悼
+                }
+                _ => {
+                    state.ai_flag = 0;
+                    Some(1) // Skill02 长眠者厚土安葬
+                }
+            }
+        }
+        // 4012070 / 4012071 哀悯长臂 (Pollux summons):
+        // Uses empowered Skill02 死者不应躲避 while 【迟到的死讯】 is active, else Skill01 生者不应逃离.
+        EliteAiKind::PolluxArm => {
+            if state.pollux_arm_empowered_turns > 0 {
+                state.pollux_arm_empowered_turns =
+                    state.pollux_arm_empowered_turns.saturating_sub(1);
+                Some(1) // Skill02 死者不应躲避
+            } else {
+                Some(0) // Skill01 生者不应逃离
+            }
+        }
     }
 }
 
@@ -5067,7 +5311,7 @@ fn catalog() -> Result<&'static EnemyCatalog, BattleError> {
 /// Xianzhou regular units + Batch 10 of 5 Jarilo-VI / Xianzhou Elites & IPC Performance Point team)
 /// whose AI state machines, skill multipliers, hit splits, passive hooks, and secondary effects
 /// have been verified against `ConfigAI`, `ConfigCharacter`, and `ConfigAbility`.
-const VERIFIED_OFFICIAL_ENEMIES: [&str; 127] = [
+const VERIFIED_OFFICIAL_ENEMIES: [&str; 129] = [
     "8001010", // 炎华造物
     "8001020", // 霜晶造物
     "1002040", // 银鬃近卫
@@ -5208,6 +5452,9 @@ const VERIFIED_OFFICIAL_ENEMIES: [&str; 127] = [
     // Batch 22: Penacony Dual Bosses (Something Unto Death & Sam)
     "3014020", // 忆域迷因「何物朝向死亡」
     "3024020", // 「星核猎手」萨姆
+    // Batch 25: Amphoreus Dual Bosses (Nikador & Pollux)
+    "4014010", // 蛮神，疯王，纷争的化身
+    "4014030", // 冥魂渡者，死龙残躯，玻吕刻斯
 ];
 
 pub fn supports_official_enemy(enemy_id: &str) -> bool {
@@ -6331,6 +6578,133 @@ pub(super) fn build_official_enemy_summon(
                 id: "301203002".into(),
                 action: EnemySkillAction::DeathTombIdle,
             }],
+        };
+        let stats = Stats {
+            level: enemy.level,
+            hp,
+            base_hp: hp,
+            attack,
+            base_attack: attack,
+            defense,
+            base_defense: defense,
+            base_aggro: 100,
+            base_speed_micros: speed_micros,
+            flat_speed_micros: 0,
+            resist_bp,
+            crit_rate_bp: 0,
+            crit_damage_bp: 0,
+            element_damage_bp: [0; Element::COUNT],
+            break_effect_bp: 0,
+            effect_hit_rate_bp: ehr_bp,
+            effect_resistance_bp: eres_bp,
+            energy_regeneration_bp: 0,
+        };
+        return Ok((kit, stats));
+    }
+    if enemy.enemy_id == "4012070" || enemy.enemy_id == "4012071" {
+        // 4012070 / 4012071 哀悯长臂 (Monster_W4_PolluxPart_00 / 01), summoned by 4014030 玻吕刻斯.
+        // Verified against MonsterTemplateConfig (4012070/4012071), MonsterConfig, MonsterSkillConfig:
+        // Rank=MinionLv2, HPBase=4.65 (shared HP with Pollux), AttackBase=18, DefenceBase=210,
+        // SpeedBase=144, StanceBase=90 (30 toughness), StatusResistanceBase=0.3, DebuffResist=[STAT_CTRL=50%].
+        // 4012070 Weaknesses=[Thunder, Quantum, Imaginary]; 4012071 Weaknesses=[Thunder, Wind, Quantum].
+        // Skill01 生者不应逃离 params=[1.5], spHit=5; Skill02 死者不应躲避 params=[1, 0.05, 0.5, 0.5], spHit=5.
+        let catalog = catalog()?;
+        let curves = catalog.level_curves.get(&1).ok_or_else(|| {
+            BattleError::UnsupportedData(format!(
+                "enemy {} missing hardLevelGroup 1",
+                enemy.enemy_id
+            ))
+        })?;
+        let curve = curves
+            .get(usize::from(enemy.level - 1))
+            .filter(|row| row.level == enemy.level)
+            .ok_or_else(|| {
+                BattleError::InvalidInput(format!(
+                    "enemy {} missing level curve {}",
+                    enemy.enemy_id, enemy.level
+                ))
+            })?;
+        let hp = scaled_u32(4.65 * curve.hp_ratio, "hp", &enemy.enemy_id)?.max(1);
+        let attack = scaled_u32(18.0 * curve.attack_ratio, "attack", &enemy.enemy_id)?;
+        let defense = scaled_u32(210.0 * curve.defense_ratio, "defense", &enemy.enemy_id)?;
+        let speed_micros = scaled_u64(
+            144.0 * curve.speed_ratio * 1_000_000.0,
+            "speed",
+            &enemy.enemy_id,
+        )?;
+        let toughness = u16::try_from(scaled_u32(
+            90.0 * curve.stance_ratio / 3.0,
+            "toughness",
+            &enemy.enemy_id,
+        )?)
+        .map_err(|_| {
+            BattleError::InvalidInput(format!("enemy {} toughness overflow", enemy.enemy_id))
+        })?;
+        let ehr_bp = ratio_to_bp(
+            curve.status_probability,
+            "statusProbability",
+            &enemy.enemy_id,
+        )?;
+        let eres_bp = ratio_to_bp(
+            0.3 + curve.status_resistance,
+            "statusResistance",
+            &enemy.enemy_id,
+        )?;
+        let mut weaknesses = [false; Element::COUNT];
+        let mut resist_bp = [2_000_i16; Element::COUNT];
+        weaknesses[Element::Thunder.index()] = true;
+        weaknesses[Element::Quantum.index()] = true;
+        resist_bp[Element::Thunder.index()] = 0;
+        resist_bp[Element::Quantum.index()] = 0;
+        if enemy.enemy_id == "4012070" {
+            weaknesses[Element::Imaginary.index()] = true;
+            resist_bp[Element::Imaginary.index()] = 0;
+        } else {
+            weaknesses[Element::Wind.index()] = true;
+            resist_bp[Element::Wind.index()] = 0;
+        }
+        let s1_id = if enemy.enemy_id == "4012070" {
+            "401207001"
+        } else {
+            "401207101"
+        };
+        let s2_id = if enemy.enemy_id == "4012070" {
+            "401207002"
+        } else {
+            "401207102"
+        };
+        let kit = OfficialEnemyKit {
+            enemy_id: enemy.enemy_id.clone(),
+            rank_tier: 1,
+            max_toughness: toughness,
+            weakness: weaknesses,
+            initial_delay_ratio_bp: 10_000,
+            actions_per_turn: 1,
+            starts_dormant: true,
+            prefers_team_target_lock: false,
+            summon_specs: Vec::new(),
+            passive: EnemyPassiveKind::PolluxArmSharedHp { init_dr_bp: 9_000 },
+            debuff_resist_bp: vec![("STAT_CTRL".into(), 5_000)],
+            selector: EnemyActionSelector::Elite(EliteAiKind::PolluxArm),
+            skills: vec![
+                EnemySkillPlan {
+                    id: s1_id.into(),
+                    action: EnemySkillAction::PolluxArmBasic {
+                        multiplier_bp: 15_000,
+                        sp_hit_milli: 5_000,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s2_id.into(),
+                    action: EnemySkillAction::PolluxArmEmpoweredBlast {
+                        main_multiplier_bp: 10_000,
+                        adjacent_multiplier_bp: 5_000,
+                        decay_max_hp_bp: 500,
+                        hp_threshold_bp: 5_000,
+                        sp_hit_milli: 5_000,
+                    },
+                },
+            ],
         };
         let stats = Stats {
             level: enemy.level,
@@ -12612,6 +12986,258 @@ fn build_verified_elite_kit(raw: &RawEnemy) -> Result<Option<EliteKitSpec>, Batt
                     burning_sp_bonus_fire_bp: param_bp(sp, 2)?,
                     burning_sp_hp_cost_atk_bp: param_bp(sp, 3)?,
                     heal_reduction_bp: param_bp(sp, 4)?,
+                },
+                skills,
+            }))
+        }
+        // 4014010 蛮神，疯王，纷争的化身 (Monster_W4_Nikadory_00) — 2-phase Boss, 2 actions/turn.
+        // Verified against MonsterTemplateConfig, MonsterConfig, Monster_W4_Nikadory_00_Config,
+        // Monster_W4_Nikadory_00_AI, and MonsterSkillConfig (401401001..401401012):
+        // - PassiveSkill01 城邦守护者 (401401011): params=[7, 0.1, 0.1, 0.15, 0.1, 0.01] (7 War Armor layers, 10% DR,
+        //   10% break delay, 15% Max HP break DMG, 10% break Energy, 1% Max HP post-break hit DMG).
+        // - PassiveSkill02 宁战死，毋荣归 (401401012): params=[0.3, 2, 0.1, 0.2, 0.6, 0.3] (30% Titan Body DR,
+        //   max 2 Glory stacks, +10% DMG & +20% ERR per Glory, +60% next-attack DMG + 30% Imprisonment while holding Titan Body).
+        // - Skill05 不磨不灭的灾厄 (401401009): params=[0.8, 12, 0.3, 0.15], 80% AoE Imaginary, 12 Titan Body layers,
+        //   30% team Energy on Titan Body break, 15% Max HP self-DMG on break.
+        // - Skill06 千邦荡平，万军成灰 (401401010): params=[22], 2200% Imaginary split evenly among all allies.
+        "4014010" => {
+            let s01 = find_skill("401401001")?; // Skill01 曾为苍穹的雷枪 params=[2.4], spHit=10
+            let s11 = find_skill("401401002")?; // Skill11 撕裂大地的脊髓 params=[2.2, 1.8], spHit=10
+            let s02 = find_skill("401401003")?; // Skill02 劈断冥河的湍流 params=[3.6], spHit=15
+            let s12 = find_skill("401401004")?; // Skill12 将生者掀入死水 params=[4], spHit=15
+            let s03 = find_skill("401401005")?; // Skill03 那战火漫无边际 params=[2.8, 3.2], spHit=10
+            let s13 = find_skill("401401006")?; // Skill13 点燃高山的坟堆 params=[] (uses s03[1]=3.2), spHit=10
+            let s04 = find_skill("401401007")?; // Skill04 那矛尖刺入天帷 params=[1.2, 5, 10], spHit=5
+            let s14 = find_skill("401401008")?; // Skill14 令昼与夜都焚毁 params=[] (uses s04[0]=1.2, s04[2]=10), spHit=5
+            let s05 = find_skill("401401009")?; // Skill05 不磨不灭的灾厄 params=[0.8, 12, 0.3, 0.15], spHit=5
+            let s06 = find_skill("401401010")?; // Skill06 千邦荡平，万军成灰 params=[22], spHit=15
+            let sp1 = find_skill("401401011")?; // PassiveSkill01 城邦守护者 params=[7, 0.1, 0.1, 0.15, 0.1, 0.01]
+            let sp2 = find_skill("401401012")?; // PassiveSkill02 宁战死，毋荣归 params=[0.3, 2, 0.1, 0.2, 0.6, 0.3]
+            let max_layers = u8::try_from(param_turns(sp1, 0)?).unwrap_or(7);
+            let titan_layers = u8::try_from(param_turns(s05, 1)?).unwrap_or(12);
+            let glory_max_stacks = u8::try_from(param_turns(sp2, 1)?).unwrap_or(2);
+            let p1_bounces = u8::try_from(param_turns(s04, 1)?).unwrap_or(5);
+            let p2_bounces = u8::try_from(param_turns(s04, 2)?).unwrap_or(10);
+            let s04_mult = param_bp(s04, 0)?;
+            let s04_sp = sp_milli(s04)?;
+            let s14_sp = sp_milli(s14)?;
+            let s11_sp = sp_milli(s11)?;
+            let skills = vec![
+                // 0: Skill01 曾为苍穹的雷枪
+                EnemySkillPlan {
+                    id: s01.id.clone(),
+                    action: EnemySkillAction::SingleAttack {
+                        element: Element::Imaginary,
+                        multiplier_bp: param_bp(s01, 0)?,
+                        sp_hit_milli: sp_milli(s01)?,
+                        on_hit: None,
+                    },
+                },
+                // 1: Skill11 撕裂大地的脊髓
+                EnemySkillPlan {
+                    id: s11.id.clone(),
+                    action: EnemySkillAction::BlastAttack {
+                        element: Element::Imaginary,
+                        main_multiplier_bp: param_bp(s11, 0)?,
+                        adjacent_multiplier_bp: param_bp(s11, 1)?,
+                        sp_hit_milli: s11_sp,
+                        adjacent_sp_hit_milli: s11_sp,
+                        on_hit: None,
+                    },
+                },
+                // 2: Skill02 劈断冥河的湍流
+                EnemySkillPlan {
+                    id: s02.id.clone(),
+                    action: EnemySkillAction::SingleAttack {
+                        element: Element::Imaginary,
+                        multiplier_bp: param_bp(s02, 0)?,
+                        sp_hit_milli: sp_milli(s02)?,
+                        on_hit: None,
+                    },
+                },
+                // 3: Skill12 将生者掀入死水
+                EnemySkillPlan {
+                    id: s12.id.clone(),
+                    action: EnemySkillAction::SingleAttack {
+                        element: Element::Imaginary,
+                        multiplier_bp: param_bp(s12, 0)?,
+                        sp_hit_milli: sp_milli(s12)?,
+                        on_hit: None,
+                    },
+                },
+                // 4: Skill03 那战火漫无边际
+                EnemySkillPlan {
+                    id: s03.id.clone(),
+                    action: EnemySkillAction::AllAttack {
+                        element: Element::Imaginary,
+                        multiplier_bp: param_bp(s03, 0)?,
+                        sp_hit_milli: sp_milli(s03)?,
+                        on_hit: None,
+                    },
+                },
+                // 5: Skill13 点燃高山的坟堆
+                EnemySkillPlan {
+                    id: s13.id.clone(),
+                    action: EnemySkillAction::AllAttack {
+                        element: Element::Imaginary,
+                        multiplier_bp: param_bp(s03, 1)?,
+                        sp_hit_milli: sp_milli(s13)?,
+                        on_hit: None,
+                    },
+                },
+                // 6: Skill04 那矛尖刺入天帷
+                EnemySkillPlan {
+                    id: s04.id.clone(),
+                    action: EnemySkillAction::BounceAttack {
+                        element: Element::Imaginary,
+                        primary_multiplier_bp: s04_mult,
+                        primary_sp_hit_milli: s04_sp,
+                        bounce_count: p1_bounces.saturating_sub(1),
+                        bounce_multiplier_bp: s04_mult,
+                        bounce_sp_hit_milli: s04_sp,
+                        on_hit: None,
+                    },
+                },
+                // 7: Skill14 令昼与夜都焚毁
+                EnemySkillPlan {
+                    id: s14.id.clone(),
+                    action: EnemySkillAction::BounceAttack {
+                        element: Element::Imaginary,
+                        primary_multiplier_bp: s04_mult,
+                        primary_sp_hit_milli: s14_sp,
+                        bounce_count: p2_bounces.saturating_sub(1),
+                        bounce_multiplier_bp: s04_mult,
+                        bounce_sp_hit_milli: s14_sp,
+                        on_hit: None,
+                    },
+                },
+                // 8: Skill05 不磨不灭的灾厄
+                EnemySkillPlan {
+                    id: s05.id.clone(),
+                    action: EnemySkillAction::NikadorCalamity {
+                        element: Element::Imaginary,
+                        multiplier_bp: param_bp(s05, 0)?,
+                        sp_hit_milli: sp_milli(s05)?,
+                        titan_layers,
+                    },
+                },
+                // 9: Skill06 千邦荡平，万军成灰
+                EnemySkillPlan {
+                    id: s06.id.clone(),
+                    action: EnemySkillAction::NikadorSplitJudgment {
+                        element: Element::Imaginary,
+                        total_multiplier_bp: param_bp(s06, 0)?,
+                        sp_hit_milli: sp_milli(s06)?,
+                    },
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::NikadorBoss),
+                actions_per_turn: 2,
+                summon_specs: Vec::new(),
+                passive: EnemyPassiveKind::NikadorBoss {
+                    max_layers,
+                    dr_bp: param_bp(sp1, 1)?,
+                    break_delay_bp: param_u16_bp(sp1, 2)?,
+                    break_damage_max_hp_bp: param_bp(sp1, 3)?,
+                    break_energy_ratio_bp: param_bp(sp1, 4)?,
+                    post_break_damage_max_hp_bp: param_bp(sp1, 5)?,
+                    titan_dr_bp: param_bp(sp2, 0)?,
+                    glory_max_stacks,
+                    titan_next_dmg_bp: param_bp(sp2, 4)?,
+                    titan_break_delay_bp: param_u16_bp(sp2, 5)?,
+                    titan_break_energy_bp: param_bp(s05, 2)?,
+                    titan_break_self_dmg_bp: param_bp(s05, 3)?,
+                },
+                skills,
+            }))
+        }
+        // 4014030 冥魂渡者，死龙残躯，玻吕刻斯 (Monster_W4_Pollux_00) — 2-phase Boss, 1 action/turn,
+        // spawns 2 shared-HP arms (4012070 & 4012071 哀悯长臂) on wave start.
+        // Verified against MonsterTemplateConfig, MonsterConfig, Monster_W4_Pollux_00_Config,
+        // Monster_W4_Pollux_00_AI, and MonsterSkillConfig (401403001..401403008).
+        "4014030" => {
+            let s01 = find_skill("401403001")?; // Skill01 沦殁者攫手挽留 params=[3, 0.15, 0.5, 1], spHit=5
+            let s02 = find_skill("401403002")?; // Skill02 长眠者厚土安葬 params=[8, 0.1, 0.5, 2], spHit=5
+            let s03 = find_skill("401403003")?; // Skill03 辞世者临别哀悼 params=[0.3], spHit=5
+            let s04 = find_skill("401403004")?; // Skill04 苦涩送来迟到的死讯 params=[1, 3], spHit=5
+            let s05 = find_skill("401403005")?; // Skill05 于痛苦的芬芳中死去 params=[0.05, 1, 1.2, 11, 0.5, 0.9], spHit=5
+            let s06 = find_skill("401403006")?; // Skill06 死亡想要更多的死亡 params=[0.3, 0.15, 0.5, 1, 2, 1], spHit=5
+            let sp1 = find_skill("401403007")?; // PassiveSkill01 濒死之梦，浓烟似墨 params=[1, 0.6, 0.45, 1, 1, 5]
+            let sp2 = find_skill("401403008")?; // PassiveSkill02 汝不能停步等候死神 params=[0.65, 0.5, 1, 0.12, 0.9]
+            let arm_turns = u8::try_from(param_turns(s04, 1)?).unwrap_or(3);
+            let fragrance_hits_to_end = u8::try_from(param_turns(sp1, 5)?).unwrap_or(5);
+            let skills = vec![
+                // 0: Skill01 沦殁者攫手挽留
+                EnemySkillPlan {
+                    id: s01.id.clone(),
+                    action: EnemySkillAction::PolluxDecaySingle {
+                        multiplier_bp: param_bp(s01, 0)?,
+                        decay_max_hp_bp: param_bp(s01, 1)?,
+                        hp_threshold_bp: param_bp(s01, 2)?,
+                        sp_hit_milli: sp_milli(s01)?,
+                    },
+                },
+                // 1: Skill02 长眠者厚土安葬
+                EnemySkillPlan {
+                    id: s02.id.clone(),
+                    action: EnemySkillAction::PolluxDecaySplitAoe {
+                        total_multiplier_bp: param_bp(s02, 0)?,
+                        decay_max_hp_bp: param_bp(s02, 1)?,
+                        hp_threshold_bp: param_bp(s02, 2)?,
+                        sp_hit_milli: sp_milli(s02)?,
+                    },
+                },
+                // 2: Skill03 辞世者临别哀悼
+                EnemySkillPlan {
+                    id: s03.id.clone(),
+                    action: EnemySkillAction::PolluxDecayRandomThree {
+                        decay_max_hp_bp: param_bp(s03, 0)?,
+                        sp_hit_milli: sp_milli(s03)?,
+                    },
+                },
+                // 3: Skill04 苦涩送来迟到的死讯
+                EnemySkillPlan {
+                    id: s04.id.clone(),
+                    action: EnemySkillAction::PolluxEmpowerArms {
+                        advance_bp: param_u16_bp(s04, 0)?,
+                        turns: arm_turns,
+                    },
+                },
+                // 4: Skill05 于痛苦的芬芳中死去
+                EnemySkillPlan {
+                    id: s05.id.clone(),
+                    action: EnemySkillAction::PolluxEnterFragrance {
+                        leave_hp_ratio_bp: param_bp(s05, 0)?,
+                        sp_hit_milli: sp_milli(s05)?,
+                    },
+                },
+                // 5: Skill06 死亡想要更多的死亡
+                EnemySkillPlan {
+                    id: s06.id.clone(),
+                    action: EnemySkillAction::PolluxDeathDesiresMore {
+                        base_decay_bp: param_bp(s06, 0)?,
+                        slumber_bonus_decay_bp: param_bp(s06, 1)?,
+                        slumber_delay_bp: param_u16_bp(s06, 2)?,
+                        entangle_chance_bp: param_bp(s06, 3)?,
+                        sp_hit_milli: sp_milli(s06)?,
+                    },
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::PolluxBoss),
+                actions_per_turn: 1,
+                summon_specs: vec!["4012070".into(), "4012071".into()],
+                passive: EnemyPassiveKind::PolluxBoss {
+                    init_dr_bp: param_bp(sp2, 4)?,
+                    fragrance_speed_bp: param_bp(sp1, 1)?,
+                    pool_fill_team_hp_bp: param_bp(sp1, 2)?,
+                    fragrance_hits_to_end,
+                    exit_heal_bp: param_bp(sp1, 2)?,
+                    exit_self_dmg_bp: 1_500,
+                    thirst_dot_bp: param_bp(sp2, 3)?,
+                    slumber_dr_bp: param_bp(s05, 4)?,
+                    slumber_heal_threshold_bp: param_bp(sp2, 1)?,
                 },
                 skills,
             }))
