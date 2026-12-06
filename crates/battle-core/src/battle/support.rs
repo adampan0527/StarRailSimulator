@@ -584,6 +584,10 @@ impl Battle<'_> {
                 .break_effect_bp
                 .saturating_add(self.units[context.actor].sam_predator_break_bp);
         }
+        let aquila_temp_dmg = self.aquila_temperature_damage_bonus_bp();
+        if aquila_temp_dmg > 0 {
+            total.damage_bp = total.damage_bp.saturating_add(aquila_temp_dmg);
+        }
         for source in self.allies().filter(|&source| allow(source)) {
             total.add(self.offense_buffs_from(source, context));
         }
@@ -866,6 +870,7 @@ impl Battle<'_> {
         }
         if self.is_party_unit(actor) {
             self.trigger_sunday_time_pause_advance();
+            self.aquila_on_ally_action_finished(actor);
         }
     }
 

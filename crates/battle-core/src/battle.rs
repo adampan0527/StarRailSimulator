@@ -257,6 +257,8 @@ struct UnitState {
     manta_virus_source: usize,
     sam_predator_break_bp: u32,
     sam_predator_expires_after_turn: u32,
+    aquila_corruption: u32,
+    aquila_black_erosion: bool,
     enemy_state: enemy::EnemyRuntimeState,
 }
 
@@ -498,6 +500,8 @@ impl<'a> Battle<'a> {
                     manta_virus_source: 0,
                     sam_predator_break_bp: 0,
                     sam_predator_expires_after_turn: 0,
+                    aquila_corruption: 0,
+                    aquila_black_erosion: false,
                     enemy_state: match &unit.kit {
                         Kit::OfficialEnemy(kit) => kit.init_runtime_state(),
                         _ => enemy::EnemyRuntimeState::default(),
@@ -1688,6 +1692,7 @@ impl<'a> Battle<'a> {
             self.units[actor].normal_turns += 1;
             self.units[actor].advanced_to_front = false;
             self.emit(EventKind::TurnStarted, Some(actor), None);
+            self.aquila_on_any_turn_started(actor);
 
             let kit = &self.plan.units[actor].kit;
             match kit {
@@ -1888,10 +1893,11 @@ impl<'a> Battle<'a> {
         // Energy recovery and resource expiration can queue attacks without an attacking action.
         self.resolve_follow_ups();
         loop {
-            if !self
-                .allies()
-                .any(|unit| self.units[unit].hp > 0 && !self.is_ally_in_morbid_dream(unit))
-            {
+            if !self.allies().any(|unit| {
+                self.units[unit].hp > 0
+                    && !self.is_ally_in_morbid_dream(unit)
+                    && !self.units[unit].aquila_black_erosion
+            }) {
                 self.end(Outcome::Defeat);
                 return;
             }
@@ -1950,6 +1956,15 @@ impl<'a> Battle<'a> {
                 )
             {
                 self.init_sunday_choir_wave(enemy);
+            }
+            if self.units[enemy].hp > 0
+                && matches!(
+                    &self.plan.units[enemy].kit,
+                    Kit::OfficialEnemy(kit)
+                        if matches!(kit.passive, enemy::EnemyPassiveKind::AquilaBoss { .. })
+                )
+            {
+                self.aquila_init_wave(enemy);
             }
         }
         self.activate_initial_war_armor_halos();

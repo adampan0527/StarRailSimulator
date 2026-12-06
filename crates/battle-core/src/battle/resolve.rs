@@ -833,7 +833,14 @@ impl Battle<'_> {
             return 0;
         }
         let (hp, max_hp) = self.hp(target);
-        let restored = amount.min(max_hp - hp);
+        let heal_cap = if self.is_party_unit(target) && self.units[target].aquila_corruption > 0 {
+            max_hp
+                .saturating_sub(self.units[target].aquila_corruption)
+                .max(1)
+        } else {
+            max_hp
+        };
+        let restored = amount.min(heal_cap.saturating_sub(hp));
         self.units[target].hp += restored;
         self.emit(
             EventKind::Heal { amount: restored },
@@ -8823,6 +8830,652 @@ impl Battle<'_> {
                 }
                 EnemyTurnFlow::Continue
             }
+            EnemySkillAction::AquilaP1SweepAttack {
+                base_bp,
+                temp_scale_bp,
+                temp_add,
+                sp_hit_milli,
+            } => {
+                self.aquila_add_temperature(actor, temp_add);
+                self.aquila_repair_part(actor, false);
+                let mult_bp = base_bp.saturating_add(
+                    temp_scale_bp.saturating_mul(self.units[actor].enemy_state.aquila_temperature),
+                );
+                let living: Vec<_> = self
+                    .party_units()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .collect();
+                for &target in &living {
+                    if self.can_enemy_target(target) {
+                        self.resolve_official_enemy_single_hit(
+                            actor,
+                            target,
+                            Element::Fire,
+                            mult_bp,
+                            sp_hit_milli,
+                            None,
+                        );
+                    }
+                }
+                for _ in 0..2 {
+                    if let Some(target) = self.select_official_enemy_target(actor) {
+                        self.resolve_official_enemy_single_hit(
+                            actor,
+                            target,
+                            Element::Fire,
+                            mult_bp,
+                            sp_hit_milli,
+                            None,
+                        );
+                    }
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::AquilaP1AoeAttack {
+                base_bp,
+                temp_scale_bp,
+                temp_add,
+                delay_bp,
+                repair_both,
+                sp_hit_milli,
+            } => {
+                self.aquila_add_temperature(actor, temp_add);
+                if repair_both {
+                    self.aquila_repair_part(actor, false);
+                    self.aquila_repair_part(actor, true);
+                } else {
+                    self.aquila_repair_part(actor, true);
+                }
+                let temp = self.units[actor].enemy_state.aquila_temperature;
+                let mult_bp = base_bp.saturating_add(temp_scale_bp.saturating_mul(temp));
+                let on_hit = (delay_bp > 0).then(|| {
+                    let scaled_delay = delay_bp
+                        .saturating_add(u16::try_from(temp.saturating_mul(50)).unwrap_or(2_500))
+                        .min(5_000);
+                    EnemyOnHit::ActionDelay {
+                        base_chance_bp: 10_000,
+                        delay_bp: scaled_delay,
+                    }
+                });
+                let targets: Vec<_> = self
+                    .party_units()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .map(|unit| (unit, mult_bp, sp_hit_milli))
+                    .collect();
+                if let Some(&(primary, _, _)) = targets.first() {
+                    self.resolve_official_enemy_multi_hit(
+                        actor,
+                        primary,
+                        &targets,
+                        Element::Fire,
+                        on_hit,
+                    );
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::AquilaP1ChargeHelium { initial_helium } => {
+                self.notify_active_ability(actor);
+                {
+                    let state = &mut self.units[actor].enemy_state;
+                    state.enhanced_state = true;
+                    state.aquila_helium_flash = initial_helium;
+                }
+                self.emit(
+                    EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                    Some(actor),
+                    Some(actor),
+                );
+                for _ in 0..2 {
+                    self.summon_specific_enemy(actor, "4012080", None);
+                }
+                self.finish_enemy_action();
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::AquilaP1UnleashHelium {
+                base_bp,
+                sp_hit_milli,
+            } => {
+                let helium = std::mem::take(&mut self.units[actor].enemy_state.aquila_helium_flash);
+                self.units[actor].enemy_state.enhanced_state = false;
+                self.emit(
+                    EventKind::StatusExpired(StatusKind::EnemyEnhanced),
+                    Some(actor),
+                    Some(actor),
+                );
+                let targets: Vec<_> = self
+                    .party_units()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .collect();
+                if !targets.is_empty() {
+                    let total_bp = base_bp
+                        .saturating_mul(10_000_u32.saturating_add(u32::from(helium) * 1_000))
+                        / 10_000;
+                    let per_target_bp =
+                        (total_bp / u32::try_from(targets.len()).unwrap_or(1)).max(1);
+                    let hits: Vec<_> = targets
+                        .iter()
+                        .map(|&unit| (unit, per_target_bp, sp_hit_milli))
+                        .collect();
+                    self.resolve_official_enemy_multi_hit(
+                        actor,
+                        targets[0],
+                        &hits,
+                        Element::Fire,
+                        None,
+                    );
+                }
+                self.aquila_add_temperature(actor, u32::from(helium));
+                self.aquila_repair_part(actor, false);
+                self.aquila_repair_part(actor, true);
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::AquilaP2SweepAttack {
+                base_bp,
+                thunder_add,
+                sp_hit_milli,
+            } => {
+                self.aquila_add_thunder(actor, thunder_add);
+                self.aquila_repair_part(actor, false);
+                let living: Vec<_> = self
+                    .party_units()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .collect();
+                for &target in &living {
+                    if self.can_enemy_target(target) {
+                        self.resolve_official_enemy_single_hit(
+                            actor,
+                            target,
+                            Element::Thunder,
+                            base_bp,
+                            sp_hit_milli,
+                            None,
+                        );
+                    }
+                }
+                for _ in 0..2 {
+                    if let Some(target) = self.select_official_enemy_target(actor) {
+                        self.resolve_official_enemy_single_hit(
+                            actor,
+                            target,
+                            Element::Thunder,
+                            base_bp,
+                            sp_hit_milli,
+                            None,
+                        );
+                    }
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::AquilaP2AoeAttack {
+                base_bp,
+                thunder_add,
+                repair_both,
+                sp_hit_milli,
+            } => {
+                self.aquila_add_thunder(actor, thunder_add);
+                if repair_both {
+                    self.aquila_repair_part(actor, false);
+                    self.aquila_repair_part(actor, true);
+                } else {
+                    self.aquila_repair_part(actor, true);
+                }
+                let targets: Vec<_> = self
+                    .party_units()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .map(|unit| (unit, base_bp, sp_hit_milli))
+                    .collect();
+                if let Some(&(primary, _, _)) = targets.first() {
+                    self.resolve_official_enemy_multi_hit(
+                        actor,
+                        primary,
+                        &targets,
+                        Element::Thunder,
+                        None,
+                    );
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::AquilaP2ChargeIonized { thunder_add } => {
+                self.notify_active_ability(actor);
+                self.aquila_add_thunder(actor, thunder_add);
+                {
+                    let state = &mut self.units[actor].enemy_state;
+                    state.enhanced_state = true;
+                    state.aquila_ionized = true;
+                }
+                self.emit(
+                    EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                    Some(actor),
+                    Some(actor),
+                );
+                for _ in 0..2 {
+                    self.summon_specific_enemy(actor, "4012080", None);
+                }
+                self.finish_enemy_action();
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::AquilaP2UnleashThunder {
+                base_bp,
+                max_consume,
+                sp_hit_milli,
+            } => {
+                let targets: Vec<_> = self
+                    .party_units()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .map(|unit| (unit, base_bp, sp_hit_milli))
+                    .collect();
+                if let Some(&(primary, _, _)) = targets.first() {
+                    self.resolve_official_enemy_multi_hit(
+                        actor,
+                        primary,
+                        &targets,
+                        Element::Thunder,
+                        None,
+                    );
+                }
+                let consumed = {
+                    let dark = &mut self.units[actor].enemy_state.aquila_thunder_dark;
+                    let take = (*dark).min(max_consume);
+                    *dark = dark.saturating_sub(take);
+                    take
+                };
+                for _ in 0..consumed {
+                    if let Some(target) = self.select_official_enemy_target(actor) {
+                        self.resolve_official_enemy_single_hit(
+                            actor,
+                            target,
+                            Element::Thunder,
+                            5_000,
+                            0,
+                            None,
+                        );
+                    }
+                }
+                self.aquila_repair_part(actor, false);
+                self.aquila_repair_part(actor, true);
+                let contested =
+                    std::mem::take(&mut self.units[actor].enemy_state.aquila_thunder_light);
+                self.units[actor].enemy_state.aquila_ionized = false;
+                self.units[actor].enemy_state.enhanced_state = false;
+                self.emit(
+                    EventKind::StatusExpired(StatusKind::EnemyEnhanced),
+                    Some(actor),
+                    Some(actor),
+                );
+                if contested > 0 && self.units[actor].hp > 0 {
+                    self.aquila_deal_thunder_self_damage(actor, actor, contested);
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::AquilaP3SingleCorrupt {
+                base_bp,
+                corruption,
+                sp_hit_milli,
+            } => {
+                self.aquila_add_black_tide_sync(actor, 10);
+                self.aquila_repair_part(actor, true);
+                let sync = self.units[actor].enemy_state.aquila_black_tide_sync;
+                let mult_bp =
+                    base_bp.saturating_mul(10_000_u32.saturating_add(sync * 100)) / 10_000;
+                if let Some(target) = self.select_official_enemy_target(actor) {
+                    self.resolve_official_enemy_single_hit(
+                        actor,
+                        target,
+                        Element::Imaginary,
+                        mult_bp,
+                        sp_hit_milli,
+                        None,
+                    );
+                    self.aquila_apply_corruption(target, corruption);
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::AquilaP3SharedAoe {
+                base_bp,
+                sp_hit_milli,
+            } => {
+                self.aquila_add_black_tide_sync(actor, 10);
+                self.aquila_repair_part(actor, false);
+                let sync = self.units[actor].enemy_state.aquila_black_tide_sync;
+                let targets: Vec<_> = self
+                    .party_units()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .collect();
+                if !targets.is_empty() {
+                    let total_bp =
+                        base_bp.saturating_mul(10_000_u32.saturating_add(sync * 100)) / 10_000;
+                    let per_target_bp =
+                        (total_bp / u32::try_from(targets.len()).unwrap_or(1)).max(1);
+                    let hits: Vec<_> = targets
+                        .iter()
+                        .map(|&unit| (unit, per_target_bp, sp_hit_milli))
+                        .collect();
+                    self.resolve_official_enemy_multi_hit(
+                        actor,
+                        targets[0],
+                        &hits,
+                        Element::Imaginary,
+                        None,
+                    );
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::AquilaP3ChargeDarkTide => {
+                self.notify_active_ability(actor);
+                self.aquila_add_black_tide_sync(actor, 10);
+                self.units[actor].enemy_state.enhanced_state = true;
+                self.emit(
+                    EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                    Some(actor),
+                    Some(actor),
+                );
+                self.aquila_repair_part(actor, false);
+                self.aquila_repair_part(actor, true);
+                self.finish_enemy_action();
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::AquilaP3UnleashDarkTide {
+                base_bp,
+                corruption,
+                sp_hit_milli,
+            } => {
+                self.aquila_add_black_tide_sync(actor, 10);
+                self.units[actor].enemy_state.enhanced_state = false;
+                self.emit(
+                    EventKind::StatusExpired(StatusKind::EnemyEnhanced),
+                    Some(actor),
+                    Some(actor),
+                );
+                let sync = self.units[actor].enemy_state.aquila_black_tide_sync;
+                let mult_bp =
+                    base_bp.saturating_mul(10_000_u32.saturating_add(sync * 100)) / 10_000;
+                let targets: Vec<_> = self
+                    .party_units()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .collect();
+                if !targets.is_empty() {
+                    let hits: Vec<_> = targets
+                        .iter()
+                        .map(|&unit| (unit, mult_bp, sp_hit_milli))
+                        .collect();
+                    self.resolve_official_enemy_multi_hit(
+                        actor,
+                        targets[0],
+                        &hits,
+                        Element::Imaginary,
+                        None,
+                    );
+                    for target in targets {
+                        self.aquila_apply_corruption(target, corruption);
+                    }
+                }
+                self.aquila_repair_part(actor, false);
+                self.aquila_repair_part(actor, true);
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::AquilaPartIdle => {
+                self.finish_enemy_action();
+                EnemyTurnFlow::EndTurn
+            }
+            EnemySkillAction::AquilaCrowAction {
+                single_bp,
+                sp_hit_milli,
+                temp_add,
+                thunder_add,
+            } => {
+                let owner_phase = self.units[actor]
+                    .enemy_state
+                    .summon_owner
+                    .map_or(1, |owner| self.units[owner].enemy_state.boss_phase);
+                if owner_phase <= 1 {
+                    self.notify_active_ability(actor);
+                    if let Some(owner) = self.units[actor].enemy_state.summon_owner {
+                        self.aquila_add_temperature(owner, temp_add);
+                    }
+                    self.finish_enemy_action();
+                } else {
+                    if let Some(owner) = self.units[actor].enemy_state.summon_owner {
+                        self.aquila_add_thunder(owner, thunder_add);
+                    }
+                    if let Some(target) = self.select_official_enemy_target(actor) {
+                        self.resolve_official_enemy_single_hit(
+                            actor,
+                            target,
+                            Element::Thunder,
+                            single_bp,
+                            sp_hit_milli,
+                            None,
+                        );
+                    }
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::FlameReaverSummonBlast {
+                main_bp,
+                adj_bp,
+                hp_cost_bp,
+                sp_hit_milli,
+            } => {
+                if let Some(primary) = self.select_official_enemy_target(actor) {
+                    let targets = self.blast_enemy_targets(
+                        primary,
+                        main_bp,
+                        adj_bp,
+                        sp_hit_milli,
+                        sp_hit_milli,
+                    );
+                    self.resolve_official_enemy_multi_hit(
+                        actor,
+                        primary,
+                        &targets,
+                        Element::Physical,
+                        None,
+                    );
+                }
+                self.flame_reaver_summon_vessels(actor, 2, 1, hp_cost_bp);
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::FlameReaverSummonAoe {
+                multiplier_bp,
+                hp_cost_bp,
+                sp_hit_milli,
+            } => {
+                let targets: Vec<_> = self
+                    .party_units()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .map(|unit| (unit, multiplier_bp, sp_hit_milli))
+                    .collect();
+                if let Some(&(primary, _, _)) = targets.first() {
+                    self.resolve_official_enemy_multi_hit(
+                        actor,
+                        primary,
+                        &targets,
+                        Element::Physical,
+                        None,
+                    );
+                }
+                self.flame_reaver_summon_vessels(actor, 2, 2, hp_cost_bp);
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::FlameReaverPrepareCoSacrifice => {
+                self.notify_active_ability(actor);
+                let vessels: Vec<_> = self
+                    .enemies()
+                    .filter(|&unit| {
+                        self.units[unit].hp > 0
+                            && self.is_official_enemy_id(unit, "4032020")
+                            && self.units[unit].enemy_state.summon_owner == Some(actor)
+                    })
+                    .collect();
+                for vessel in vessels {
+                    self.units[vessel].enemy_state.flame_reaver_co_sacrifice = true;
+                }
+                self.finish_enemy_action();
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::FlameReaverCoSacrificeAbsorb { sp_hit_milli } => {
+                let vessels: Vec<_> = self
+                    .enemies()
+                    .filter(|&unit| {
+                        self.units[unit].hp > 0
+                            && self.is_official_enemy_id(unit, "4032020")
+                            && self.units[unit].enemy_state.summon_owner == Some(actor)
+                    })
+                    .collect();
+                for &vessel in &vessels {
+                    let skill_tag = self.units[vessel].enemy_state.flame_reaver_vessel_skill;
+                    if skill_tag == 1 {
+                        if let Some(primary) = self.select_official_enemy_target(vessel) {
+                            let targets = self.blast_enemy_targets(
+                                primary,
+                                5_000,
+                                2_500,
+                                sp_hit_milli / 2,
+                                sp_hit_milli / 2,
+                            );
+                            self.resolve_official_enemy_multi_hit(
+                                vessel,
+                                primary,
+                                &targets,
+                                Element::Physical,
+                                None,
+                            );
+                        }
+                    } else {
+                        let targets: Vec<_> = self
+                            .party_units()
+                            .filter(|&unit| self.can_enemy_target(unit))
+                            .map(|unit| (unit, 5_000, sp_hit_milli / 2))
+                            .collect();
+                        if let Some(&(primary, _, _)) = targets.first() {
+                            self.resolve_official_enemy_multi_hit(
+                                vessel,
+                                primary,
+                                &targets,
+                                Element::Physical,
+                                None,
+                            );
+                        }
+                    }
+                }
+                self.flame_reaver_absorb_vessels(actor, true);
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::FlameReaverP1Finisher {
+                final_bp,
+                per_stack_bp,
+                sp_hit_milli,
+            } => {
+                let stacks =
+                    std::mem::take(&mut self.units[actor].enemy_state.flame_reaver_calamity_stacks);
+                for _ in 0..stacks {
+                    let targets: Vec<_> = self
+                        .party_units()
+                        .filter(|&unit| self.can_enemy_target(unit))
+                        .map(|unit| (unit, per_stack_bp, 0))
+                        .collect();
+                    if let Some(&(primary, _, _)) = targets.first() {
+                        self.resolve_official_enemy_multi_hit(
+                            actor,
+                            primary,
+                            &targets,
+                            Element::Physical,
+                            None,
+                        );
+                    }
+                }
+                let targets: Vec<_> = self
+                    .party_units()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .map(|unit| (unit, final_bp, sp_hit_milli))
+                    .collect();
+                if let Some(&(primary, _, _)) = targets.first() {
+                    self.resolve_official_enemy_multi_hit(
+                        actor,
+                        primary,
+                        &targets,
+                        Element::Physical,
+                        None,
+                    );
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::FlameReaverP2Charge {
+                calamity_gain,
+                hp_cost_bp,
+            } => {
+                self.notify_active_ability(actor);
+                let max_calamity = match kit.passive {
+                    EnemyPassiveKind::FlameReaverBoss { max_calamity, .. } => max_calamity,
+                    _ => 16,
+                };
+                {
+                    let state = &mut self.units[actor].enemy_state;
+                    state.enhanced_state = true;
+                    state.flame_reaver_calamity_stacks = state
+                        .flame_reaver_calamity_stacks
+                        .saturating_add(calamity_gain)
+                        .min(max_calamity);
+                }
+                self.emit(
+                    EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                    Some(actor),
+                    Some(actor),
+                );
+                self.flame_reaver_summon_vessels(actor, 4, 2, hp_cost_bp);
+                self.finish_enemy_action();
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::FlameReaverP2Finisher {
+                base_bp,
+                per_stack_bp,
+                sp_hit_milli,
+            } => {
+                self.flame_reaver_absorb_vessels(actor, false);
+                let stacks =
+                    std::mem::take(&mut self.units[actor].enemy_state.flame_reaver_calamity_stacks);
+                self.units[actor].enemy_state.enhanced_state = false;
+                self.emit(
+                    EventKind::StatusExpired(StatusKind::EnemyEnhanced),
+                    Some(actor),
+                    Some(actor),
+                );
+                let targets: Vec<_> = self
+                    .party_units()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .map(|unit| (unit, base_bp, sp_hit_milli))
+                    .collect();
+                if let Some(&(primary, _, _)) = targets.first() {
+                    self.resolve_official_enemy_multi_hit(
+                        actor,
+                        primary,
+                        &targets,
+                        Element::Physical,
+                        None,
+                    );
+                }
+                for _ in 0..stacks {
+                    let extra: Vec<_> = self
+                        .party_units()
+                        .filter(|&unit| self.can_enemy_target(unit))
+                        .map(|unit| (unit, per_stack_bp, 0))
+                        .collect();
+                    if let Some(&(primary, _, _)) = extra.first() {
+                        self.resolve_official_enemy_multi_hit(
+                            actor,
+                            primary,
+                            &extra,
+                            Element::Physical,
+                            None,
+                        );
+                    }
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::FlameReaverVesselIdle => {
+                self.finish_enemy_action();
+                EnemyTurnFlow::EndTurn
+            }
         };
         if std::mem::take(&mut self.units[actor].enemy_state.death_end_turn_after_action) {
             return EnemyTurnFlow::EndTurn;
@@ -13058,6 +13711,51 @@ impl Battle<'_> {
                 .gauge_quanta
                 .saturating_add(gauge_for(break_delay_bp));
             self.shift_gauge(actor, target, delayed, false);
+        }
+        if matches!(passive, EnemyPassiveKind::AquilaBoss { .. })
+            && self.units[target].enemy_state.boss_phase == 2
+        {
+            let total_thunder = self.units[target]
+                .enemy_state
+                .aquila_thunder_dark
+                .saturating_add(self.units[target].enemy_state.aquila_thunder_light);
+            if total_thunder > 0 || self.units[target].enemy_state.aquila_ionized {
+                {
+                    let state = &mut self.units[target].enemy_state;
+                    state.aquila_thunder_dark = 0;
+                    state.aquila_thunder_light = 0;
+                    state.aquila_ionized = false;
+                    state.enhanced_state = false;
+                    state.ai_flag = 1;
+                }
+                self.emit(
+                    EventKind::StatusExpired(StatusKind::EnemyEnhanced),
+                    Some(actor),
+                    Some(target),
+                );
+                if total_thunder > 0 && self.units[target].hp > 0 {
+                    self.aquila_deal_thunder_self_damage(actor, target, total_thunder);
+                }
+            }
+        }
+        if let EnemyPassiveKind::AquilaSunThunderCrow {
+            temp_shift,
+            thunder_shift,
+        } = passive
+            && let Some(owner) = self.units[target].enemy_state.summon_owner
+            && self.units[owner].hp > 0
+        {
+            if self.units[owner].enemy_state.boss_phase <= 1 {
+                self.units[owner].enemy_state.aquila_temperature = self.units[owner]
+                    .enemy_state
+                    .aquila_temperature
+                    .saturating_sub(temp_shift);
+            } else if self.units[owner].enemy_state.boss_phase == 2 {
+                self.units[owner].enemy_state.aquila_thunder_dark = self.units[owner]
+                    .enemy_state
+                    .aquila_thunder_dark
+                    .saturating_sub(thunder_shift);
+            }
         }
         if let Some((
             boss_max_toughness,
@@ -18553,6 +19251,35 @@ impl Battle<'_> {
         ) {
             self.enemy_hp_lost += hp_loss;
         }
+        if hp_loss > 0
+            && matches!(
+                &self.plan.units[target].kit,
+                Kit::OfficialEnemy(kit)
+                    if matches!(
+                        kit.passive,
+                        EnemyPassiveKind::AquilaPart { .. }
+                            | EnemyPassiveKind::AquilaSunThunderCrow { .. }
+                    )
+            )
+            && let Some(owner) = self.units[target].enemy_state.summon_owner
+            && owner != target
+            && self.units[owner].hp > 0
+        {
+            let mirrored = hp_loss.min(self.units[owner].hp);
+            self.units[owner].hp -= mirrored;
+            self.enemy_hp_lost += mirrored;
+            if self.units[owner].hp == 0 && !self.try_boss_phase_transition(owner) {
+                self.confirm_defeat(actor, owner);
+            }
+        }
+        if amount > 0
+            && self.is_party_unit(actor)
+            && self.enemies().contains(&target)
+            && self.units[target].enemy_state.aquila_last_hit_attack_index != self.attack_index
+        {
+            self.units[target].enemy_state.aquila_last_hit_attack_index = self.attack_index;
+            self.aquila_on_enemy_hit_by_ally(actor);
+        }
         self.emit(
             EventKind::Damage {
                 kind,
@@ -18756,8 +19483,12 @@ impl Battle<'_> {
             {
                 return;
             }
+            if self.allies().contains(&target) && self.aquila_try_black_erosion(target) {
+                return;
+            }
             if self.enemies().contains(&target)
-                && (self.try_official_enemy_revive(target)
+                && (self.aquila_try_disable_part(actor, target)
+                    || self.try_official_enemy_revive(target)
                     || self.try_boss_phase_transition(target))
             {
                 return;
@@ -19074,6 +19805,52 @@ impl Battle<'_> {
                 state.temp_damage_stacks = 0;
                 state.temp_damage_per_stack_bp = 0;
                 state.temp_damage_expires_after_turn = 0;
+            }
+            EnemyPassiveKind::AquilaBoss { .. } => {
+                if new_phase == 2 {
+                    let state = &mut self.units[target].enemy_state;
+                    state.aquila_temperature = 0;
+                    state.aquila_helium_flash = 0;
+                    state.aquila_thunder_dark = 20;
+                    state.aquila_thunder_light = 0;
+                    state.aquila_ionized = false;
+                    self.aquila_repair_part(target, false);
+                    self.aquila_repair_part(target, true);
+                } else if new_phase >= 3 {
+                    let state = &mut self.units[target].enemy_state;
+                    state.aquila_temperature = 0;
+                    state.aquila_helium_flash = 0;
+                    state.aquila_thunder_dark = 0;
+                    state.aquila_thunder_light = 0;
+                    state.aquila_ionized = false;
+                    state.aquila_black_tide_sync = 20;
+                    let crows: Vec<_> = self
+                        .enemies()
+                        .filter(|&unit| {
+                            self.units[unit].hp > 0
+                                && self.is_official_enemy_id(unit, "4012080")
+                                && self.units[unit].enemy_state.summon_owner == Some(target)
+                        })
+                        .collect();
+                    for crow in crows {
+                        self.units[crow].enemy_state.summon_owner = None;
+                        self.units[crow].hp = 0;
+                        self.units[crow].departed = true;
+                        self.units[crow].enemy_state.dormant_summon = true;
+                    }
+                    self.aquila_repair_part(target, false);
+                    self.aquila_repair_part(target, true);
+                }
+            }
+            EnemyPassiveKind::FlameReaverBoss {
+                dr_per_stack_bp,
+                initial_dr_stacks,
+                ..
+            } if new_phase >= 2 => {
+                let state = &mut self.units[target].enemy_state;
+                state.flame_reaver_dr_stacks = initial_dr_stacks;
+                state.damage_reduction_bp =
+                    dr_per_stack_bp.saturating_mul(u32::from(initial_dr_stacks));
             }
             _ => {}
         }
@@ -20011,6 +20788,61 @@ impl Battle<'_> {
                     self.units[echo].departed = true;
                 }
             }
+            if self.is_official_enemy_id(target, "4015011") {
+                let parts: Vec<_> = self
+                    .enemies()
+                    .filter(|&unit| {
+                        self.units[unit].enemy_state.summon_owner == Some(target)
+                            && matches!(
+                                &self.plan.units[unit].kit,
+                                Kit::OfficialEnemy(other)
+                                    if matches!(
+                                        other.enemy_id.as_str(),
+                                        "4012090" | "4012091" | "4012080"
+                                    )
+                            )
+                    })
+                    .collect();
+                for part in parts {
+                    self.units[part].enemy_state.summon_owner = None;
+                    self.units[part].hp = 0;
+                    self.units[part].departed = true;
+                }
+                for ally in self.allies() {
+                    self.units[ally].aquila_corruption = 0;
+                    if self.units[ally].aquila_black_erosion {
+                        self.units[ally].aquila_black_erosion = false;
+                        self.units[ally].departed = false;
+                    }
+                }
+            }
+            if self.is_official_enemy_id(target, "4012080")
+                && let Some(owner) = self.units[target].enemy_state.summon_owner
+                && self.units[owner].hp > 0
+            {
+                self.aquila_on_part_or_crow_fatal(actor, owner);
+            }
+            if self.is_official_enemy_id(target, "4034010") {
+                let vessels: Vec<_> = self
+                    .enemies()
+                    .filter(|&unit| {
+                        self.units[unit].hp > 0
+                            && self.is_official_enemy_id(unit, "4032020")
+                            && self.units[unit].enemy_state.summon_owner == Some(target)
+                    })
+                    .collect();
+                for vessel in vessels {
+                    self.units[vessel].enemy_state.summon_owner = None;
+                    self.units[vessel].hp = 0;
+                    self.units[vessel].departed = true;
+                }
+            }
+            if self.is_official_enemy_id(target, "4032020")
+                && let Some(owner) = self.units[target].enemy_state.summon_owner
+                && self.units[owner].hp > 0
+            {
+                self.flame_reaver_on_vessel_defeated(actor, target, owner);
+            }
             self.refresh_bronya_weakness_lock();
             self.refresh_moon_rage_countdown();
             for owner in self.allies() {
@@ -20419,6 +21251,444 @@ impl Battle<'_> {
 
     pub(super) fn fill_energy(&mut self, actor: usize) {
         self.set_energy(actor, actor, self.plan.units[actor].kit.max_energy_milli());
+    }
+
+    // -------------------------------------------------------------------------
+    // Batch 26: Aquila (4015011) & Flame Reaver (4034010) helpers
+    // -------------------------------------------------------------------------
+
+    pub(super) fn aquila_init_wave(&mut self, boss: usize) {
+        self.summon_specific_enemy(boss, "4012090", None);
+        self.summon_specific_enemy(boss, "4012091", None);
+    }
+
+    fn aquila_find_living_boss(&self) -> Option<usize> {
+        self.enemies().find(|&unit| {
+            self.units[unit].hp > 0
+                && matches!(
+                    &self.plan.units[unit].kit,
+                    Kit::OfficialEnemy(kit)
+                        if matches!(kit.passive, EnemyPassiveKind::AquilaBoss { .. })
+                )
+        })
+    }
+
+    pub(super) fn aquila_temperature_damage_bonus_bp(&self) -> u32 {
+        let Some(boss) = self.aquila_find_living_boss() else {
+            return 0;
+        };
+        if self.units[boss].enemy_state.boss_phase > 1 {
+            return 0;
+        }
+        let per_deg = match &self.plan.units[boss].kit {
+            Kit::OfficialEnemy(kit) => match kit.passive {
+                EnemyPassiveKind::AquilaBoss {
+                    temp_dmg_bonus_per_deg_bp,
+                    ..
+                } => temp_dmg_bonus_per_deg_bp,
+                _ => 0,
+            },
+            _ => 0,
+        };
+        self.units[boss]
+            .enemy_state
+            .aquila_temperature
+            .saturating_mul(per_deg)
+    }
+
+    pub(super) fn aquila_on_any_turn_started(&mut self, actor: usize) {
+        let Some(boss) = self.aquila_find_living_boss() else {
+            return;
+        };
+        if self.units[boss].enemy_state.boss_phase > 1 {
+            return;
+        }
+        self.aquila_add_temperature(boss, 1);
+        if self.is_party_unit(actor) && self.units[actor].hp > 1 {
+            let temp = self.units[boss].enemy_state.aquila_temperature;
+            let dot_bp = match &self.plan.units[boss].kit {
+                Kit::OfficialEnemy(kit) => match kit.passive {
+                    EnemyPassiveKind::AquilaBoss {
+                        temp_dot_atk_bp, ..
+                    } => temp_dot_atk_bp,
+                    _ => 0,
+                },
+                _ => 0,
+            };
+            if temp > 0 && dot_bp > 0 {
+                // 401501114 酷阳 / 太阳风暴: non-lethal Fire DoT based on Temperature (preserves >= 1 HP).
+                let raw =
+                    percentage_of(self.effective_attack(boss), dot_bp.saturating_mul(temp)).max(1);
+                let max_loss = self.units[actor].hp.saturating_sub(1);
+                let dmg = raw.min(max_loss);
+                if dmg > 0 {
+                    self.deal_damage(boss, actor, DamageKind::DamageOverTime, dmg, false);
+                }
+            }
+        }
+    }
+
+    fn aquila_add_temperature(&mut self, boss: usize, delta: u32) {
+        let temp = &mut self.units[boss].enemy_state.aquila_temperature;
+        *temp = temp.saturating_add(delta).min(100);
+    }
+
+    fn aquila_add_thunder(&mut self, boss: usize, delta: u8) {
+        let dark = &mut self.units[boss].enemy_state.aquila_thunder_dark;
+        *dark = dark.saturating_add(delta).min(60);
+    }
+
+    fn aquila_add_black_tide_sync(&mut self, boss: usize, delta: u32) {
+        let sync = &mut self.units[boss].enemy_state.aquila_black_tide_sync;
+        *sync = sync.saturating_add(delta).min(100);
+    }
+
+    fn aquila_apply_corruption(&mut self, target: usize, amount: u32) {
+        if !self.is_party_unit(target) || self.units[target].hp == 0 || amount == 0 {
+            return;
+        }
+        let max_hp = self.effective_max_hp(target);
+        let cap = max_hp.saturating_sub(1);
+        let corr = &mut self.units[target].aquila_corruption;
+        *corr = corr.saturating_add(amount).min(cap);
+    }
+
+    fn aquila_repair_part(&mut self, boss: usize, is_right: bool) {
+        let target_id = if is_right { "4012090" } else { "4012091" };
+        let part = self.enemies().find(|&unit| {
+            self.units[unit].enemy_state.summon_owner == Some(boss)
+                && self.is_official_enemy_id(unit, target_id)
+        });
+        if let Some(part) = part {
+            let max_hp = self.effective_max_hp(part).max(1);
+            let max_toughness = self.plan.units[part].kit.max_toughness();
+            self.units[part].departed = false;
+            self.units[part].hp = max_hp;
+            self.units[part].enemy_state.aquila_part_disabled = false;
+            self.units[part].enemy_state.dormant_summon = false;
+            self.set_toughness(boss, part, max_toughness);
+        }
+    }
+
+    fn aquila_on_enemy_hit_by_ally(&mut self, actor: usize) {
+        let Some(boss) = self.aquila_find_living_boss() else {
+            return;
+        };
+        let phase = self.units[boss].enemy_state.boss_phase;
+        if phase <= 1 && self.units[boss].enemy_state.aquila_helium_flash > 0 {
+            self.units[boss].enemy_state.aquila_helium_flash = self.units[boss]
+                .enemy_state
+                .aquila_helium_flash
+                .saturating_sub(1);
+        } else if phase == 2 && self.units[boss].enemy_state.aquila_ionized {
+            self.aquila_contest_thunder(actor, boss, 1);
+        }
+    }
+
+    pub(super) fn aquila_on_ally_action_finished(&mut self, actor: usize) {
+        let Some(boss) = self.aquila_find_living_boss() else {
+            return;
+        };
+        if self.units[boss].enemy_state.boss_phase < 3 {
+            return;
+        }
+        let sync = self.units[boss].enemy_state.aquila_black_tide_sync;
+        if sync == 0 || !self.is_party_unit(actor) || self.units[actor].hp <= 1 {
+            return;
+        }
+        let hit_any = self.enemies().any(|unit| {
+            self.units[unit].enemy_state.aquila_last_hit_attack_index == self.attack_index
+        });
+        if !hit_any {
+            return;
+        }
+        // 401501122 至暗潮汐: non-lethal True DMG backlash based on Black Tide Sync Rate (preserves >= 1 HP).
+        let raw = percentage_of(self.effective_max_hp(actor), sync.saturating_mul(20)).max(1);
+        let dmg = raw.min(self.units[actor].hp.saturating_sub(1));
+        if dmg > 0 {
+            self.deal_damage(boss, actor, DamageKind::Additional, dmg, false);
+        }
+    }
+
+    fn aquila_contest_thunder(&mut self, actor: usize, boss: usize, amount: u8) {
+        let shifted = {
+            let state = &mut self.units[boss].enemy_state;
+            let take = state.aquila_thunder_dark.min(amount);
+            state.aquila_thunder_dark = state.aquila_thunder_dark.saturating_sub(take);
+            state.aquila_thunder_light = state.aquila_thunder_light.saturating_add(take);
+            take
+        };
+        if shifted > 0 && self.units[boss].enemy_state.aquila_thunder_dark == 0 {
+            // 401501109: when all Thundercloud stacks are contested, Aquila immediately suffers Weakness Break.
+            let current_toughness = self.units[boss].toughness;
+            if current_toughness > 0 {
+                self.set_toughness(actor, boss, 0);
+                self.on_enemy_weakness_broken(actor, boss);
+            } else {
+                let total = std::mem::take(&mut self.units[boss].enemy_state.aquila_thunder_light);
+                self.units[boss].enemy_state.aquila_ionized = false;
+                self.units[boss].enemy_state.enhanced_state = false;
+                self.units[boss].enemy_state.ai_flag = 1;
+                if total > 0 && self.units[boss].hp > 0 {
+                    self.aquila_deal_thunder_self_damage(actor, boss, total);
+                }
+            }
+        }
+    }
+
+    fn aquila_deal_thunder_self_damage(&mut self, actor: usize, boss: usize, stacks: u8) {
+        let self_dmg_bp = match &self.plan.units[boss].kit {
+            Kit::OfficialEnemy(kit) => match kit.passive {
+                EnemyPassiveKind::AquilaBoss {
+                    thunder_self_dmg_bp,
+                    ..
+                } => thunder_self_dmg_bp,
+                _ => 50,
+            },
+            _ => 50,
+        };
+        let dmg = percentage_of(
+            self.effective_max_hp(boss),
+            self_dmg_bp.saturating_mul(u32::from(stacks)),
+        )
+        .max(1);
+        self.deal_damage(actor, boss, DamageKind::Additional, dmg, false);
+    }
+
+    fn aquila_try_disable_part(&mut self, actor: usize, target: usize) -> bool {
+        if !matches!(
+            &self.plan.units[target].kit,
+            Kit::OfficialEnemy(kit) if matches!(kit.passive, EnemyPassiveKind::AquilaPart { .. })
+        ) {
+            return false;
+        }
+        let max_hp = self.effective_max_hp(target).max(1);
+        self.units[target].hp = max_hp;
+        self.units[target].departed = true;
+        self.units[target].enemy_state.aquila_part_disabled = true;
+        if let Some(owner) = self.units[target].enemy_state.summon_owner
+            && self.units[owner].hp > 0
+        {
+            self.aquila_on_part_or_crow_fatal(actor, owner);
+        }
+        true
+    }
+
+    fn aquila_on_part_or_crow_fatal(&mut self, actor: usize, boss: usize) {
+        let (part_break_toughness, thunder_kill_shift) = match &self.plan.units[boss].kit {
+            Kit::OfficialEnemy(kit) => match kit.passive {
+                EnemyPassiveKind::AquilaBoss {
+                    part_break_toughness,
+                    thunder_kill_shift,
+                    ..
+                } => (part_break_toughness, thunder_kill_shift),
+                _ => return,
+            },
+            _ => return,
+        };
+        if self.units[boss].toughness > 0 && !self.units[boss].enemy_state.toughness_locked {
+            let next = self.units[boss]
+                .toughness
+                .saturating_sub(part_break_toughness);
+            self.set_toughness(actor, boss, next);
+            if next == 0 {
+                self.on_enemy_weakness_broken(actor, boss);
+            }
+        }
+        if self.units[boss].hp == 0 {
+            return;
+        }
+        let phase = self.units[boss].enemy_state.boss_phase;
+        if phase <= 1 {
+            self.units[boss].enemy_state.aquila_temperature = self.units[boss]
+                .enemy_state
+                .aquila_temperature
+                .saturating_sub(10);
+        } else if phase == 2 {
+            if self.units[boss].enemy_state.aquila_ionized {
+                self.aquila_contest_thunder(actor, boss, thunder_kill_shift);
+            } else {
+                let removed = self.units[boss]
+                    .enemy_state
+                    .aquila_thunder_dark
+                    .min(thunder_kill_shift);
+                self.units[boss].enemy_state.aquila_thunder_dark = self.units[boss]
+                    .enemy_state
+                    .aquila_thunder_dark
+                    .saturating_sub(removed);
+                if removed > 0 {
+                    self.aquila_deal_thunder_self_damage(actor, boss, removed);
+                }
+            }
+        } else {
+            self.units[boss].enemy_state.aquila_black_tide_sync = self.units[boss]
+                .enemy_state
+                .aquila_black_tide_sync
+                .saturating_sub(10);
+        }
+    }
+
+    fn aquila_try_black_erosion(&mut self, target: usize) -> bool {
+        let Some(boss) = self.aquila_find_living_boss() else {
+            return false;
+        };
+        if self.units[boss].enemy_state.boss_phase < 3 || self.units[target].aquila_black_erosion {
+            return false;
+        }
+        let has_other_active_ally = self.allies().any(|unit| {
+            unit != target && self.units[unit].hp > 0 && !self.units[unit].aquila_black_erosion
+        });
+        if has_other_active_ally {
+            // 401501121 黑潮: lethal hit puts ally into 黑蚀 (1 HP, untargetable, cannot act) while others remain.
+            self.units[target].hp = 1;
+            self.units[target].aquila_black_erosion = true;
+            self.units[target].departed = true;
+            true
+        } else {
+            // All allies are now in 黑蚀 or defeated -> defeat.
+            false
+        }
+    }
+
+    fn flame_reaver_summon_vessels(
+        &mut self,
+        boss: usize,
+        count: u8,
+        skill_tag: u8,
+        hp_cost_bp: u32,
+    ) {
+        let max_hp = self.effective_max_hp(boss);
+        let cost_per_vessel = percentage_of(max_hp, hp_cost_bp);
+        for _ in 0..count {
+            let living_enemies = self
+                .enemies()
+                .filter(|&unit| self.units[unit].hp > 0)
+                .count();
+            if living_enemies >= 5 {
+                break;
+            }
+            let owner_prefix = format!("{}:summon:", self.plan.units[boss].id);
+            let slot = self.enemies().find(|&unit| {
+                unit != boss
+                    && self.units[unit].hp == 0
+                    && self.units[unit].enemy_state.dormant_summon
+                    && self.plan.units[unit].id.starts_with(&owner_prefix)
+                    && self.is_official_enemy_id(unit, "4032020")
+            });
+            let Some(slot) = slot else {
+                break;
+            };
+            self.activate_dormant_summon(boss, slot, false, None);
+            let actual_cost = cost_per_vessel.min(self.units[boss].hp.saturating_sub(1));
+            self.units[boss].hp -= actual_cost;
+            self.units[boss].enemy_state.flame_reaver_agony_pool = self.units[boss]
+                .enemy_state
+                .flame_reaver_agony_pool
+                .saturating_add(actual_cost);
+            let v_state = &mut self.units[slot].enemy_state;
+            v_state.flame_reaver_vessel_skill = skill_tag;
+            v_state.flame_reaver_vessel_hp_cost = actual_cost;
+            v_state.flame_reaver_co_sacrifice = false;
+            v_state.action_suspended = true;
+        }
+    }
+
+    fn flame_reaver_absorb_vessels(&mut self, boss: usize, grant_calamity: bool) {
+        let max_calamity = match &self.plan.units[boss].kit {
+            Kit::OfficialEnemy(kit) => match kit.passive {
+                EnemyPassiveKind::FlameReaverBoss { max_calamity, .. } => max_calamity,
+                _ => 16,
+            },
+            _ => 16,
+        };
+        let vessels: Vec<_> = self
+            .enemies()
+            .filter(|&unit| {
+                self.units[unit].hp > 0
+                    && self.is_official_enemy_id(unit, "4032020")
+                    && self.units[unit].enemy_state.summon_owner == Some(boss)
+            })
+            .collect();
+        let mut total_heal = 0_u32;
+        let mut absorbed = 0_u8;
+        for vessel in vessels {
+            let cost =
+                std::mem::take(&mut self.units[vessel].enemy_state.flame_reaver_vessel_hp_cost);
+            total_heal = total_heal.saturating_add(cost);
+            absorbed = absorbed.saturating_add(1);
+            self.units[vessel].enemy_state.summon_owner = None;
+            self.units[vessel].enemy_state.flame_reaver_co_sacrifice = false;
+            self.units[vessel].hp = 0;
+            self.units[vessel].departed = true;
+            self.units[vessel].enemy_state.dormant_summon = true;
+        }
+        let heal = total_heal.min(self.units[boss].enemy_state.flame_reaver_agony_pool);
+        self.units[boss].enemy_state.flame_reaver_agony_pool = self.units[boss]
+            .enemy_state
+            .flame_reaver_agony_pool
+            .saturating_sub(heal);
+        if heal > 0 && self.units[boss].hp > 0 {
+            self.restore_hp_unmodified(boss, boss, heal);
+        }
+        if grant_calamity && absorbed > 0 {
+            let stacks = &mut self.units[boss].enemy_state.flame_reaver_calamity_stacks;
+            *stacks = stacks.saturating_add(absorbed).min(max_calamity);
+        }
+    }
+
+    fn flame_reaver_on_vessel_defeated(&mut self, actor: usize, vessel: usize, boss: usize) {
+        let lost_cost =
+            std::mem::take(&mut self.units[vessel].enemy_state.flame_reaver_vessel_hp_cost);
+        self.units[vessel].enemy_state.dormant_summon = true;
+        self.units[vessel].enemy_state.summon_owner = None;
+        self.units[boss].enemy_state.flame_reaver_agony_pool = self.units[boss]
+            .enemy_state
+            .flame_reaver_agony_pool
+            .saturating_sub(lost_cost);
+
+        let (dr_per_stack_bp, hp_cost_bp) = match &self.plan.units[boss].kit {
+            Kit::OfficialEnemy(kit) => match kit.passive {
+                EnemyPassiveKind::FlameReaverBoss {
+                    dr_per_stack_bp,
+                    hp_cost_bp,
+                    ..
+                } => (dr_per_stack_bp, hp_cost_bp),
+                _ => (1_000, 500),
+            },
+            _ => (1_000, 500),
+        };
+        let (p1_dmg_bp, p2_dmg_bp) = match &self.plan.units[vessel].kit {
+            Kit::OfficialEnemy(kit) => match kit.passive {
+                EnemyPassiveKind::FlameReaverVessel {
+                    p1_death_dmg_bp,
+                    p2_death_dmg_bp,
+                } => (p1_death_dmg_bp, p2_death_dmg_bp),
+                _ => (600, 200),
+            },
+            _ => (600, 200),
+        };
+        // 403401010 永别的决绝: lose 1 stack of DR per defeated vessel.
+        {
+            let state = &mut self.units[boss].enemy_state;
+            state.flame_reaver_dr_stacks = state.flame_reaver_dr_stacks.saturating_sub(1);
+            state.damage_reduction_bp =
+                dr_per_stack_bp.saturating_mul(u32::from(state.flame_reaver_dr_stacks));
+        }
+        // 403401008 / 403202003 / 403202004: Physical HP backlash to Flame Reaver.
+        let phase = self.units[boss].enemy_state.boss_phase;
+        let backlash_bp = if phase >= 2 { p2_dmg_bp } else { p1_dmg_bp };
+        let backlash = percentage_of(self.effective_max_hp(boss), backlash_bp).max(1);
+        if self.units[boss].hp > 0 {
+            self.deal_damage(actor, boss, DamageKind::Additional, backlash, false);
+        }
+        // 403401009 迷失的共祭 (Phase 2): if 灾难之力 > 0, consume 1 stack & HP% to immediately re-summon vessel.
+        if self.units[boss].hp > 0
+            && self.units[boss].enemy_state.boss_phase >= 2
+            && self.units[boss].enemy_state.flame_reaver_calamity_stacks > 0
+        {
+            self.units[boss].enemy_state.flame_reaver_calamity_stacks -= 1;
+            self.flame_reaver_summon_vessels(boss, 1, 2, hp_cost_bp);
+        }
     }
 }
 
