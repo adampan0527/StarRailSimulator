@@ -588,6 +588,10 @@ impl Battle<'_> {
         if aquila_temp_dmg > 0 {
             total.damage_bp = total.damage_bp.saturating_add(aquila_temp_dmg);
         }
+        if self.units[context.actor].nikador_glory_stacks > 0 {
+            let glory_dmg_bp = u32::from(self.units[context.actor].nikador_glory_stacks) * 1_000;
+            total.damage_bp = total.damage_bp.saturating_add(glory_dmg_bp);
+        }
         for source in self.allies().filter(|&source| allow(source)) {
             total.add(self.offense_buffs_from(source, context));
         }
