@@ -257,6 +257,9 @@ struct UnitState {
     manta_virus_source: usize,
     sam_predator_break_bp: u32,
     sam_predator_expires_after_turn: u32,
+    anti_creator_time_lock_value: u8,
+    anti_creator_time_lock_advance_step: u8,
+    anti_creator_black_blood_hp_cap_reduction_bp: u32,
     enemy_state: enemy::EnemyRuntimeState,
 }
 
@@ -332,6 +335,7 @@ pub struct Battle<'a> {
     manta_passive_up_virus_trigger_bp: u32,
     active_manta_virus_transfer: Option<(u32, u32, u32)>,
     sunday_team_shield: u32,
+    anti_creator_black_blood_sp_cap_reduction: u8,
 }
 
 impl<'a> Battle<'a> {
@@ -498,6 +502,9 @@ impl<'a> Battle<'a> {
                     manta_virus_source: 0,
                     sam_predator_break_bp: 0,
                     sam_predator_expires_after_turn: 0,
+                    anti_creator_time_lock_value: 0,
+                    anti_creator_time_lock_advance_step: 0,
+                    anti_creator_black_blood_hp_cap_reduction_bp: 0,
                     enemy_state: match &unit.kit {
                         Kit::OfficialEnemy(kit) => kit.init_runtime_state(),
                         _ => enemy::EnemyRuntimeState::default(),
@@ -580,6 +587,7 @@ impl<'a> Battle<'a> {
             manta_passive_up_virus_trigger_bp: 0,
             active_manta_virus_transfer: None,
             sunday_team_shield: 0,
+            anti_creator_black_blood_sp_cap_reduction: 0,
         };
         battle.emit(EventKind::WaveStarted, None, None);
         battle.setup_aha();
@@ -705,6 +713,8 @@ impl<'a> Battle<'a> {
                 if target.is_some_and(|unit| {
                     self.units[unit].enemy_state.stealth
                         || self.units[unit].enemy_state.aventurine_gamble_active
+                        || self.units[unit].enemy_state.anti_creator_skill07_charging
+                        || self.units[unit].enemy_state.irontomb_linked_to_core
                 }) {
                     return Err(BattleError::InvalidTarget);
                 }
@@ -1139,7 +1149,9 @@ impl<'a> Battle<'a> {
                     self.is_targetable(unit)
                         && (!matches!(ability.target, Target::Enemy)
                             || (!self.units[unit].enemy_state.stealth
-                                && !self.units[unit].enemy_state.aventurine_gamble_active))
+                                && !self.units[unit].enemy_state.aventurine_gamble_active
+                                && !self.units[unit].enemy_state.anti_creator_skill07_charging
+                                && !self.units[unit].enemy_state.irontomb_linked_to_core))
                         && forced_target.is_none_or(|forced| forced == unit)
                         && (!matches!(ability.target, Target::OtherAlly) || unit != actor)
                 }) {
@@ -1490,7 +1502,10 @@ impl<'a> Battle<'a> {
     fn scheduled_turns(&self) -> impl Iterator<Item = (u64, bool, TurnSlot)> {
         let units = self
             .turn_candidates()
-            .filter(|&unit| self.territory_owner != Some(unit))
+            .filter(|&unit| {
+                self.territory_owner != Some(unit)
+                    && self.units[unit].anti_creator_time_lock_value == 0
+            })
             .map(|unit| {
                 let state = &self.units[unit];
                 (
@@ -1595,7 +1610,10 @@ impl<'a> Battle<'a> {
                     .saturating_sub(delta * countdown.speed_micros);
             }
             for unit in self.allies().chain(self.enemies()) {
-                if self.available_for_ordinary_turn(unit) && self.territory_owner != Some(unit) {
+                if self.available_for_ordinary_turn(unit)
+                    && self.territory_owner != Some(unit)
+                    && self.units[unit].anti_creator_time_lock_value == 0
+                {
                     let consumed = delta * self.speed_micros(unit);
                     self.units[unit].gauge_quanta =
                         self.units[unit].gauge_quanta.saturating_sub(consumed);
@@ -1951,6 +1969,25 @@ impl<'a> Battle<'a> {
             {
                 self.init_sunday_choir_wave(enemy);
             }
+            if self.units[enemy].hp > 0
+                && matches!(
+                    &self.plan.units[enemy].kit,
+                    Kit::OfficialEnemy(kit)
+                        if matches!(kit.passive, enemy::EnemyPassiveKind::AntiCreatorCore { .. })
+                )
+            {
+                self.init_anti_creator_wave(enemy);
+            }
+            if self.units[enemy].hp > 0
+                && self.units[enemy].enemy_state.summon_owner.is_none()
+                && matches!(
+                    &self.plan.units[enemy].kit,
+                    Kit::OfficialEnemy(kit)
+                        if matches!(kit.passive, enemy::EnemyPassiveKind::IrontombPhantom)
+                )
+            {
+                self.init_irontomb_standalone_wave(enemy);
+            }
         }
         self.activate_initial_war_armor_halos();
         for owner in self.allies() {
@@ -1976,12 +2013,15 @@ impl<'a> Battle<'a> {
     }
 
     fn skill_point_cap(&self) -> u8 {
-        SKILL_POINT_CAP
+        let base_cap = SKILL_POINT_CAP
             + self
                 .allies()
                 .filter(|&actor| self.is_targetable(actor))
                 .map(|actor| self.plan.units[actor].kit.skill_point_cap_bonus())
-                .sum::<u8>()
+                .sum::<u8>();
+        base_cap
+            .saturating_sub(self.anti_creator_black_blood_sp_cap_reduction)
+            .max(1)
     }
 
     // Only the caller decides whether overflow is banked or discarded.
