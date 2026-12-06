@@ -265,6 +265,17 @@ pub(super) struct EnemyRuntimeState {
     pub judge_of_oblivion_marked_targets: Vec<usize>,
     pub judge_of_oblivion_broken_vuln_active: bool,
     pub judge_of_oblivion_execution_owner: Option<usize>,
+    pub sparkle_con_pk_active: bool,
+    pub sparkle_con_pk_opened_in_phase: bool,
+    pub sparkle_con_duelist: Option<usize>,
+    pub sparkle_con_ally_popularity: u8,
+    pub sparkle_con_enemy_popularity_drop: u8,
+    pub sparkle_con_retained_dr_bp: u32,
+    pub pom_pom_king_steam_active: bool,
+    pub pom_pom_king_antibacterial_stacks: u8,
+    pub pom_pom_king_charged: bool,
+    pub pom_pom_king_ally_nanny_active: bool,
+    pub pom_pom_king_ally_nanny_charge: u32,
 }
 
 impl EnemyRuntimeState {
@@ -922,6 +933,40 @@ pub(super) enum EnemyPassiveKind {
         broken_vuln_bp: u32,
         break_self_dmg_bp: u32,
         execution_death_toughness: u16,
+    },
+    SparkleConBoss {
+        main_dr_bp: u32,
+        hp_advance_threshold_bp: u32,
+        max_popularity: u8,
+        popularity_advance_bp: u16,
+        reward_dmg_per_stack_bp: u32,
+        pk_win_vuln_bp: u32,
+        pk_win_delay_bp: u16,
+        pk_win_sp: u32,
+        pk_win_aha_punchline: u32,
+        pk_p1_fail_mult_bp: u32,
+        pk_p1_fail_entangle_delay_bp: u16,
+        pk_p2_fail_base_mult_bp: u32,
+        pk_p2_fail_bonus_mult_bp: u32,
+    },
+    SparkleConOutputNode {
+        is_ally_node: bool,
+    },
+    SparkleConAssistant,
+    PomPomKingBoss {
+        nanny_charge_threshold: u32,
+        nanny_true_dmg_bp: u32,
+        steam_dmg_boost_bp: u32,
+        steam_stacks: u8,
+        steam_dr_bp: u32,
+        steam_exit_dmg_bp: u32,
+        labor_true_dmg_bp: u32,
+        labor_punchline: u32,
+        labor_turns: u8,
+        labor_sp: u32,
+    },
+    PomPomKingEnemyNanny {
+        death_punchline: u32,
     },
 }
 
@@ -2359,6 +2404,42 @@ pub(super) enum EnemySkillAction {
         hp_threshold_bp: u32,
         sp_hit_milli: u32,
     },
+    SparkleConOpenPk {
+        main_dr_bp: u32,
+    },
+    SparkleConPushStream {
+        advance_bp: u16,
+        dmg_boost_bp: u32,
+        turns: u32,
+    },
+    SparkleConOutputNodeAct {
+        is_ally_node: bool,
+    },
+    PomPomKingSteamWash {
+        dmg_boost_bp: u32,
+        stacks: u8,
+        dr_bp: u32,
+    },
+    PomPomKingAoEPunchline {
+        element: Element,
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+        punchline: u32,
+    },
+    PomPomKingSoapBubbles {
+        element: Element,
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+        punchline: u32,
+        labor_turns: u8,
+    },
+    PomPomKingPrepareDuty,
+    PomPomKingSaturatedClean {
+        element: Element,
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+        punchline: u32,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -2462,6 +2543,11 @@ pub(super) enum EliteAiKind {
     PolluxArm,
     ZandarBoss,
     JudgeOfOblivionBoss,
+    SparkleConBoss,
+    SparkleConOutputNode,
+    SparkleConAssistant,
+    PomPomKingBoss,
+    PomPomKingEnemyNanny,
 }
 
 #[derive(Clone, Debug)]
@@ -2841,6 +2927,17 @@ impl OfficialEnemyKit {
             judge_of_oblivion_marked_targets: Vec::new(),
             judge_of_oblivion_broken_vuln_active: false,
             judge_of_oblivion_execution_owner: None,
+            sparkle_con_pk_active: false,
+            sparkle_con_pk_opened_in_phase: false,
+            sparkle_con_duelist: None,
+            sparkle_con_ally_popularity: 0,
+            sparkle_con_enemy_popularity_drop: 0,
+            sparkle_con_retained_dr_bp: 0,
+            pom_pom_king_steam_active: false,
+            pom_pom_king_antibacterial_stacks: 0,
+            pom_pom_king_charged: false,
+            pom_pom_king_ally_nanny_active: false,
+            pom_pom_king_ally_nanny_charge: 0,
         }
     }
 
@@ -6095,6 +6192,174 @@ fn select_elite_skill(
                 }
             }
         }
+        // 5014010 火花大会@Official (Monster_W5_Vtuber_00_AI):
+        // skills: 0=Skill01(网络对线！), 1=Skill02(节奏带起来！), 2=Skill03(抬你上麦！), 3=Skill04(推流)
+        EliteAiKind::SparkleConBoss => {
+            if state.boss_phase <= 1 {
+                match state.ai_flag {
+                    0 => {
+                        state.ai_flag = 1;
+                        Some(1) // Skill02
+                    }
+                    1 => {
+                        state.ai_flag = 2;
+                        Some(0) // Skill01
+                    }
+                    2 => {
+                        if ctx.has_more_actions {
+                            state.ai_flag = 2;
+                            Some(1) // Skill02
+                        } else {
+                            state.ai_flag = 3;
+                            Some(2) // Skill03 抬你上麦！
+                        }
+                    }
+                    3 => {
+                        state.ai_flag = 3;
+                        Some(3) // Skill04 推流
+                    }
+                    _ => {
+                        state.ai_flag = 0;
+                        Some(0) // Skill01
+                    }
+                }
+            } else {
+                match state.ai_flag {
+                    0 => {
+                        state.ai_flag = 1;
+                        Some(0) // Skill01
+                    }
+                    1 => {
+                        state.ai_flag = 2;
+                        Some(1) // Skill02
+                    }
+                    2 => {
+                        if ctx.has_more_actions {
+                            state.ai_flag = 2;
+                            Some(0) // Skill01
+                        } else {
+                            state.ai_flag = 3;
+                            Some(2) // Skill03 抬你上麦！
+                        }
+                    }
+                    3 => {
+                        state.ai_flag = 3;
+                        Some(3) // Skill04 推流
+                    }
+                    _ => {
+                        state.ai_flag = 0;
+                        Some(1) // Skill02
+                    }
+                }
+            }
+        }
+        // 5012070 1号输出端 / 5012080 2号输出端: single action (涨粉 / 掉粉)
+        EliteAiKind::SparkleConOutputNode => Some(0),
+        // 5014011 直播小助手: alternates Skill01 (网络对线！) and Skill02 (节奏带起来！)
+        EliteAiKind::SparkleConAssistant => {
+            let idx = usize::from(state.ai_flag % 2);
+            state.ai_flag = state.ai_flag.wrapping_add(1);
+            Some(idx)
+        }
+        // 5014020 合金机铠•帕姆王 (Monster_W5_Pam_00_AI):
+        // skills: 0=Skill01(灵魂修正剪), 1=Skill02(无死角洗涤), 2=Skill03(高温消毒模式),
+        //         3=Skill04(强效肥皂泡), 4=Skill05(值日准备中…), 5=Skill06(饱和式大扫除！)
+        EliteAiKind::PomPomKingBoss => {
+            if state.boss_phase <= 1 {
+                match state.ai_flag {
+                    1 => {
+                        state.ai_flag = 2;
+                        Some(0) // Skill01
+                    }
+                    2 => {
+                        if ctx.has_more_actions {
+                            state.ai_flag = 2;
+                            Some(0) // Skill01
+                        } else {
+                            state.ai_flag = 3;
+                            Some(2) // Skill03 高温消毒模式
+                        }
+                    }
+                    3 => {
+                        state.ai_flag = 4;
+                        Some(0) // Skill01
+                    }
+                    4 => {
+                        if ctx.has_more_actions {
+                            state.ai_flag = 4;
+                            Some(0) // Skill01
+                        } else {
+                            state.ai_flag = 3;
+                            Some(1) // Skill02 无死角洗涤
+                        }
+                    }
+                    _ => {
+                        state.ai_flag = 2;
+                        Some(0) // Skill01
+                    }
+                }
+            } else {
+                match state.ai_flag {
+                    1 => {
+                        state.ai_flag = 2;
+                        Some(3) // Skill04 强效肥皂泡
+                    }
+                    2 => {
+                        if ctx.has_more_actions {
+                            state.ai_flag = 2;
+                            Some(0) // Skill01
+                        } else {
+                            state.ai_flag = 3;
+                            Some(1) // Skill02 无死角洗涤
+                        }
+                    }
+                    3 => {
+                        state.ai_flag = 4;
+                        Some(1) // Skill02 无死角洗涤
+                    }
+                    4 => {
+                        if ctx.has_more_actions {
+                            state.ai_flag = 4;
+                            Some(1) // Skill02
+                        } else {
+                            state.ai_flag = 5;
+                            Some(4) // Skill05 值日准备中…
+                        }
+                    }
+                    5 => {
+                        state.ai_flag = 6;
+                        Some(5) // Skill06 饱和式大扫除！
+                    }
+                    6 => {
+                        if ctx.has_more_actions {
+                            state.ai_flag = 8;
+                            Some(0) // Skill01
+                        } else {
+                            state.ai_flag = 7;
+                            Some(0) // Skill01
+                        }
+                    }
+                    7 => {
+                        state.ai_flag = 8;
+                        Some(3) // Skill04 强效肥皂泡
+                    }
+                    8 => {
+                        state.ai_flag = 3;
+                        Some(1) // Skill02 无死角洗涤
+                    }
+                    _ => {
+                        state.ai_flag = 2;
+                        Some(3) // Skill04
+                    }
+                }
+            }
+        }
+        // 5012120 「合金保姆」: alternates Skill01 (扫除) and Skill02 (泼脏水)
+        EliteAiKind::PomPomKingEnemyNanny => {
+            let idx = usize::from(state.ai_flag % 2);
+            state.ai_flag = state.ai_flag.wrapping_add(1);
+            Some(idx)
+        }
     }
 }
 
@@ -6209,7 +6474,7 @@ fn catalog() -> Result<&'static EnemyCatalog, BattleError> {
 /// Xianzhou regular units + Batch 10 of 5 Jarilo-VI / Xianzhou Elites & IPC Performance Point team)
 /// whose AI state machines, skill multipliers, hit splits, passive hooks, and secondary effects
 /// have been verified against `ConfigAI`, `ConfigCharacter`, and `ConfigAbility`.
-const VERIFIED_OFFICIAL_ENEMIES: [&str; 135] = [
+const VERIFIED_OFFICIAL_ENEMIES: [&str; 137] = [
     "8001010", // 炎华造物
     "8001020", // 霜晶造物
     "1002040", // 银鬃近卫
@@ -6362,6 +6627,9 @@ const VERIFIED_OFFICIAL_ENEMIES: [&str; 135] = [
     // Batch 28: Amphoreus Dual Bosses (Zandar & Judge of Oblivion)
     "4044010", // 第一位天才，隐德来希，赞达尔
     "4064010", // 金血忆灵•裁定忘却之形
+    // Batch 29: Planarcadia Dual Bosses (SparkleCon & Pom-Pom King)
+    "5014010", // 火花大会@Official
+    "5014020", // 合金机铠•帕姆王
 ];
 
 pub fn supports_official_enemy(enemy_id: &str) -> bool {
@@ -7961,6 +8229,188 @@ pub(super) fn build_official_enemy_summon(
                     },
                 },
             ],
+        };
+        let stats = Stats {
+            level: enemy.level,
+            hp,
+            base_hp: hp,
+            attack,
+            base_attack: attack,
+            defense,
+            base_defense: defense,
+            base_aggro: 100,
+            base_speed_micros: speed_micros,
+            flat_speed_micros: 0,
+            resist_bp,
+            crit_rate_bp: 0,
+            crit_damage_bp: 0,
+            element_damage_bp: [0; Element::COUNT],
+            break_effect_bp: 0,
+            effect_hit_rate_bp: ehr_bp,
+            effect_resistance_bp: eres_bp,
+            energy_regeneration_bp: 0,
+        };
+        return Ok((kit, stats));
+    }
+    if matches!(
+        enemy.enemy_id.as_str(),
+        "5012070" | "5012080" | "5014011" | "5012120"
+    ) {
+        // Batch 29 synthetic summons verified against 4.7.0 MonsterTemplateConfig / MonsterConfig / MonsterSkillConfig:
+        // - 5012070 1号输出端: HPBase=46.5, ATK=18, DEF=210, SPD=120, Stance=300 (100), Weak=[Wind, Quantum, Imaginary]
+        // - 5012080 2号输出端: HPBase=46.5, ATK=18, DEF=210, SPD=120, Stance=300 (100), Weak=[Wind, Quantum, Imaginary]
+        // - 5014011 直播小助手: HPBase=837, ATK=18, DEF=210, SPD=144, Stance=450 (150), Weak=[Fire, Quantum, Imaginary]
+        // - 5012120 「合金保姆」: HPBase=279, ATK=18, DEF=210, SPD=160, Stance=180 (60), Weak=[Fire, Thunder, Imaginary]
+        let catalog = catalog()?;
+        let curves = catalog.level_curves.get(&1).ok_or_else(|| {
+            BattleError::UnsupportedData(format!(
+                "enemy {} missing hardLevelGroup 1",
+                enemy.enemy_id
+            ))
+        })?;
+        let curve = curves
+            .get(usize::from(enemy.level - 1))
+            .filter(|row| row.level == enemy.level)
+            .ok_or_else(|| {
+                BattleError::InvalidInput(format!(
+                    "enemy {} missing level curve {}",
+                    enemy.enemy_id, enemy.level
+                ))
+            })?;
+        let (hp_base, spd_base, stance_base, weaknesses, passive, selector, skills) =
+            match enemy.enemy_id.as_str() {
+                "5012070" | "5012080" => {
+                    let is_ally_node = enemy.enemy_id == "5012070";
+                    let mut w = [false; Element::COUNT];
+                    w[Element::Wind.index()] = true;
+                    w[Element::Quantum.index()] = true;
+                    w[Element::Imaginary.index()] = true;
+                    (
+                        46.5_f64,
+                        120.0_f64,
+                        300.0_f64,
+                        w,
+                        EnemyPassiveKind::SparkleConOutputNode { is_ally_node },
+                        EnemyActionSelector::Elite(EliteAiKind::SparkleConOutputNode),
+                        vec![EnemySkillPlan {
+                            id: format!("{}01", enemy.enemy_id),
+                            action: EnemySkillAction::SparkleConOutputNodeAct { is_ally_node },
+                        }],
+                    )
+                }
+                "5014011" => {
+                    let mut w = [false; Element::COUNT];
+                    w[Element::Fire.index()] = true;
+                    w[Element::Quantum.index()] = true;
+                    w[Element::Imaginary.index()] = true;
+                    (
+                        837.0_f64,
+                        144.0_f64,
+                        450.0_f64,
+                        w,
+                        EnemyPassiveKind::SparkleConAssistant,
+                        EnemyActionSelector::Elite(EliteAiKind::SparkleConAssistant),
+                        vec![
+                            EnemySkillPlan {
+                                id: "501401101".into(),
+                                action: EnemySkillAction::SingleAttack {
+                                    element: Element::Quantum,
+                                    multiplier_bp: 25_000, // param[0]=2.5
+                                    sp_hit_milli: 10_000,  // spHitBase=10
+                                    on_hit: None,
+                                },
+                            },
+                            EnemySkillPlan {
+                                id: "501401102".into(),
+                                action: EnemySkillAction::AllAttack {
+                                    element: Element::Quantum,
+                                    multiplier_bp: 35_000, // param[0]=3.5
+                                    sp_hit_milli: 10_000,  // spHitBase=10
+                                    on_hit: None,
+                                },
+                            },
+                        ],
+                    )
+                }
+                _ => {
+                    // 5012120 「合金保姆」
+                    let mut w = [false; Element::COUNT];
+                    w[Element::Fire.index()] = true;
+                    w[Element::Thunder.index()] = true;
+                    w[Element::Imaginary.index()] = true;
+                    (
+                        279.0_f64,
+                        160.0_f64,
+                        180.0_f64,
+                        w,
+                        EnemyPassiveKind::PomPomKingEnemyNanny {
+                            death_punchline: 5, // 501212003 param[0]=5
+                        },
+                        EnemyActionSelector::Elite(EliteAiKind::PomPomKingEnemyNanny),
+                        vec![
+                            EnemySkillPlan {
+                                id: "501212001".into(),
+                                action: EnemySkillAction::SingleAttack {
+                                    element: Element::Quantum,
+                                    multiplier_bp: 30_000, // param[0]=3
+                                    sp_hit_milli: 10_000,  // spHitBase=10
+                                    on_hit: None,
+                                },
+                            },
+                            EnemySkillPlan {
+                                id: "501212002".into(),
+                                action: EnemySkillAction::SingleAttack {
+                                    element: Element::Quantum,
+                                    multiplier_bp: 20_000, // param[0]=2
+                                    sp_hit_milli: 10_000,  // spHitBase=10
+                                    on_hit: Some(EnemyOnHit::Debuff {
+                                        kind: EnemyDebuffKind::DefenseDown,
+                                        base_chance_bp: 10_000,
+                                        magnitude_bp: 5_000, // param[1]=0.5
+                                        turns: 2,            // param[2]=2
+                                    }),
+                                },
+                            },
+                        ],
+                    )
+                }
+            };
+        let hp = scaled_u32(hp_base * curve.hp_ratio, "hp", &enemy.enemy_id)?.max(1);
+        let attack = scaled_u32(18.0 * curve.attack_ratio, "attack", &enemy.enemy_id)?;
+        let defense = scaled_u32(210.0 * curve.defense_ratio, "defense", &enemy.enemy_id)?;
+        let speed_micros = scaled_u64(
+            spd_base * curve.speed_ratio * 1_000_000.0,
+            "speed",
+            &enemy.enemy_id,
+        )?;
+        let toughness =
+            (scaled_u32(stance_base / 3.0, "toughness", &enemy.enemy_id)? as u16).max(1);
+        let ehr_bp = ratio_to_bp(curve.status_probability, "effectHitRate", &enemy.enemy_id)?;
+        let eres_bp = ratio_to_bp(
+            0.1 + curve.status_resistance,
+            "effectResistance",
+            &enemy.enemy_id,
+        )?;
+        let mut resist_bp = [2_000_i16; Element::COUNT];
+        for (idx, is_weak) in weaknesses.iter().enumerate() {
+            if *is_weak {
+                resist_bp[idx] = 0;
+            }
+        }
+        let kit = OfficialEnemyKit {
+            enemy_id: enemy.enemy_id.clone(),
+            rank_tier: 1,
+            max_toughness: toughness,
+            weakness: weaknesses,
+            initial_delay_ratio_bp: 10_000,
+            actions_per_turn: 1,
+            starts_dormant: true,
+            prefers_team_target_lock: false,
+            summon_specs: Vec::new(),
+            passive,
+            debuff_resist_bp: Vec::new(),
+            selector,
+            skills,
         };
         let stats = Stats {
             level: enemy.level,
@@ -15211,6 +15661,160 @@ fn build_verified_elite_kit(raw: &RawEnemy) -> Result<Option<EliteKitSpec>, Batt
                     broken_vuln_bp: param_bp(sp, 2)?,
                     break_self_dmg_bp: param_bp(sp, 3)?,
                     execution_death_toughness: s2_death_tough,
+                },
+                skills,
+            }))
+        }
+        // 5014010 火花大会@Official (Monster_W5_Vtuber_00):
+        // 2-phase Planarcadia boss with 连麦PK (duelist + sub-battlefield 直播小助手 + main-stage 1号/2号输出端).
+        "5014010" => {
+            let s1 = find_skill("501401001")?; // 网络对线！ params=[3.5], spHit=10
+            let s2 = find_skill("501401002")?; // 节奏带起来！ params=[3.5], spHit=10
+            let s3 = find_skill("501401003")?; // 抬你上麦！ params=[0.6, 0, 4, 0.3, 0.6, 0.3]
+            let s4 = find_skill("501401004")?; // 推流 params=[0.25, 0.25, 1]
+            let s6 = find_skill("501401006")?; // 开始控评！ params=[1, 2, 6, 1, 20, 6, 0.5, 0.5, 0.5]
+            let s7 = find_skill("501401008")?; // 弹幕满载！ params=[12, 2, 0.1, 2, 1.2, 1, 0.5, 0.5]
+            let sp1 = find_skill("501401009")?; // 好感度调整 params=[4, 0.2, 0.4]
+            let sp2 = find_skill("501401010")?; // 粉丝的狂欢 params=[0.75]
+            let main_dr_bp = param_bp(sp2, 0)?;
+            let skills = vec![
+                EnemySkillPlan {
+                    id: s1.id.clone(),
+                    action: EnemySkillAction::SingleAttack {
+                        element: Element::Quantum,
+                        multiplier_bp: param_bp(s1, 0)?,
+                        sp_hit_milli: sp_milli(s1)?,
+                        on_hit: None,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s2.id.clone(),
+                    action: EnemySkillAction::AllAttack {
+                        element: Element::Quantum,
+                        multiplier_bp: param_bp(s2, 0)?,
+                        sp_hit_milli: sp_milli(s2)?,
+                        on_hit: None,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s3.id.clone(),
+                    action: EnemySkillAction::SparkleConOpenPk { main_dr_bp },
+                },
+                EnemySkillPlan {
+                    id: s4.id.clone(),
+                    action: EnemySkillAction::SparkleConPushStream {
+                        advance_bp: param_u16_bp(s4, 0)?,
+                        dmg_boost_bp: param_bp(s4, 1)?,
+                        turns: param_u32(s4, 2)?.max(1),
+                    },
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::SparkleConBoss),
+                actions_per_turn: 2,
+                summon_specs: vec!["5012070".into(), "5012080".into(), "5014011".into()],
+                passive: EnemyPassiveKind::SparkleConBoss {
+                    main_dr_bp,
+                    hp_advance_threshold_bp: param_bp(s3, 0)?,
+                    max_popularity: param_u32(sp1, 0)? as u8,
+                    popularity_advance_bp: param_u16_bp(sp1, 1)?,
+                    reward_dmg_per_stack_bp: param_bp(sp1, 1)?,
+                    pk_win_vuln_bp: param_bp(s6, 6)?,
+                    pk_win_delay_bp: param_u16_bp(s6, 7)?,
+                    pk_win_sp: param_u32(s6, 1)?,
+                    pk_win_aha_punchline: param_u32(s6, 4)?,
+                    pk_p1_fail_mult_bp: param_bp(s6, 2)?,
+                    pk_p1_fail_entangle_delay_bp: param_u16_bp(s6, 8)?,
+                    pk_p2_fail_base_mult_bp: param_bp(s7, 1)?.saturating_add(param_bp(s7, 5)?),
+                    pk_p2_fail_bonus_mult_bp: param_bp(s7, 1)?.saturating_add(param_bp(s7, 5)?),
+                },
+                skills,
+            }))
+        }
+        // 5014020 合金机铠•帕姆王 (Monster_W5_Pam_00):
+        // 2-phase Planarcadia boss with 蒸汽洗涤/长效抗菌, 会场秩序维持 countdown, 合金保姆, 劳动最快乐！, 摩拳擦掌.
+        "5014020" => {
+            let s1 = find_skill("501402001")?; // 灵魂修正剪 params=[3, 0], spHit=10
+            let s2 = find_skill("501402002")?; // 无死角洗涤 params=[3, 3], spHit=10
+            let s3 = find_skill("501402003")?; // 高温消毒模式 params=[0.3, 2, 0.3, 0.1, 2, 0.45]
+            let s4 = find_skill("501402004")?; // 强效肥皂泡 params=[1.5, 1, 0.02, 5, 2, 1], spHit=10
+            let s5 = find_skill("501402005")?; // 值日准备中… params=[]
+            let s6 = find_skill("501402006")?; // 饱和式大扫除！ params=[5, 8], spHit=15
+            let sp1 = find_skill("501402008")?; // 洗地机之乱 params=[20, 0.55, 0, 10, 0.6, 0.8]
+            let steam_dmg_boost_bp = param_bp(s3, 0)?;
+            let steam_stacks = param_u32(s3, 1)? as u8;
+            let steam_dr_bp = param_bp(s3, 2)?;
+            let steam_exit_dmg_bp = param_bp(s3, 3)?;
+            let labor_true_dmg_bp = param_bp(s4, 2)?;
+            let labor_punchline = param_u32(s4, 3)?;
+            let labor_turns = param_u32(s4, 4)? as u8;
+            let labor_sp = param_u32(s4, 5)?;
+            let skills = vec![
+                EnemySkillPlan {
+                    id: s1.id.clone(),
+                    action: EnemySkillAction::SingleAttack {
+                        element: Element::Quantum,
+                        multiplier_bp: param_bp(s1, 0)?,
+                        sp_hit_milli: sp_milli(s1)?,
+                        on_hit: None,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s2.id.clone(),
+                    action: EnemySkillAction::PomPomKingAoEPunchline {
+                        element: Element::Quantum,
+                        multiplier_bp: param_bp(s2, 0)?,
+                        sp_hit_milli: sp_milli(s2)?,
+                        punchline: param_u32(s2, 1)?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s3.id.clone(),
+                    action: EnemySkillAction::PomPomKingSteamWash {
+                        dmg_boost_bp: steam_dmg_boost_bp,
+                        stacks: steam_stacks,
+                        dr_bp: steam_dr_bp,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s4.id.clone(),
+                    action: EnemySkillAction::PomPomKingSoapBubbles {
+                        element: Element::Quantum,
+                        multiplier_bp: param_bp(s4, 0)?,
+                        sp_hit_milli: sp_milli(s4)?,
+                        punchline: param_u32(s4, 1)?,
+                        labor_turns,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s5.id.clone(),
+                    action: EnemySkillAction::PomPomKingPrepareDuty,
+                },
+                EnemySkillPlan {
+                    id: s6.id.clone(),
+                    action: EnemySkillAction::PomPomKingSaturatedClean {
+                        element: Element::Quantum,
+                        multiplier_bp: param_bp(s6, 0)?,
+                        sp_hit_milli: sp_milli(s6)?,
+                        punchline: param_u32(s6, 1)?,
+                    },
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::PomPomKingBoss),
+                actions_per_turn: 2,
+                summon_specs: vec!["5012120".into(), "5012120".into()],
+                passive: EnemyPassiveKind::PomPomKingBoss {
+                    nanny_charge_threshold: param_u32(sp1, 0)?,
+                    nanny_true_dmg_bp: param_u32(sp1, 3)?.saturating_mul(100),
+                    steam_dmg_boost_bp,
+                    steam_stacks,
+                    steam_dr_bp,
+                    steam_exit_dmg_bp,
+                    labor_true_dmg_bp,
+                    labor_punchline,
+                    labor_turns,
+                    labor_sp,
                 },
                 skills,
             }))

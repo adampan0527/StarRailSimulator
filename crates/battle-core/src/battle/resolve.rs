@@ -10587,6 +10587,120 @@ impl Battle<'_> {
                 }
                 EnemyTurnFlow::Continue
             }
+            EnemySkillAction::SparkleConOpenPk { main_dr_bp } => {
+                self.sparkle_con_open_pk(actor, main_dr_bp);
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::SparkleConPushStream {
+                advance_bp,
+                dmg_boost_bp,
+                turns,
+            } => {
+                self.sparkle_con_push_stream(actor, advance_bp, dmg_boost_bp, turns);
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::SparkleConOutputNodeAct { is_ally_node } => {
+                self.sparkle_con_output_node_act(actor, is_ally_node);
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::PomPomKingSteamWash {
+                dmg_boost_bp,
+                stacks,
+                dr_bp,
+            } => {
+                let state = &mut self.units[actor].enemy_state;
+                state.pom_pom_king_steam_active = true;
+                state.pom_pom_king_antibacterial_stacks = stacks;
+                state.enhanced_state = true;
+                state.enhanced_damage_bonus_bp = dmg_boost_bp;
+                state.damage_reduction_bp = dr_bp;
+                self.emit(
+                    EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                    Some(actor),
+                    Some(actor),
+                );
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::PomPomKingAoEPunchline {
+                element,
+                multiplier_bp,
+                sp_hit_milli,
+                punchline,
+            } => {
+                let targets: Vec<_> = self
+                    .party_units()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .map(|unit| (unit, multiplier_bp, sp_hit_milli))
+                    .collect();
+                if let Some(&(primary, _, _)) = targets.first() {
+                    self.resolve_official_enemy_multi_hit(actor, primary, &targets, element, None);
+                }
+                self.grant_punchline_from_enemy(actor, punchline);
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::PomPomKingSoapBubbles {
+                element,
+                multiplier_bp,
+                sp_hit_milli,
+                punchline,
+                labor_turns,
+            } => {
+                let targets: Vec<_> = self
+                    .party_units()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .map(|unit| (unit, multiplier_bp, sp_hit_milli))
+                    .collect();
+                if let Some(&(primary, _, _)) = targets.first() {
+                    self.resolve_official_enemy_multi_hit(actor, primary, &targets, element, None);
+                }
+                for unit in self.party_units() {
+                    if self.units[unit].hp > 0 && self.can_enemy_target(unit) {
+                        self.units[unit].pom_pom_king_labor_joy_turns = labor_turns.max(1);
+                    }
+                }
+                self.grant_punchline_from_enemy(actor, punchline);
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::PomPomKingPrepareDuty => {
+                let state = &mut self.units[actor].enemy_state;
+                state.pom_pom_king_charged = true;
+                state.toughness_locked = true;
+                self.emit(
+                    EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                    Some(actor),
+                    Some(actor),
+                );
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::PomPomKingSaturatedClean {
+                element,
+                multiplier_bp,
+                sp_hit_milli,
+                punchline,
+            } => {
+                let was_charged = std::mem::replace(
+                    &mut self.units[actor].enemy_state.pom_pom_king_charged,
+                    false,
+                );
+                self.units[actor].enemy_state.toughness_locked = false;
+                if was_charged {
+                    self.emit(
+                        EventKind::StatusExpired(StatusKind::EnemyEnhanced),
+                        Some(actor),
+                        Some(actor),
+                    );
+                }
+                let targets: Vec<_> = self
+                    .party_units()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .map(|unit| (unit, multiplier_bp, sp_hit_milli))
+                    .collect();
+                if let Some(&(primary, _, _)) = targets.first() {
+                    self.resolve_official_enemy_multi_hit(actor, primary, &targets, element, None);
+                }
+                self.grant_punchline_from_enemy(actor, punchline);
+                EnemyTurnFlow::Continue
+            }
         };
         if nikador_should_clear_glory {
             let war_armor_dr = match kit.passive {
@@ -16014,6 +16128,8 @@ impl Battle<'_> {
                 self.confirm_defeat(dead_enemy, statue);
             }
         }
+        self.sparkle_con_on_enemy_defeated(dead_enemy);
+        self.pom_pom_king_on_enemy_defeated(dead_enemy);
         // Aventurine final defeat: dismiss any active dice and clear NoGambling debuffs.
         if matches!(
             &self.plan.units[dead_enemy].kit,
@@ -19334,11 +19450,14 @@ impl Battle<'_> {
         let deadlock_bonus_bp = u32::from(self.units[actor].deadlock_powerup_stacks)
             .saturating_mul(self.units[actor].deadlock_powerup_bp)
             .saturating_add(self.units[actor].deadlock_win_bonus_bp);
+        let sparkle_con_reward_bonus_bp =
+            u32::from(self.units[actor].sparkle_con_reward_stacks).saturating_mul(2_000);
         source.element_damage_bp[element_index] = source.element_damage_bp[element_index]
             .saturating_add(self.units[actor].active_attack_bonus_bp)
             .saturating_add(ally_pp_bonus_bp)
             .saturating_add(corrosion_strongth_bp)
             .saturating_add(deadlock_bonus_bp)
+            .saturating_add(sparkle_con_reward_bonus_bp)
             .saturating_add(self.units[actor].scholar_fire_damage_bp)
             .saturating_add(self.units[actor].enemy_state.total_damage_bonus_bp());
         let mechanics = self.mechanics(actor);
@@ -20828,6 +20947,7 @@ impl Battle<'_> {
         {
             self.units[target].enemy_state.aquila_last_hit_attack_index = self.attack_index;
             self.aquila_on_enemy_hit_by_ally(actor);
+            self.sparkle_con_on_enemy_hit_by_ally(target);
         }
         self.emit(
             EventKind::Damage {
@@ -21363,6 +21483,28 @@ impl Battle<'_> {
                 state.judge_of_oblivion_charge02_active = false;
                 state.judge_of_oblivion_charge02_target = None;
                 state.speed_ratio_bonus_bp = 0;
+            }
+            EnemyPassiveKind::SparkleConBoss { .. } => {
+                if self.units[target].enemy_state.sparkle_con_pk_active {
+                    self.sparkle_con_dismiss_pk(target);
+                }
+                let state = &mut self.units[target].enemy_state;
+                state.sparkle_con_pk_opened_in_phase = false;
+                state.sparkle_con_retained_dr_bp = 0;
+                state.damage_reduction_bp = 0;
+                state.control_immune = false;
+                state.ai_flag = 1;
+            }
+            EnemyPassiveKind::PomPomKingBoss { .. } => {
+                let state = &mut self.units[target].enemy_state;
+                state.pom_pom_king_steam_active = false;
+                state.pom_pom_king_antibacterial_stacks = 0;
+                state.pom_pom_king_charged = false;
+                state.enhanced_state = false;
+                state.enhanced_damage_bonus_bp = 0;
+                state.damage_reduction_bp = 0;
+                state.toughness_locked = false;
+                state.ai_flag = 1;
             }
             EnemyPassiveKind::ArgentiBoss => {
                 let statues: Vec<_> = self
@@ -23289,6 +23431,7 @@ impl Battle<'_> {
             self.on_official_enemy_defeated(target, actor);
         } else {
             self.check_clear_mirage_command_for_dead_target(target);
+            self.sparkle_con_on_ally_defeated(target);
         }
         self.remove_memosprite_of(target);
         self.notify_memosprite_departed(target);
@@ -23559,6 +23702,7 @@ impl Battle<'_> {
         self.notify_battle_turn_finished(actor, false);
         if self.is_party_unit(actor) {
             self.expire_zandar_antinomy_at_turn_end(actor);
+            self.expire_pom_pom_king_labor_joy_at_turn_end(actor);
             let aventurine = self.enemies().find(|&unit| {
                 self.units[unit].hp > 0
                     && self.units[unit].enemy_state.aventurine_gamble_active
@@ -24546,6 +24690,556 @@ impl Battle<'_> {
                     break;
                 }
             }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Batch 29: 5014010 火花大会@Official (SparkleCon) & 5014020 合金机铠•帕姆王 (PomPomKing)
+    // -------------------------------------------------------------------------
+
+    fn sparkle_con_open_pk(&mut self, boss: usize, main_dr_bp: u32) {
+        if self.units[boss].enemy_state.sparkle_con_pk_active {
+            return;
+        }
+        let duelist = self.select_official_enemy_target(boss);
+        {
+            let state = &mut self.units[boss].enemy_state;
+            state.sparkle_con_pk_active = true;
+            state.sparkle_con_pk_opened_in_phase = true;
+            state.sparkle_con_duelist = duelist;
+            state.sparkle_con_ally_popularity = 0;
+            state.sparkle_con_enemy_popularity_drop = 0;
+            state.sparkle_con_retained_dr_bp = 0;
+            state.damage_reduction_bp = main_dr_bp;
+            state.control_immune = true;
+        }
+        self.emit(
+            EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+            Some(boss),
+            Some(boss),
+        );
+        // Summon main-stage output nodes (5012070, 5012080) and sub-battlefield assistant (5014011).
+        self.summon_specific_enemy(boss, "5012070", None);
+        self.summon_specific_enemy(boss, "5012080", None);
+        self.summon_specific_enemy(boss, "5014011", None);
+        // Add 连麦PK倒计时 to action bar (speed 70).
+        self.enemy_sparkle_con_countdown = Some(SummonTurn {
+            name: "sparkle_con_pk",
+            speed_micros: 70_000_000,
+            gauge_quanta: GAUGE_FULL,
+            can_advance: false,
+            advanced_to_front: false,
+        });
+    }
+
+    fn sparkle_con_push_stream(
+        &mut self,
+        boss: usize,
+        advance_bp: u16,
+        dmg_boost_bp: u32,
+        turns: u32,
+    ) {
+        let assistants: Vec<usize> = self
+            .enemies()
+            .filter(|&unit| {
+                self.units[unit].hp > 0
+                    && self.units[unit].enemy_state.summon_owner == Some(boss)
+                    && self.is_official_enemy_id(unit, "5014011")
+            })
+            .collect();
+        for unit in assistants {
+            self.advance(unit, advance_bp);
+            let expires = self.units[unit].normal_turns.saturating_add(turns);
+            self.units[unit]
+                .enemy_state
+                .add_temp_damage_stack(dmg_boost_bp, 4, expires);
+            self.emit(
+                EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                Some(boss),
+                Some(unit),
+            );
+        }
+    }
+
+    fn sparkle_con_output_node_act(&mut self, node: usize, is_ally_node: bool) {
+        let Some(boss) = self.units[node].enemy_state.summon_owner else {
+            return;
+        };
+        if self.units[boss].hp == 0 || !self.units[boss].enemy_state.sparkle_con_pk_active {
+            return;
+        }
+        if is_ally_node {
+            let pop = std::mem::take(&mut self.units[boss].enemy_state.sparkle_con_ally_popularity);
+            if pop > 0
+                && let Some(duelist) = self.units[boss].enemy_state.sparkle_con_duelist
+                && self.units[duelist].hp > 0
+            {
+                self.units[duelist].sparkle_con_reward_stacks = self.units[duelist]
+                    .sparkle_con_reward_stacks
+                    .saturating_add(pop)
+                    .min(8);
+            }
+        } else {
+            let drop = std::mem::take(
+                &mut self.units[boss]
+                    .enemy_state
+                    .sparkle_con_enemy_popularity_drop,
+            );
+            if drop > 0 {
+                let vuln_bp = u32::from(drop).saturating_mul(1_000);
+                let assistants: Vec<usize> = self
+                    .enemies()
+                    .filter(|&unit| {
+                        self.units[unit].hp > 0
+                            && self.units[unit].enemy_state.summon_owner == Some(boss)
+                            && self.is_official_enemy_id(unit, "5014011")
+                    })
+                    .collect();
+                for unit in assistants {
+                    self.apply_debuff(node, unit, DebuffKind::Vulnerability, vuln_bp, 2);
+                }
+            }
+        }
+    }
+
+    fn sparkle_con_on_enemy_hit_by_ally(&mut self, target: usize) {
+        if self.units[target].hp == 0 {
+            return;
+        }
+        let passive = match &self.plan.units[target].kit {
+            Kit::OfficialEnemy(kit) => kit.passive,
+            _ => return,
+        };
+        match passive {
+            EnemyPassiveKind::SparkleConOutputNode { is_ally_node } => {
+                let Some(boss) = self.units[target].enemy_state.summon_owner else {
+                    return;
+                };
+                if self.units[boss].hp == 0 || !self.units[boss].enemy_state.sparkle_con_pk_active {
+                    return;
+                }
+                let (max_pop, adv_bp) = match &self.plan.units[boss].kit {
+                    Kit::OfficialEnemy(kit) => match kit.passive {
+                        EnemyPassiveKind::SparkleConBoss {
+                            max_popularity,
+                            popularity_advance_bp,
+                            ..
+                        } => (max_popularity, popularity_advance_bp),
+                        _ => return,
+                    },
+                    _ => return,
+                };
+                if is_ally_node {
+                    let cur = self.units[boss].enemy_state.sparkle_con_ally_popularity;
+                    self.units[boss].enemy_state.sparkle_con_ally_popularity =
+                        cur.saturating_add(1).min(max_pop);
+                } else {
+                    let cur = self.units[boss]
+                        .enemy_state
+                        .sparkle_con_enemy_popularity_drop;
+                    self.units[boss]
+                        .enemy_state
+                        .sparkle_con_enemy_popularity_drop = cur.saturating_add(1).min(max_pop);
+                }
+                self.advance(target, adv_bp);
+            }
+            EnemyPassiveKind::SparkleConBoss {
+                hp_advance_threshold_bp,
+                ..
+            } if !self.units[target]
+                .enemy_state
+                .sparkle_con_pk_opened_in_phase =>
+            {
+                let max_hp = self.effective_max_hp(target).max(1);
+                let threshold_hp = percentage_of(max_hp, hp_advance_threshold_bp);
+                if self.units[target].hp <= threshold_hp {
+                    self.units[target]
+                        .enemy_state
+                        .sparkle_con_pk_opened_in_phase = true;
+                    self.advance(target, 10_000);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn resolve_sparkle_con_countdown_turn(&mut self) {
+        self.enemy_sparkle_con_countdown = None;
+        let boss = self.enemies().find(|&unit| {
+            self.units[unit].hp > 0 && self.units[unit].enemy_state.sparkle_con_pk_active
+        });
+        if let Some(boss) = boss {
+            self.sparkle_con_finish_pk(boss, false);
+        }
+    }
+
+    fn sparkle_con_on_ally_defeated(&mut self, dead_ally: usize) {
+        let boss = self.enemies().find(|&unit| {
+            self.units[unit].hp > 0
+                && self.units[unit].enemy_state.sparkle_con_pk_active
+                && self.units[unit].enemy_state.sparkle_con_duelist == Some(dead_ally)
+        });
+        if let Some(boss) = boss {
+            self.sparkle_con_finish_pk(boss, false);
+        }
+    }
+
+    fn sparkle_con_on_enemy_defeated(&mut self, dead_enemy: usize) {
+        if self.is_official_enemy_id(dead_enemy, "5014010") {
+            self.sparkle_con_dismiss_pk(dead_enemy);
+            return;
+        }
+        if self.is_official_enemy_id(dead_enemy, "5014011")
+            && let Some(boss) = self.units[dead_enemy].enemy_state.summon_owner
+            && self.units[boss].hp > 0
+            && self.units[boss].enemy_state.sparkle_con_pk_active
+        {
+            let any_assistant_alive = self.enemies().any(|unit| {
+                self.units[unit].hp > 0
+                    && self.units[unit].enemy_state.summon_owner == Some(boss)
+                    && self.is_official_enemy_id(unit, "5014011")
+            });
+            if !any_assistant_alive {
+                self.sparkle_con_finish_pk(boss, true);
+            }
+        }
+    }
+
+    fn sparkle_con_dismiss_pk(&mut self, boss: usize) {
+        self.enemy_sparkle_con_countdown = None;
+        let state = &mut self.units[boss].enemy_state;
+        state.sparkle_con_pk_active = false;
+        state.sparkle_con_duelist = None;
+        state.sparkle_con_ally_popularity = 0;
+        state.sparkle_con_enemy_popularity_drop = 0;
+        state.control_immune = false;
+        for ally in self.party_units() {
+            self.units[ally].sparkle_con_reward_stacks = 0;
+        }
+        let pk_summons: Vec<usize> = self
+            .enemies()
+            .filter(|&unit| {
+                unit != boss
+                    && self.units[unit].hp > 0
+                    && self.units[unit].enemy_state.summon_owner == Some(boss)
+                    && (self.is_official_enemy_id(unit, "5012070")
+                        || self.is_official_enemy_id(unit, "5012080")
+                        || self.is_official_enemy_id(unit, "5014011"))
+            })
+            .collect();
+        for unit in pk_summons {
+            self.units[unit].hp = 0;
+            self.units[unit].enemy_state.dormant_summon = true;
+            self.units[unit].enemy_state.summon_owner = None;
+        }
+    }
+
+    fn sparkle_con_finish_pk(&mut self, boss: usize, victory: bool) {
+        if !self.units[boss].enemy_state.sparkle_con_pk_active {
+            return;
+        }
+        let (
+            main_dr_bp,
+            pk_win_vuln_bp,
+            pk_win_delay_bp,
+            pk_win_sp,
+            pk_win_aha_punchline,
+            pk_p1_fail_mult_bp,
+            pk_p1_fail_entangle_delay_bp,
+            pk_p2_fail_base_mult_bp,
+            pk_p2_fail_bonus_mult_bp,
+        ) = match &self.plan.units[boss].kit {
+            Kit::OfficialEnemy(kit) => match kit.passive {
+                EnemyPassiveKind::SparkleConBoss {
+                    main_dr_bp,
+                    pk_win_vuln_bp,
+                    pk_win_delay_bp,
+                    pk_win_sp,
+                    pk_win_aha_punchline,
+                    pk_p1_fail_mult_bp,
+                    pk_p1_fail_entangle_delay_bp,
+                    pk_p2_fail_base_mult_bp,
+                    pk_p2_fail_bonus_mult_bp,
+                    ..
+                } => (
+                    main_dr_bp,
+                    pk_win_vuln_bp,
+                    pk_win_delay_bp,
+                    pk_win_sp,
+                    pk_win_aha_punchline,
+                    pk_p1_fail_mult_bp,
+                    pk_p1_fail_entangle_delay_bp,
+                    pk_p2_fail_base_mult_bp,
+                    pk_p2_fail_bonus_mult_bp,
+                ),
+                _ => return,
+            },
+            _ => return,
+        };
+        let phase = self.units[boss].enemy_state.boss_phase;
+        let duelist = self.units[boss].enemy_state.sparkle_con_duelist;
+        // Measure remaining HP ratio of sub-battlefield assistant before dismissing.
+        let remaining_hp_ratio_bp = self
+            .enemies()
+            .find(|&unit| {
+                self.units[unit].hp > 0
+                    && self.units[unit].enemy_state.summon_owner == Some(boss)
+                    && self.is_official_enemy_id(unit, "5014011")
+            })
+            .map_or(0_u32, |unit| {
+                let max_hp = self.effective_max_hp(unit).max(1);
+                ((u64::from(self.units[unit].hp) * 10_000) / u64::from(max_hp)).min(10_000) as u32
+            });
+
+        self.sparkle_con_dismiss_pk(boss);
+        self.units[boss].enemy_state.ai_flag = 0;
+
+        if victory {
+            let state = &mut self.units[boss].enemy_state;
+            state.damage_reduction_bp = 0;
+            state.sparkle_con_retained_dr_bp = 0;
+            self.emit(
+                EventKind::StatusExpired(StatusKind::EnemyEnhanced),
+                Some(boss),
+                Some(boss),
+            );
+            let living_enemies: Vec<usize> = self
+                .enemies()
+                .filter(|&unit| self.units[unit].hp > 0)
+                .collect();
+            for enemy in living_enemies {
+                self.apply_debuff(boss, enemy, DebuffKind::Vulnerability, pk_win_vuln_bp, 2);
+                self.delay_action(boss, enemy, pk_win_delay_bp);
+            }
+            if let Some(ally) = self.allies().find(|&u| self.units[u].hp > 0) {
+                self.restore_skill_points(ally, pk_win_sp.min(u32::from(u8::MAX)) as u8);
+                if self.aha.is_some() {
+                    self.queue_aha_extra_turn(ally, pk_win_aha_punchline);
+                }
+            }
+        } else {
+            let retained_dr = percentage_of(main_dr_bp, remaining_hp_ratio_bp);
+            self.units[boss].enemy_state.sparkle_con_retained_dr_bp = retained_dr;
+            self.units[boss].enemy_state.damage_reduction_bp = retained_dr;
+            if phase <= 1 {
+                // Phase 1 PK failure: 开始控评！ heavy single Quantum DMG + Entanglement to duelist.
+                let target = duelist
+                    .filter(|&u| self.units[u].hp > 0 && self.can_enemy_target(u))
+                    .or_else(|| self.select_official_enemy_target(boss));
+                if let Some(target) = target {
+                    self.resolve_official_enemy_multi_hit(
+                        boss,
+                        target,
+                        &[(target, pk_p1_fail_mult_bp, 10_000)],
+                        Element::Quantum,
+                        Some(EnemyOnHit::Entanglement {
+                            base_chance_bp: 10_000,
+                            delay_bp: pk_p1_fail_entangle_delay_bp,
+                            damage_multiplier_bp: 10_000,
+                        }),
+                    );
+                }
+            } else {
+                // Phase 2 PK failure: 弹幕满载！ AoE Quantum DMG scaling with assistant remaining HP + penalty.
+                let mult_bp = pk_p2_fail_base_mult_bp.saturating_add(percentage_of(
+                    pk_p2_fail_bonus_mult_bp,
+                    remaining_hp_ratio_bp,
+                ));
+                let penalty_chance_bp =
+                    5_000_u32.saturating_add(percentage_of(5_000, remaining_hp_ratio_bp));
+                let targets: Vec<_> = self
+                    .party_units()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .map(|unit| (unit, mult_bp, 10_000))
+                    .collect();
+                if let Some(&(primary, _, _)) = targets.first() {
+                    self.resolve_official_enemy_multi_hit(
+                        boss,
+                        primary,
+                        &targets,
+                        Element::Quantum,
+                        Some(EnemyOnHit::Debuff {
+                            kind: EnemyDebuffKind::DefenseDown,
+                            base_chance_bp: penalty_chance_bp,
+                            magnitude_bp: 2_000,
+                            turns: 2,
+                        }),
+                    );
+                }
+            }
+        }
+    }
+
+    pub(super) fn init_pom_pom_king_wave(&mut self, _boss: usize) {
+        self.enemy_pom_pom_king_countdown = Some(SummonTurn {
+            name: "pom_pom_king_order",
+            speed_micros: 100_000_000,
+            gauge_quanta: GAUGE_FULL,
+            can_advance: false,
+            advanced_to_front: false,
+        });
+    }
+
+    pub(super) fn resolve_pom_pom_king_order_turn(&mut self) {
+        let Some(boss) = self
+            .enemies()
+            .find(|&unit| self.units[unit].hp > 0 && self.is_official_enemy_id(unit, "5014020"))
+        else {
+            self.enemy_pom_pom_king_countdown = None;
+            return;
+        };
+        if let Some(countdown) = &mut self.enemy_pom_pom_king_countdown {
+            countdown.gauge_quanta = GAUGE_FULL;
+            countdown.advanced_to_front = false;
+        }
+        // Summon enemy-side 「合金保姆」 (5012120) if a dormant slot is available.
+        self.summon_specific_enemy(boss, "5012120", None);
+        // Summon/activate party-side 「合金保姆」 (max 1, untargetable).
+        self.units[boss].enemy_state.pom_pom_king_ally_nanny_active = true;
+    }
+
+    pub(super) fn pom_pom_king_on_punchline_gained(&mut self, source: Option<usize>, delta: u32) {
+        if delta == 0 {
+            return;
+        }
+        let bosses: Vec<usize> = self
+            .enemies()
+            .filter(|&unit| {
+                self.units[unit].hp > 0
+                    && self.units[unit].enemy_state.pom_pom_king_ally_nanny_active
+                    && self.is_official_enemy_id(unit, "5014020")
+            })
+            .collect();
+        for boss in bosses {
+            let (threshold, true_dmg_bp, exit_dmg_bp) = match &self.plan.units[boss].kit {
+                Kit::OfficialEnemy(kit) => match kit.passive {
+                    EnemyPassiveKind::PomPomKingBoss {
+                        nanny_charge_threshold,
+                        nanny_true_dmg_bp,
+                        steam_exit_dmg_bp,
+                        ..
+                    } => (nanny_charge_threshold, nanny_true_dmg_bp, steam_exit_dmg_bp),
+                    _ => continue,
+                },
+                _ => continue,
+            };
+            if threshold == 0 {
+                continue;
+            }
+            self.units[boss].enemy_state.pom_pom_king_ally_nanny_charge = self.units[boss]
+                .enemy_state
+                .pom_pom_king_ally_nanny_charge
+                .saturating_add(delta);
+            while self.units[boss].hp > 0
+                && self.units[boss].enemy_state.pom_pom_king_ally_nanny_charge >= threshold
+            {
+                self.units[boss].enemy_state.pom_pom_king_ally_nanny_charge -= threshold;
+                let attacker = source
+                    .filter(|&u| self.is_party_unit(u) && self.units[u].hp > 0)
+                    .or_else(|| self.allies().find(|&u| self.units[u].hp > 0))
+                    .unwrap_or(0);
+                // Enhanced Basic Attack from party-side 「合金保姆」: True DMG + remove 1 stack 长效抗菌.
+                let dmg = percentage_of(self.effective_max_hp(boss), true_dmg_bp).max(1);
+                self.deal_damage(attacker, boss, DamageKind::TrueDamage, dmg, false);
+                if self.units[boss].hp > 0
+                    && self.units[boss]
+                        .enemy_state
+                        .pom_pom_king_antibacterial_stacks
+                        > 0
+                {
+                    self.units[boss]
+                        .enemy_state
+                        .pom_pom_king_antibacterial_stacks -= 1;
+                    if self.units[boss]
+                        .enemy_state
+                        .pom_pom_king_antibacterial_stacks
+                        == 0
+                        && self.units[boss].enemy_state.pom_pom_king_steam_active
+                    {
+                        let state = &mut self.units[boss].enemy_state;
+                        state.pom_pom_king_steam_active = false;
+                        state.enhanced_state = false;
+                        state.enhanced_damage_bonus_bp = 0;
+                        state.damage_reduction_bp = 0;
+                        self.emit(
+                            EventKind::StatusExpired(StatusKind::EnemyEnhanced),
+                            Some(attacker),
+                            Some(boss),
+                        );
+                        let exit_dmg =
+                            percentage_of(self.effective_max_hp(boss), exit_dmg_bp).max(1);
+                        self.deal_damage(attacker, boss, DamageKind::TrueDamage, exit_dmg, false);
+                    }
+                }
+            }
+        }
+    }
+
+    pub(super) fn trigger_pom_pom_king_labor_joy(
+        &mut self,
+        actor: usize,
+        action: Action,
+        target: Option<usize>,
+    ) {
+        if self.units[actor].pom_pom_king_labor_joy_turns == 0 {
+            return;
+        }
+        let is_basic = matches!(action, Action::Basic);
+        let is_skill = matches!(action, Action::Skill | Action::EnhancedSkill);
+        if !is_basic && !is_skill {
+            return;
+        }
+        let boss_params = self.enemies().find_map(|unit| {
+            if self.units[unit].hp == 0 {
+                return None;
+            }
+            match &self.plan.units[unit].kit {
+                Kit::OfficialEnemy(kit) => match kit.passive {
+                    EnemyPassiveKind::PomPomKingBoss {
+                        labor_true_dmg_bp,
+                        labor_punchline,
+                        labor_sp,
+                        ..
+                    } => Some((unit, labor_true_dmg_bp, labor_punchline, labor_sp)),
+                    _ => None,
+                },
+                _ => None,
+            }
+        });
+        let Some((boss, true_dmg_bp, punchline, sp)) = boss_params else {
+            return;
+        };
+        // Consume 劳动最快乐！ (triggers at most once per application).
+        self.units[actor].pom_pom_king_labor_joy_turns = 0;
+        if is_basic {
+            let dmg_target = target
+                .filter(|&u| self.enemies().contains(&u) && self.units[u].hp > 0)
+                .unwrap_or(boss);
+            if self.units[dmg_target].hp > 0 {
+                let dmg = percentage_of(self.effective_max_hp(dmg_target), true_dmg_bp).max(1);
+                self.deal_damage(actor, dmg_target, DamageKind::TrueDamage, dmg, false);
+            }
+            self.grant_punchline_from_enemy(actor, punchline);
+        } else if is_skill {
+            self.restore_skill_points(actor, sp.min(u32::from(u8::MAX)) as u8);
+        }
+    }
+
+    fn expire_pom_pom_king_labor_joy_at_turn_end(&mut self, actor: usize) {
+        if self.units[actor].pom_pom_king_labor_joy_turns > 0 {
+            self.units[actor].pom_pom_king_labor_joy_turns -= 1;
+        }
+    }
+
+    fn pom_pom_king_on_enemy_defeated(&mut self, dead_enemy: usize) {
+        if self.is_official_enemy_id(dead_enemy, "5014020") {
+            self.enemy_pom_pom_king_countdown = None;
+            return;
+        }
+        if let Kit::OfficialEnemy(kit) = &self.plan.units[dead_enemy].kit
+            && let EnemyPassiveKind::PomPomKingEnemyNanny { death_punchline } = kit.passive
+        {
+            self.grant_punchline_from_enemy(dead_enemy, death_punchline);
         }
     }
 }

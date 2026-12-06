@@ -488,6 +488,7 @@ impl Battle<'_> {
         }
         if after > before {
             self.on_enemy_punchline_gained(actor, after);
+            self.pom_pom_king_on_punchline_gained(actor, after - before);
         }
     }
 

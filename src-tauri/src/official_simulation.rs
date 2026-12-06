@@ -418,7 +418,7 @@ mod tests {
             name: "未接入首领".into(),
             slots: [
                 Some(Slot {
-                    enemy_id: "5014010".into(),
+                    enemy_id: "8015012".into(),
                     level: 80,
                 }),
                 None,
@@ -429,7 +429,7 @@ mod tests {
         };
         let report = check_encounter(&archive, &team_id, &unsupported).unwrap();
         assert!(!report.ready);
-        assert_eq!(report.unsupported_enemies, vec!["火花大会@Official"]);
+        assert_eq!(report.unsupported_enemies, vec!["诛尽杀绝的灭星兽"]);
 
         let supported = EnemyFormation {
             id: 2,
