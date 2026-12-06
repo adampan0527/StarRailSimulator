@@ -246,6 +246,10 @@ impl PreparedBattle {
                         | "3021040"
                         | "4032010"
                         | "4032030"
+                        | "5012070"
+                        | "5012080"
+                        | "5014011"
+                        | "5012120"
                 );
                 if !is_typed_pool_summon {
                     if normal_slots_used >= remaining_slots {

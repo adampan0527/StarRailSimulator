@@ -93,6 +93,8 @@ enum TurnSlot {
     EnemyCountdown,
     EnemyMantaCountdown,
     EnemyZandarCountdown,
+    EnemySparkleConCountdown,
+    EnemyPomPomKingCountdown,
     Aha,
 }
 
@@ -269,6 +271,8 @@ struct UnitState {
     zandar_antinomy_turns: u8,
     zandar_antinomy_hp_loss_bp: u32,
     zandar_antinomy_saved_energy_milli: u32,
+    sparkle_con_reward_stacks: u8,
+    pom_pom_king_labor_joy_turns: u8,
     enemy_state: enemy::EnemyRuntimeState,
 }
 
@@ -339,6 +343,8 @@ pub struct Battle<'a> {
     enemy_moon_rage_countdown: Option<SummonTurn>,
     enemy_manta_countdown: Option<SummonTurn>,
     enemy_zandar_countdown: Option<SummonTurn>,
+    enemy_sparkle_con_countdown: Option<SummonTurn>,
+    enemy_pom_pom_king_countdown: Option<SummonTurn>,
     manta_passive_up_threshold_reduction: u8,
     manta_passive_up_transfer_bp: u32,
     manta_passive_up_virus_turns: u32,
@@ -523,6 +529,8 @@ impl<'a> Battle<'a> {
                     zandar_antinomy_turns: 0,
                     zandar_antinomy_hp_loss_bp: 0,
                     zandar_antinomy_saved_energy_milli: 0,
+                    sparkle_con_reward_stacks: 0,
+                    pom_pom_king_labor_joy_turns: 0,
                     enemy_state: match &unit.kit {
                         Kit::OfficialEnemy(kit) => kit.init_runtime_state(),
                         _ => enemy::EnemyRuntimeState::default(),
@@ -600,6 +608,8 @@ impl<'a> Battle<'a> {
             enemy_moon_rage_countdown: None,
             enemy_manta_countdown: None,
             enemy_zandar_countdown: None,
+            enemy_sparkle_con_countdown: None,
+            enemy_pom_pom_king_countdown: None,
             manta_passive_up_threshold_reduction: 0,
             manta_passive_up_transfer_bp: 0,
             manta_passive_up_virus_turns: 0,
@@ -895,6 +905,7 @@ impl<'a> Battle<'a> {
             self.trigger_enemy_action_edicts(actor, command.action);
             self.on_death_meme_ally_action(actor, command.action);
             self.on_nikador_ally_action(actor, command.action);
+            self.trigger_pom_pom_king_labor_joy(actor, command.action, target);
         }
         self.units[actor].active_attack_bonus_bp = 0;
         self.units[actor].active_penetration_bp = 0;
@@ -1023,6 +1034,14 @@ impl<'a> Battle<'a> {
                     }
                     TurnSlot::EnemyZandarCountdown => {
                         let countdown = self.enemy_zandar_countdown?;
+                        format!("countdown:{}", countdown.name)
+                    }
+                    TurnSlot::EnemySparkleConCountdown => {
+                        let countdown = self.enemy_sparkle_con_countdown?;
+                        format!("countdown:{}", countdown.name)
+                    }
+                    TurnSlot::EnemyPomPomKingCountdown => {
+                        let countdown = self.enemy_pom_pom_king_countdown?;
                         format!("countdown:{}", countdown.name)
                     }
                 };
@@ -1587,6 +1606,20 @@ impl<'a> Battle<'a> {
                 TurnSlot::EnemyZandarCountdown,
             )
         });
+        let enemy_sparkle_con_countdown = self.enemy_sparkle_con_countdown.map(|countdown| {
+            (
+                countdown.gauge_quanta.div_ceil(countdown.speed_micros),
+                !countdown.advanced_to_front,
+                TurnSlot::EnemySparkleConCountdown,
+            )
+        });
+        let enemy_pom_pom_king_countdown = self.enemy_pom_pom_king_countdown.map(|countdown| {
+            (
+                countdown.gauge_quanta.div_ceil(countdown.speed_micros),
+                !countdown.advanced_to_front,
+                TurnSlot::EnemyPomPomKingCountdown,
+            )
+        });
         let aha = self
             .aha
             .as_ref()
@@ -1598,6 +1631,8 @@ impl<'a> Battle<'a> {
             .chain(enemy_countdown)
             .chain(enemy_manta_countdown)
             .chain(enemy_zandar_countdown)
+            .chain(enemy_sparkle_con_countdown)
+            .chain(enemy_pom_pom_king_countdown)
             .chain(aha)
     }
 
@@ -1647,6 +1682,16 @@ impl<'a> Battle<'a> {
                     .saturating_sub(delta * countdown.speed_micros);
             }
             if let Some(countdown) = &mut self.enemy_zandar_countdown {
+                countdown.gauge_quanta = countdown
+                    .gauge_quanta
+                    .saturating_sub(delta * countdown.speed_micros);
+            }
+            if let Some(countdown) = &mut self.enemy_sparkle_con_countdown {
+                countdown.gauge_quanta = countdown
+                    .gauge_quanta
+                    .saturating_sub(delta * countdown.speed_micros);
+            }
+            if let Some(countdown) = &mut self.enemy_pom_pom_king_countdown {
                 countdown.gauge_quanta = countdown
                     .gauge_quanta
                     .saturating_sub(delta * countdown.speed_micros);
@@ -1711,6 +1756,16 @@ impl<'a> Battle<'a> {
                 }
                 TurnSlot::EnemyZandarCountdown => {
                     self.resolve_zandar_event_turn();
+                    self.resolve_wave_or_end();
+                    continue;
+                }
+                TurnSlot::EnemySparkleConCountdown => {
+                    self.resolve_sparkle_con_countdown_turn();
+                    self.resolve_wave_or_end();
+                    continue;
+                }
+                TurnSlot::EnemyPomPomKingCountdown => {
+                    self.resolve_pom_pom_king_order_turn();
                     self.resolve_wave_or_end();
                     continue;
                 }
@@ -1976,6 +2031,8 @@ impl<'a> Battle<'a> {
             self.enemy_moon_rage_countdown = None;
             self.enemy_manta_countdown = None;
             self.enemy_zandar_countdown = None;
+            self.enemy_sparkle_con_countdown = None;
+            self.enemy_pom_pom_king_countdown = None;
             self.manta_passive_up_threshold_reduction = 0;
             self.manta_passive_up_transfer_bp = 0;
             self.manta_passive_up_virus_turns = 0;
@@ -2065,6 +2122,15 @@ impl<'a> Battle<'a> {
                 )
             {
                 self.init_zandar_wave(enemy);
+            }
+            if self.units[enemy].hp > 0
+                && matches!(
+                    &self.plan.units[enemy].kit,
+                    Kit::OfficialEnemy(kit)
+                        if matches!(kit.passive, enemy::EnemyPassiveKind::PomPomKingBoss { .. })
+                )
+            {
+                self.init_pom_pom_king_wave(enemy);
             }
         }
         self.activate_initial_war_armor_halos();
