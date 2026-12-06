@@ -579,6 +579,11 @@ impl Battle<'_> {
             return OffenseBuffs::default();
         }
         let mut total = OffenseBuffs::default();
+        if self.units[context.actor].sam_predator_break_bp > 0 {
+            total.break_effect_bp = total
+                .break_effect_bp
+                .saturating_add(self.units[context.actor].sam_predator_break_bp);
+        }
         for source in self.allies().filter(|&source| allow(source)) {
             total.add(self.offense_buffs_from(source, context));
         }
@@ -858,6 +863,9 @@ impl Battle<'_> {
             {
                 rules.on_unit_action_finished(self, owner, actor);
             }
+        }
+        if self.is_party_unit(actor) {
+            self.trigger_sunday_time_pause_advance();
         }
     }
 

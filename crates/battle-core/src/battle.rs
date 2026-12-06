@@ -255,6 +255,8 @@ struct UnitState {
     manta_virus_turns: u32,
     manta_virus_trigger_bp: u32,
     manta_virus_source: usize,
+    sam_predator_break_bp: u32,
+    sam_predator_expires_after_turn: u32,
     enemy_state: enemy::EnemyRuntimeState,
 }
 
@@ -328,6 +330,7 @@ pub struct Battle<'a> {
     manta_passive_up_virus_turns: u32,
     manta_passive_up_virus_trigger_bp: u32,
     active_manta_virus_transfer: Option<(u32, u32, u32)>,
+    sunday_team_shield: u32,
 }
 
 impl<'a> Battle<'a> {
@@ -492,6 +495,8 @@ impl<'a> Battle<'a> {
                     manta_virus_turns: 0,
                     manta_virus_trigger_bp: 0,
                     manta_virus_source: 0,
+                    sam_predator_break_bp: 0,
+                    sam_predator_expires_after_turn: 0,
                     enemy_state: match &unit.kit {
                         Kit::OfficialEnemy(kit) => kit.init_runtime_state(),
                         _ => enemy::EnemyRuntimeState::default(),
@@ -572,6 +577,7 @@ impl<'a> Battle<'a> {
             manta_passive_up_virus_turns: 0,
             manta_passive_up_virus_trigger_bp: 0,
             active_manta_virus_transfer: None,
+            sunday_team_shield: 0,
         };
         battle.emit(EventKind::WaveStarted, None, None);
         battle.setup_aha();
@@ -1769,7 +1775,12 @@ impl<'a> Battle<'a> {
                     }
                     return false;
                 }
-                self.set_toughness(actor, actor, kit.max_toughness());
+                let recover_toughness = if self.units[actor].enemy_state.layer_max_toughness > 0 {
+                    self.units[actor].enemy_state.layer_max_toughness
+                } else {
+                    kit.max_toughness()
+                };
+                self.set_toughness(actor, actor, recover_toughness);
                 self.on_enemy_toughness_recovered(actor);
                 self.on_enemy_break_recovered(actor);
             }
@@ -1919,6 +1930,15 @@ impl<'a> Battle<'a> {
                 )
             {
                 self.link_supporting_fire(enemy);
+            }
+            if self.units[enemy].hp > 0
+                && matches!(
+                    &self.plan.units[enemy].kit,
+                    Kit::OfficialEnemy(kit)
+                        if matches!(kit.passive, enemy::EnemyPassiveKind::SundayChoir { .. })
+                )
+            {
+                self.init_sunday_choir_wave(enemy);
             }
         }
         self.activate_initial_war_armor_halos();
