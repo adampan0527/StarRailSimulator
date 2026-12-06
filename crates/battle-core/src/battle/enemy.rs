@@ -265,6 +265,14 @@ pub(super) struct EnemyRuntimeState {
     pub judge_of_oblivion_marked_targets: Vec<usize>,
     pub judge_of_oblivion_broken_vuln_active: bool,
     pub judge_of_oblivion_execution_owner: Option<usize>,
+    pub murata_painter_enhance_stacks: u8,
+    pub murata_painter_enhance_hp_bp: u32,
+    pub murata_painter_enhance_dmg_bp: u32,
+    pub murata_painter_enhance_death_boss_hp_bp: u32,
+    pub murata_painter_enhance_death_sp: u8,
+    pub evil_lotus_smile_stacks: u8,
+    pub evil_lotus_smile_dmg_bp: u32,
+    pub evil_lotus_defeat_counter: u8,
 }
 
 impl EnemyRuntimeState {
@@ -354,6 +362,14 @@ impl EnemyRuntimeState {
             .saturating_add(
                 u32::from(self.performance_points).saturating_mul(self.performance_point_damage_bp),
             )
+            .saturating_add(
+                u32::from(self.murata_painter_enhance_stacks)
+                    .saturating_mul(self.murata_painter_enhance_dmg_bp),
+            )
+            .saturating_add(
+                u32::from(self.evil_lotus_smile_stacks)
+                    .saturating_mul(self.evil_lotus_smile_dmg_bp),
+            )
             .saturating_add(buff_bonus)
     }
 
@@ -423,6 +439,7 @@ pub(super) struct EnemySelectContext {
     pub sunday_active_echoes: u8,
     pub has_unsoulfreed_statue: bool,
     pub aventurine_has_gamble_losers: bool,
+    pub evil_lotus_any_ally_happy_or_puppet: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -922,6 +939,24 @@ pub(super) enum EnemyPassiveKind {
         broken_vuln_bp: u32,
         break_self_dmg_bp: u32,
         execution_death_toughness: u16,
+    },
+    MurataPainterInferno {
+        extinguish_fail_ratio_bp: u32,
+        endure_dr_bp: u32,
+        extinguish_chance_bp: u32,
+        turn_start_ratio_bp: u32,
+        endure_turns: u32,
+    },
+    EvilLotusLaughStop {
+        defeat_threshold: u8,
+        vuln_bp: u32,
+        vuln_turns: u32,
+        bud_death_punchline: u32,
+        smile_dmg_per_stack_bp: u32,
+        smile_max_stacks: u8,
+    },
+    EvilLotusBudMockery {
+        death_punchline: u32,
     },
 }
 
@@ -2359,6 +2394,62 @@ pub(super) enum EnemySkillAction {
         hp_threshold_bp: u32,
         sp_hit_milli: u32,
     },
+    MurataPainterEmberSingle {
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+    },
+    MurataPainterInfernoSingle {
+        multiplier_bp: u32,
+        inferno_turns: u8,
+        inferno_chance_bp: u32,
+        sp_hit_milli: u32,
+    },
+    MurataPainterInfernoDual {
+        multiplier_bp: u32,
+        inferno_turns: u8,
+        inferno_chance_bp: u32,
+        sp_hit_milli: u32,
+    },
+    MurataPainterSummonEnhance {
+        hp_per_stack_bp: u32,
+        dmg_per_stack_bp: u32,
+        death_boss_hp_bp: u32,
+        death_sp_gain: u8,
+    },
+    MurataPainterSkyTowerAoe {
+        multiplier_bp: u32,
+        inferno_turns: u8,
+        inferno_chance_bp: u32,
+        sp_hit_milli: u32,
+    },
+    EvilLotusSpikeSingle {
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+    },
+    EvilLotusDrainAoe {
+        drain_max_hp_bp: u32,
+        boss_heal_max_hp_bp: u32,
+        sp_hit_milli: u32,
+    },
+    EvilLotusScatterPetals {
+        multiplier_bp: u32,
+        puppet_threshold: u8,
+        init_stacks: u8,
+        turn_start_stacks: u8,
+        target_count: u8,
+        crit_punchline_chance_bp: u32,
+        severance_crit_dmg_bp: u32,
+        severance_turns: u32,
+        puppet_turns: u8,
+        sp_hit_milli: u32,
+    },
+    EvilLotusCharge,
+    EvilLotusEmbraceAoe {
+        multiplier_bp: u32,
+        puppet_turns: u8,
+        sp_hit_milli: u32,
+    },
+    EvilLotusBudBloom,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -2462,6 +2553,9 @@ pub(super) enum EliteAiKind {
     PolluxArm,
     ZandarBoss,
     JudgeOfOblivionBoss,
+    MurataPainterBoss,
+    EvilLotusBoss,
+    EvilLotusBud,
 }
 
 #[derive(Clone, Debug)]
@@ -2841,6 +2935,14 @@ impl OfficialEnemyKit {
             judge_of_oblivion_marked_targets: Vec::new(),
             judge_of_oblivion_broken_vuln_active: false,
             judge_of_oblivion_execution_owner: None,
+            murata_painter_enhance_stacks: 0,
+            murata_painter_enhance_hp_bp: 0,
+            murata_painter_enhance_dmg_bp: 0,
+            murata_painter_enhance_death_boss_hp_bp: 0,
+            murata_painter_enhance_death_sp: 0,
+            evil_lotus_smile_stacks: 0,
+            evil_lotus_smile_dmg_bp: 0,
+            evil_lotus_defeat_counter: 0,
         }
     }
 
@@ -6095,6 +6197,110 @@ fn select_elite_skill(
                 }
             }
         }
+        EliteAiKind::MurataPainterBoss => {
+            // 5014030 始作画者，无量塔绘世 (Monster_W5_Painter_00_AI):
+            // 2-phase Boss, 2 actions/turn (OneMore).
+            // Skills: 0=Skill01 余烬赤绘, 1=Skill02 炼狱无惨绘, 2=Skill03 炼狱无惨绘•艳墨,
+            // 3=Skill05 空想异魔画, 4=Skill06 绝景•吞天无量塔.
+            if state.boss_phase <= 1 {
+                match (state.ai_flag, ctx.has_more_actions) {
+                    (1, true) => Some(0), // Skill01
+                    (1, false) => {
+                        state.ai_flag = 2;
+                        Some(1) // Skill02
+                    }
+                    (2, true) => Some(3), // Skill05
+                    _ => {
+                        state.ai_flag = 1;
+                        Some(0) // Skill01
+                    }
+                }
+            } else {
+                match (state.ai_flag, ctx.has_more_actions) {
+                    (1 | 3, true) => Some(3), // Skill05
+                    (1 | 3, false) => {
+                        state.ai_flag = state.ai_flag.saturating_add(1).min(4);
+                        Some(0) // Skill01
+                    }
+                    (2, true) => Some(0), // Skill01
+                    (2, false) => {
+                        state.ai_flag = 3;
+                        Some(2) // Skill03
+                    }
+                    (4, _) => {
+                        state.ai_flag = 1;
+                        Some(4) // Skill06
+                    }
+                    _ => {
+                        state.ai_flag = 1;
+                        Some(0) // Skill01
+                    }
+                }
+            }
+        }
+        EliteAiKind::EvilLotusBoss => {
+            // 5024010 极乐颠倒•邪愿莲华主 (Monster_W5_Ripper_00_AI):
+            // 2-phase Boss, 2 actions/turn (OneMore).
+            // Skills: 0=Skill01 空裂刺蕊, 1=Skill03 凶梦汲取, 2=Skill04 邪愿散华,
+            // 3=Skill05 待放, 4=Skill06 极乐之拥.
+            let drain_or_spike = if ctx.evil_lotus_any_ally_happy_or_puppet {
+                1 // Skill03 凶梦汲取
+            } else {
+                0 // Skill01 空裂刺蕊
+            };
+            if state.boss_phase <= 1 {
+                match state.ai_flag {
+                    1 => {
+                        state.ai_flag = 2;
+                        Some(drain_or_spike)
+                    }
+                    2 => {
+                        state.ai_flag = 3;
+                        Some(2) // Skill04 邪愿散华
+                    }
+                    3 => {
+                        state.ai_flag = 4;
+                        Some(drain_or_spike)
+                    }
+                    _ => {
+                        state.ai_flag = 1;
+                        Some(0) // Skill01 空裂刺蕊
+                    }
+                }
+            } else {
+                match state.ai_flag {
+                    1 => {
+                        state.ai_flag = 2;
+                        Some(drain_or_spike)
+                    }
+                    2 => {
+                        state.ai_flag = 3;
+                        Some(2) // Skill04 邪愿散华
+                    }
+                    3 => {
+                        state.ai_flag = 4;
+                        Some(drain_or_spike)
+                    }
+                    4 => {
+                        if ctx.has_more_actions {
+                            Some(0) // Skill01 空裂刺蕊
+                        } else {
+                            state.ai_flag = 5;
+                            Some(3) // Skill05 待放 (Charge + Weakness Lock)
+                        }
+                    }
+                    5 => {
+                        state.ai_flag = 1;
+                        Some(4) // Skill06 极乐之拥
+                    }
+                    _ => {
+                        state.ai_flag = 1;
+                        Some(drain_or_spike)
+                    }
+                }
+            }
+        }
+        EliteAiKind::EvilLotusBud => Some(0), // 502201001 初绽
     }
 }
 
@@ -6209,7 +6415,7 @@ fn catalog() -> Result<&'static EnemyCatalog, BattleError> {
 /// Xianzhou regular units + Batch 10 of 5 Jarilo-VI / Xianzhou Elites & IPC Performance Point team)
 /// whose AI state machines, skill multipliers, hit splits, passive hooks, and secondary effects
 /// have been verified against `ConfigAI`, `ConfigCharacter`, and `ConfigAbility`.
-const VERIFIED_OFFICIAL_ENEMIES: [&str; 135] = [
+const VERIFIED_OFFICIAL_ENEMIES: [&str; 137] = [
     "8001010", // 炎华造物
     "8001020", // 霜晶造物
     "1002040", // 银鬃近卫
@@ -6362,6 +6568,9 @@ const VERIFIED_OFFICIAL_ENEMIES: [&str; 135] = [
     // Batch 28: Amphoreus Dual Bosses (Zandar & Judge of Oblivion)
     "4044010", // 第一位天才，隐德来希，赞达尔
     "4064010", // 金血忆灵•裁定忘却之形
+    // Batch 30: Planarcadia Standard Bosses (Murata Painter & Evil Lotus)
+    "5014030", // 始作画者，无量塔绘世
+    "5024010", // 极乐颠倒•邪愿莲华主
 ];
 
 pub fn supports_official_enemy(enemy_id: &str) -> bool {
@@ -7961,6 +8170,112 @@ pub(super) fn build_official_enemy_summon(
                     },
                 },
             ],
+        };
+        let stats = Stats {
+            level: enemy.level,
+            hp,
+            base_hp: hp,
+            attack,
+            base_attack: attack,
+            defense,
+            base_defense: defense,
+            base_aggro: 100,
+            base_speed_micros: speed_micros,
+            flat_speed_micros: 0,
+            resist_bp,
+            crit_rate_bp: 0,
+            crit_damage_bp: 0,
+            element_damage_bp: [0; Element::COUNT],
+            break_effect_bp: 0,
+            effect_hit_rate_bp: ehr_bp,
+            effect_resistance_bp: eres_bp,
+            energy_regeneration_bp: 0,
+        };
+        return Ok((kit, stats));
+    }
+    if enemy.enemy_id == "502302001" {
+        // 502302001 吞神子嗣 (summoned by 5014030): MonsterTemplateID 5023020 with HPModifyRatio 0.4375,
+        // StanceModifyValue -120 (540 -> 420 -> toughness 140), 1 action/turn.
+        let base_input = OfficialEnemy {
+            unit_id: enemy.unit_id.clone(),
+            enemy_id: "5023020".into(),
+            level: enemy.level,
+        };
+        let (mut kit, mut stats) = build_official_enemy(&base_input)?;
+        kit.enemy_id = "502302001".into();
+        kit.actions_per_turn = 1;
+        kit.starts_dormant = true;
+        kit.max_toughness = kit.max_toughness.saturating_sub(40).max(1);
+        let scaled_hp = ((u64::from(stats.hp) * 4_375) / 10_000).max(1);
+        stats.hp = u32::try_from(scaled_hp).unwrap_or(stats.hp);
+        stats.base_hp = stats.hp;
+        return Ok((kit, stats));
+    }
+    if enemy.enemy_id == "5022010" {
+        // 5022010 邪愿莲华 (summoned by 5024010): MinionLv2.
+        // MonsterTemplateConfig: HPBase 334.8, AttackBase 18, DefenceBase 210, SpeedBase 150,
+        // StanceBase 90 (/3 = 30), StatusResistanceBase 0.1.
+        // MonsterConfig: StanceWeakList [Fire, Ice, Imaginary], DamageTypeResistance 0.2 on others.
+        let catalog = catalog()?;
+        let curve = catalog
+            .level_curves
+            .get(&1)
+            .and_then(|rows| rows.iter().find(|row| row.level == enemy.level))
+            .ok_or_else(|| {
+                BattleError::UnsupportedData(format!(
+                    "enemy {} level {}",
+                    enemy.enemy_id, enemy.level
+                ))
+            })?;
+        let hp = scaled_u32(334.8 * curve.hp_ratio, "hp", &enemy.enemy_id)?.max(1);
+        let attack = scaled_u32(18.0 * curve.attack_ratio, "attack", &enemy.enemy_id)?;
+        let defense = scaled_u32(210.0 * curve.defense_ratio, "defense", &enemy.enemy_id)?;
+        let speed_micros = scaled_u64(
+            150.0 * curve.speed_ratio * 1_000_000.0,
+            "speed",
+            &enemy.enemy_id,
+        )?;
+        let toughness = u16::try_from(scaled_u32(
+            90.0 * curve.stance_ratio / 3.0,
+            "toughness",
+            &enemy.enemy_id,
+        )?)
+        .map_err(|_| {
+            BattleError::InvalidInput(format!("enemy {} toughness overflow", enemy.enemy_id))
+        })?;
+        let ehr_bp = ratio_to_bp(
+            curve.status_probability,
+            "statusProbability",
+            &enemy.enemy_id,
+        )?;
+        let eres_bp = ratio_to_bp(
+            0.1 + curve.status_resistance,
+            "statusResistance",
+            &enemy.enemy_id,
+        )?;
+        let mut weaknesses = [false; Element::COUNT];
+        let mut resist_bp = [2_000_i16; Element::COUNT];
+        for elem in [Element::Fire, Element::Ice, Element::Imaginary] {
+            weaknesses[elem.index()] = true;
+            resist_bp[elem.index()] = 0;
+        }
+        let kit = OfficialEnemyKit {
+            enemy_id: "5022010".into(),
+            rank_tier: 1,
+            max_toughness: toughness,
+            weakness: weaknesses,
+            initial_delay_ratio_bp: 10_000,
+            actions_per_turn: 1,
+            starts_dormant: true,
+            prefers_team_target_lock: false,
+            summon_specs: Vec::new(),
+            passive: EnemyPassiveKind::EvilLotusBudMockery { death_punchline: 5 },
+            debuff_resist_bp: Vec::new(),
+            selector: EnemyActionSelector::Elite(EliteAiKind::EvilLotusBud),
+            skills: vec![EnemySkillPlan {
+                id: "502201001".into(),
+                action: EnemySkillAction::EvilLotusBudBloom,
+            }],
         };
         let stats = Stats {
             level: enemy.level,
@@ -15215,6 +15530,147 @@ fn build_verified_elite_kit(raw: &RawEnemy) -> Result<Option<EliteKitSpec>, Batt
                 skills,
             }))
         }
+        // 5014030 始作画者，无量塔绘世 (Monster_W5_Painter_00):
+        // 2-phase Boss, 2 actions/turn (OneMore), summons up to 2x 502302001 吞神子嗣.
+        "5014030" => {
+            let s1 = find_skill("501403001")?; // 余烬赤绘 params=[3], spHit=10
+            let s2 = find_skill("501403002")?; // 炼狱无惨绘 params=[4, 2, 1], spHit=15
+            let s3 = find_skill("501403003")?; // 炼狱无惨绘•艳墨 params=[4, 2, 1], spHit=15
+            let s5 = find_skill("501403005")?; // 空想异魔画 params=[0, 0.5, 0.01, 0.05, 1, 0.1]
+            let s6 = find_skill("501403006")?; // 绝景•吞天无量塔 params=[4, 2, 1, 2, 0], spHit=15
+            let sp = find_skill("501403007")?; // 怨火无消 params=[0.7, 0.3, 0.33, 2, 0.3]
+            let skills = vec![
+                EnemySkillPlan {
+                    id: s1.id.clone(),
+                    action: EnemySkillAction::MurataPainterEmberSingle {
+                        multiplier_bp: param_bp(s1, 0)?,
+                        sp_hit_milli: sp_milli(s1)?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s2.id.clone(),
+                    action: EnemySkillAction::MurataPainterInfernoSingle {
+                        multiplier_bp: param_bp(s2, 0)?,
+                        inferno_turns: u8::try_from(param_turns(s2, 1)?).unwrap_or(2),
+                        inferno_chance_bp: param_bp(s2, 2)?,
+                        sp_hit_milli: sp_milli(s2)?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s3.id.clone(),
+                    action: EnemySkillAction::MurataPainterInfernoDual {
+                        multiplier_bp: param_bp(s3, 0)?,
+                        inferno_turns: u8::try_from(param_turns(s3, 1)?).unwrap_or(2),
+                        inferno_chance_bp: param_bp(s3, 2)?,
+                        sp_hit_milli: sp_milli(s3)?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s5.id.clone(),
+                    action: EnemySkillAction::MurataPainterSummonEnhance {
+                        hp_per_stack_bp: param_bp(s5, 1)?,
+                        dmg_per_stack_bp: param_bp(s5, 5)?,
+                        death_boss_hp_bp: param_bp(s5, 3)?,
+                        death_sp_gain: u8::try_from(param_turns(s5, 4)?).unwrap_or(1),
+                    },
+                },
+                EnemySkillPlan {
+                    id: s6.id.clone(),
+                    action: EnemySkillAction::MurataPainterSkyTowerAoe {
+                        multiplier_bp: param_bp(s6, 0)?,
+                        inferno_turns: u8::try_from(param_turns(s6, 1)?).unwrap_or(2),
+                        inferno_chance_bp: param_bp(s6, 2)?,
+                        sp_hit_milli: sp_milli(s6)?,
+                    },
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::MurataPainterBoss),
+                actions_per_turn: 2,
+                summon_specs: vec!["502302001".into(), "502302001".into()],
+                passive: EnemyPassiveKind::MurataPainterInferno {
+                    extinguish_fail_ratio_bp: param_bp(sp, 0)?,
+                    endure_dr_bp: param_bp(sp, 1)?,
+                    extinguish_chance_bp: param_bp(sp, 2)?,
+                    turn_start_ratio_bp: param_bp(sp, 3)?,
+                    endure_turns: 1,
+                },
+                skills,
+            }))
+        }
+        // 5024010 极乐颠倒•邪愿莲华主 (Monster_W5_Ripper_00):
+        // 2-phase Boss, 2 actions/turn (OneMore), summons up to 4x 5022010 邪愿莲华.
+        "5024010" => {
+            let s1 = find_skill("502401001")?; // 空裂刺蕊 params=[4], spHit=15
+            let s3 = find_skill("502401003")?; // 凶梦汲取 params=[0.2, 0.005], spHit=10
+            let s4 = find_skill("502401004")?; // 邪愿散华 params=[2, 6, 3, 2, 2, 0.25, 0.75, 0.8, 2, 2], spHit=10
+            let s5 = find_skill("502401005")?; // 待放 params=[]
+            let s6 = find_skill("502401006")?; // 极乐之拥 params=[6, 1, 2, 2, 0.1, 10], spHit=20
+            let sp = find_skill("502401007")?; // 笑止 params=[6, 0.2, 5, 0.1, 10, 2]
+            let skills = vec![
+                EnemySkillPlan {
+                    id: s1.id.clone(),
+                    action: EnemySkillAction::EvilLotusSpikeSingle {
+                        multiplier_bp: param_bp(s1, 0)?,
+                        sp_hit_milli: sp_milli(s1)?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s3.id.clone(),
+                    action: EnemySkillAction::EvilLotusDrainAoe {
+                        drain_max_hp_bp: param_bp(s3, 0)?,
+                        boss_heal_max_hp_bp: param_bp(s3, 1)?,
+                        sp_hit_milli: sp_milli(s3)?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s4.id.clone(),
+                    action: EnemySkillAction::EvilLotusScatterPetals {
+                        multiplier_bp: param_bp(s4, 0)?,
+                        puppet_threshold: u8::try_from(param_turns(s4, 1)?).unwrap_or(6),
+                        init_stacks: u8::try_from(param_turns(s4, 2)?).unwrap_or(3),
+                        turn_start_stacks: u8::try_from(param_turns(s4, 3)?).unwrap_or(2),
+                        target_count: u8::try_from(param_turns(s4, 4)?).unwrap_or(2),
+                        crit_punchline_chance_bp: param_bp(s4, 5)?,
+                        severance_crit_dmg_bp: param_bp(s4, 7)?,
+                        severance_turns: param_turns(s4, 8)?,
+                        puppet_turns: u8::try_from(param_turns(s4, 9)?).unwrap_or(2),
+                        sp_hit_milli: sp_milli(s4)?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s5.id.clone(),
+                    action: EnemySkillAction::EvilLotusCharge,
+                },
+                EnemySkillPlan {
+                    id: s6.id.clone(),
+                    action: EnemySkillAction::EvilLotusEmbraceAoe {
+                        multiplier_bp: param_bp(s6, 0)?,
+                        puppet_turns: u8::try_from(param_turns(s6, 2)?).unwrap_or(2),
+                        sp_hit_milli: sp_milli(s6)?,
+                    },
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::EvilLotusBoss),
+                actions_per_turn: 2,
+                summon_specs: vec![
+                    "5022010".into(),
+                    "5022010".into(),
+                    "5022010".into(),
+                    "5022010".into(),
+                ],
+                passive: EnemyPassiveKind::EvilLotusLaughStop {
+                    defeat_threshold: u8::try_from(param_turns(sp, 0)?).unwrap_or(6),
+                    vuln_bp: param_bp(sp, 1)?,
+                    vuln_turns: param_turns(sp, 5)?,
+                    bud_death_punchline: param_turns(sp, 2)?,
+                    smile_dmg_per_stack_bp: param_bp(sp, 3)?,
+                    smile_max_stacks: u8::try_from(param_turns(sp, 4)?).unwrap_or(10),
+                },
+                skills,
+            }))
+        }
         _ => Ok(None),
     }
 }
@@ -15568,6 +16024,7 @@ mod tests {
             sunday_active_echoes: 0,
             has_unsoulfreed_statue: false,
             aventurine_has_gamble_losers: false,
+            evil_lotus_any_ally_happy_or_puppet: false,
         };
         let mut rng = Rng::new(1);
         let mut state = kit.init_runtime_state();
@@ -15636,6 +16093,7 @@ mod tests {
             sunday_active_echoes: 0,
             has_unsoulfreed_statue: false,
             aventurine_has_gamble_losers: false,
+            evil_lotus_any_ally_happy_or_puppet: false,
         };
         let mut rng = Rng::new(1);
         let mut state = kit.init_runtime_state();

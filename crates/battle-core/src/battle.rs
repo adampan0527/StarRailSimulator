@@ -269,6 +269,17 @@ struct UnitState {
     zandar_antinomy_turns: u8,
     zandar_antinomy_hp_loss_bp: u32,
     zandar_antinomy_saved_energy_milli: u32,
+    murata_painter_inferno_turns: u8,
+    murata_painter_inferno_source: usize,
+    evil_lotus_happiness_stacks: u8,
+    evil_lotus_happiness_threshold: u8,
+    evil_lotus_happiness_turn_gain: u8,
+    evil_lotus_puppet_turns: u8,
+    evil_lotus_severance_turns: u8,
+    evil_lotus_severance_crit_dmg_bp: u32,
+    evil_lotus_severance_duration: u32,
+    evil_lotus_puppet_duration: u8,
+    evil_lotus_crit_punchline_chance_bp: u32,
     enemy_state: enemy::EnemyRuntimeState,
 }
 
@@ -523,6 +534,17 @@ impl<'a> Battle<'a> {
                     zandar_antinomy_turns: 0,
                     zandar_antinomy_hp_loss_bp: 0,
                     zandar_antinomy_saved_energy_milli: 0,
+                    murata_painter_inferno_turns: 0,
+                    murata_painter_inferno_source: 0,
+                    evil_lotus_happiness_stacks: 0,
+                    evil_lotus_happiness_threshold: 6,
+                    evil_lotus_happiness_turn_gain: 2,
+                    evil_lotus_puppet_turns: 0,
+                    evil_lotus_severance_turns: 0,
+                    evil_lotus_severance_crit_dmg_bp: 8_000,
+                    evil_lotus_severance_duration: 2,
+                    evil_lotus_puppet_duration: 2,
+                    evil_lotus_crit_punchline_chance_bp: 2_500,
                     enemy_state: match &unit.kit {
                         Kit::OfficialEnemy(kit) => kit.init_runtime_state(),
                         _ => enemy::EnemyRuntimeState::default(),
@@ -895,6 +917,10 @@ impl<'a> Battle<'a> {
             self.trigger_enemy_action_edicts(actor, command.action);
             self.on_death_meme_ally_action(actor, command.action);
             self.on_nikador_ally_action(actor, command.action);
+            self.murata_painter_on_ally_action(actor, attacking);
+            if attacking {
+                self.evil_lotus_on_ally_attack(actor);
+            }
         }
         self.units[actor].active_attack_bonus_bp = 0;
         self.units[actor].active_penetration_bp = 0;
@@ -1762,6 +1788,7 @@ impl<'a> Battle<'a> {
                     self.dot_timing = DotTiming::TurnStart(actor);
                     self.tick_skill_dots(actor);
                     self.tick_pollux_thirst_blood(actor);
+                    self.murata_painter_on_ally_turn_start(actor);
                     self.finish_dot_batch(DotTiming::TurnStart(actor));
                     self.dot_timing = DotTiming::Other;
                     self.check_enemy_dot_charge_monitors();
@@ -1770,6 +1797,7 @@ impl<'a> Battle<'a> {
                         self.resolve_wave_or_end();
                         continue;
                     }
+                    self.evil_lotus_on_ally_turn_start(actor);
                     self.notify_ally_turn_opening(actor, false);
                     if self.thaw(actor)
                         || self.consume_strong_reverberation(actor)
@@ -2065,6 +2093,15 @@ impl<'a> Battle<'a> {
                 )
             {
                 self.init_zandar_wave(enemy);
+            }
+            if self.units[enemy].hp > 0
+                && matches!(
+                    &self.plan.units[enemy].kit,
+                    Kit::OfficialEnemy(kit)
+                        if matches!(kit.passive, enemy::EnemyPassiveKind::EvilLotusLaughStop { .. })
+                )
+            {
+                self.evil_lotus_init_wave(enemy);
             }
         }
         self.activate_initial_war_armor_halos();

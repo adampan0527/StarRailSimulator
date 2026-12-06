@@ -2071,6 +2071,11 @@ impl Battle<'_> {
             .enemy_state
             .aventurine_gamble_losers
             .is_empty();
+        let evil_lotus_any_ally_happy_or_puppet = self.party_units().any(|unit| {
+            self.units[unit].hp > 0
+                && (self.units[unit].evil_lotus_happiness_stacks > 0
+                    || self.units[unit].evil_lotus_puppet_turns > 0)
+        });
         let Some(skill_index) = kit.select_next_skill(
             &mut self.units[actor].enemy_state,
             EnemySelectContext {
@@ -2108,6 +2113,7 @@ impl Battle<'_> {
                 sunday_active_echoes,
                 has_unsoulfreed_statue,
                 aventurine_has_gamble_losers,
+                evil_lotus_any_ally_happy_or_puppet,
             },
             &mut self.rng,
         ) else {
@@ -10584,6 +10590,374 @@ impl Battle<'_> {
                             );
                         }
                     }
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::MurataPainterEmberSingle {
+                multiplier_bp,
+                sp_hit_milli,
+            } => {
+                self.notify_active_ability(actor);
+                if let Some(target) = self.select_official_enemy_target(actor) {
+                    let hits = [(target, multiplier_bp, sp_hit_milli)];
+                    self.resolve_official_enemy_multi_hit(
+                        actor,
+                        target,
+                        &hits,
+                        Element::Fire,
+                        None,
+                    );
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::MurataPainterInfernoSingle {
+                multiplier_bp,
+                inferno_turns,
+                inferno_chance_bp,
+                sp_hit_milli,
+            } => {
+                self.notify_active_ability(actor);
+                if let Some(target) = self.select_official_enemy_target(actor) {
+                    let hits = [(target, multiplier_bp, sp_hit_milli)];
+                    self.resolve_official_enemy_multi_hit(
+                        actor,
+                        target,
+                        &hits,
+                        Element::Fire,
+                        None,
+                    );
+                    self.murata_painter_apply_inferno(
+                        actor,
+                        target,
+                        inferno_turns,
+                        inferno_chance_bp,
+                    );
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::MurataPainterInfernoDual {
+                multiplier_bp,
+                inferno_turns,
+                inferno_chance_bp,
+                sp_hit_milli,
+            } => {
+                self.notify_active_ability(actor);
+                let mut candidates: Vec<_> = self
+                    .party_units()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .collect();
+                let mut chosen = Vec::new();
+                while !candidates.is_empty() && chosen.len() < 2 {
+                    let idx = self.rng.below(candidates.len() as u64) as usize;
+                    chosen.push(candidates.swap_remove(idx));
+                }
+                if let Some(&primary) = chosen.first() {
+                    let hits: Vec<_> = chosen
+                        .iter()
+                        .map(|&unit| (unit, multiplier_bp, sp_hit_milli))
+                        .collect();
+                    self.resolve_official_enemy_multi_hit(
+                        actor,
+                        primary,
+                        &hits,
+                        Element::Fire,
+                        None,
+                    );
+                    for &unit in &chosen {
+                        self.murata_painter_apply_inferno(
+                            actor,
+                            unit,
+                            inferno_turns,
+                            inferno_chance_bp,
+                        );
+                    }
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::MurataPainterSummonEnhance {
+                hp_per_stack_bp,
+                dmg_per_stack_bp,
+                death_boss_hp_bp,
+                death_sp_gain,
+            } => {
+                self.notify_active_ability(actor);
+                self.summon_specific_enemy(actor, "502302001", None);
+                let summons: Vec<_> = self
+                    .enemies()
+                    .filter(|&unit| {
+                        self.units[unit].hp > 0
+                            && self.units[unit].enemy_state.summon_owner == Some(actor)
+                            && self.is_official_enemy_id(unit, "502302001")
+                    })
+                    .collect();
+                for summon in summons {
+                    let (new_stacks, old_max_hp) = {
+                        let old_max = self.effective_max_hp(summon);
+                        let state = &mut self.units[summon].enemy_state;
+                        state.murata_painter_enhance_stacks =
+                            state.murata_painter_enhance_stacks.saturating_add(1).min(9);
+                        state.murata_painter_enhance_hp_bp = hp_per_stack_bp;
+                        state.murata_painter_enhance_dmg_bp = dmg_per_stack_bp;
+                        state.murata_painter_enhance_death_boss_hp_bp = death_boss_hp_bp;
+                        state.murata_painter_enhance_death_sp = death_sp_gain;
+                        state.max_hp_scale_bp = 10_000_u32.saturating_add(
+                            u32::from(state.murata_painter_enhance_stacks)
+                                .saturating_mul(hp_per_stack_bp),
+                        );
+                        (state.murata_painter_enhance_stacks, old_max)
+                    };
+                    let new_max = self.effective_max_hp(summon);
+                    let hp_gain = new_max.saturating_sub(old_max_hp);
+                    if hp_gain > 0 {
+                        let after_hp = self.units[summon].hp.saturating_add(hp_gain).min(new_max);
+                        self.units[summon].hp = after_hp;
+                    }
+                    self.emit(
+                        EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                        Some(actor),
+                        Some(summon),
+                    );
+                    if new_stacks >= 2 {
+                        self.advance_ally_immediate(actor, summon);
+                    }
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::MurataPainterSkyTowerAoe {
+                multiplier_bp,
+                inferno_turns,
+                inferno_chance_bp,
+                sp_hit_milli,
+            } => {
+                self.notify_active_ability(actor);
+                let targets: Vec<_> = self
+                    .party_units()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .collect();
+                if let Some(&primary) = targets.first() {
+                    let hits: Vec<_> = targets
+                        .iter()
+                        .map(|&unit| (unit, multiplier_bp, sp_hit_milli))
+                        .collect();
+                    self.resolve_official_enemy_multi_hit(
+                        actor,
+                        primary,
+                        &hits,
+                        Element::Fire,
+                        None,
+                    );
+                    for &unit in &targets {
+                        self.murata_painter_apply_inferno(
+                            actor,
+                            unit,
+                            inferno_turns,
+                            inferno_chance_bp,
+                        );
+                    }
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::EvilLotusSpikeSingle {
+                multiplier_bp,
+                sp_hit_milli,
+            } => {
+                self.notify_active_ability(actor);
+                if let Some(target) = self.select_official_enemy_target(actor) {
+                    let hits = [(target, multiplier_bp, sp_hit_milli)];
+                    self.resolve_official_enemy_multi_hit(
+                        actor,
+                        target,
+                        &hits,
+                        Element::Thunder,
+                        None,
+                    );
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::EvilLotusDrainAoe {
+                drain_max_hp_bp,
+                boss_heal_max_hp_bp,
+                sp_hit_milli,
+            } => {
+                self.notify_active_ability(actor);
+                let afflicted: Vec<_> = self
+                    .party_units()
+                    .filter(|&unit| {
+                        self.can_enemy_target(unit)
+                            && (self.units[unit].evil_lotus_happiness_stacks > 0
+                                || self.units[unit].evil_lotus_puppet_turns > 0)
+                    })
+                    .collect();
+                let mut total_heal = 0_u32;
+                let boss_max_hp = self.effective_max_hp(actor);
+                for unit in afflicted {
+                    let drain = percentage_of(self.effective_max_hp(unit), drain_max_hp_bp).max(1);
+                    let before = self.units[unit].hp;
+                    let after = before.saturating_sub(drain);
+                    let dealt = before.saturating_sub(after);
+                    self.units[unit].hp = after;
+                    if dealt > 0 {
+                        self.emit(
+                            EventKind::Damage {
+                                kind: DamageKind::Direct,
+                                amount: dealt,
+                                hp_loss: dealt,
+                                absorbed: 0,
+                                critical: false,
+                            },
+                            Some(actor),
+                            Some(unit),
+                        );
+                    }
+                    if sp_hit_milli > 0 && self.units[unit].hp > 0 {
+                        self.gain_energy(actor, unit, sp_hit_milli);
+                    }
+                    if after == 0 {
+                        self.confirm_defeat(actor, unit);
+                    }
+                    let heal_piece = percentage_of(boss_max_hp, boss_heal_max_hp_bp).max(1);
+                    total_heal = total_heal.saturating_add(heal_piece);
+                }
+                if total_heal > 0 && self.units[actor].hp > 0 {
+                    self.heal_unit(actor, actor, total_heal);
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::EvilLotusScatterPetals {
+                multiplier_bp,
+                puppet_threshold,
+                init_stacks,
+                turn_start_stacks,
+                target_count,
+                crit_punchline_chance_bp,
+                severance_crit_dmg_bp,
+                severance_turns,
+                puppet_turns,
+                sp_hit_milli,
+            } => {
+                self.notify_active_ability(actor);
+                let mut candidates: Vec<_> = self
+                    .party_units()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .collect();
+                candidates.sort_by_key(|&unit| {
+                    (
+                        self.units[unit].evil_lotus_puppet_turns > 0,
+                        self.units[unit].evil_lotus_happiness_stacks > 0,
+                    )
+                });
+                let count = usize::from(target_count.max(1)).min(candidates.len());
+                let chosen = candidates[..count].to_vec();
+                if let Some(&primary) = chosen.first() {
+                    let hits: Vec<_> = chosen
+                        .iter()
+                        .map(|&unit| (unit, multiplier_bp, sp_hit_milli))
+                        .collect();
+                    self.resolve_official_enemy_multi_hit(
+                        actor,
+                        primary,
+                        &hits,
+                        Element::Thunder,
+                        None,
+                    );
+                    for &unit in &chosen {
+                        if self.units[unit].hp > 0 && self.units[unit].evil_lotus_puppet_turns == 0
+                        {
+                            let state = &mut self.units[unit];
+                            state.evil_lotus_happiness_stacks = state
+                                .evil_lotus_happiness_stacks
+                                .saturating_add(init_stacks);
+                            state.evil_lotus_happiness_threshold = puppet_threshold.max(1);
+                            state.evil_lotus_happiness_turn_gain = turn_start_stacks;
+                            state.evil_lotus_crit_punchline_chance_bp = crit_punchline_chance_bp;
+                            state.evil_lotus_severance_crit_dmg_bp = severance_crit_dmg_bp;
+                            state.evil_lotus_severance_duration = severance_turns.max(1);
+                            state.evil_lotus_puppet_duration = puppet_turns.max(1);
+                            self.emit(
+                                EventKind::StatusApplied(StatusKind::TargetLock),
+                                Some(actor),
+                                Some(unit),
+                            );
+                        }
+                    }
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::EvilLotusCharge => {
+                self.notify_active_ability(actor);
+                let state = &mut self.units[actor].enemy_state;
+                state.toughness_locked = true;
+                self.emit(
+                    EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                    Some(actor),
+                    Some(actor),
+                );
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::EvilLotusEmbraceAoe {
+                multiplier_bp,
+                puppet_turns,
+                sp_hit_milli,
+            } => {
+                self.notify_active_ability(actor);
+                let had_lock = self.units[actor].enemy_state.toughness_locked;
+                self.units[actor].enemy_state.toughness_locked = false;
+                if had_lock {
+                    self.emit(
+                        EventKind::StatusExpired(StatusKind::EnemyEnhanced),
+                        Some(actor),
+                        Some(actor),
+                    );
+                }
+                let has_smile = self.units[actor].enemy_state.evil_lotus_smile_stacks > 0;
+                let targets: Vec<_> = self
+                    .party_units()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .collect();
+                if let Some(&primary) = targets.first() {
+                    let hits: Vec<_> = targets
+                        .iter()
+                        .map(|&unit| (unit, multiplier_bp, sp_hit_milli))
+                        .collect();
+                    self.resolve_official_enemy_multi_hit(
+                        actor,
+                        primary,
+                        &hits,
+                        Element::Thunder,
+                        None,
+                    );
+                    if has_smile {
+                        for &unit in &targets {
+                            self.evil_lotus_apply_puppet(actor, unit, puppet_turns.max(1));
+                        }
+                    }
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::EvilLotusBudBloom => {
+                self.notify_active_ability(actor);
+                let boss = self.enemies().find(|&unit| {
+                    self.units[unit].hp > 0 && self.is_official_enemy_id(unit, "5024010")
+                });
+                if let Some(boss) = boss
+                    && let Kit::OfficialEnemy(boss_kit) = &self.plan.units[boss].kit
+                    && let EnemyPassiveKind::EvilLotusLaughStop {
+                        smile_dmg_per_stack_bp,
+                        smile_max_stacks,
+                        ..
+                    } = boss_kit.passive
+                {
+                    let state = &mut self.units[boss].enemy_state;
+                    state.evil_lotus_smile_dmg_bp = smile_dmg_per_stack_bp;
+                    state.evil_lotus_smile_stacks = state
+                        .evil_lotus_smile_stacks
+                        .saturating_add(1)
+                        .min(smile_max_stacks);
+                    self.emit(
+                        EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                        Some(actor),
+                        Some(boss),
+                    );
                 }
                 EnemyTurnFlow::Continue
             }
@@ -21217,6 +21591,17 @@ impl Battle<'_> {
             Some(EliteAiKind::Svarog) => {
                 self.units[target].enemy_state.svarog_arm_summon_cd = 0;
             }
+            Some(EliteAiKind::MurataPainterBoss) => {
+                self.units[target].enemy_state.ai_flag = 1;
+            }
+            Some(EliteAiKind::EvilLotusBoss) => {
+                self.units[target].enemy_state.ai_flag = 1;
+                self.units[target].enemy_state.toughness_locked = false;
+                if new_phase >= 2 {
+                    self.summon_specific_enemy(target, "5022010", None);
+                    self.summon_specific_enemy(target, "5022010", None);
+                }
+            }
             _ => {}
         }
 
@@ -23211,6 +23596,31 @@ impl Battle<'_> {
             {
                 self.judge_of_oblivion_reduce_toughness_on_summon_death(actor, judge_owner);
             }
+            if self.is_official_enemy_id(target, "502302001") {
+                self.murata_painter_on_summon_defeated(actor, target);
+            }
+            if self.is_official_enemy_id(target, "5014030") {
+                let summons: Vec<_> = self
+                    .enemies()
+                    .filter(|&unit| {
+                        self.units[unit].hp > 0
+                            && self.is_official_enemy_id(unit, "502302001")
+                            && self.units[unit].enemy_state.summon_owner == Some(target)
+                    })
+                    .collect();
+                for summon in summons {
+                    self.units[summon].enemy_state.summon_owner = None;
+                    self.units[summon].hp = 0;
+                    self.units[summon].departed = true;
+                }
+            }
+            if self.is_official_enemy_id(target, "5022010") {
+                self.evil_lotus_on_bud_defeated(target);
+            }
+            if self.is_party_unit(actor) && self.units[actor].evil_lotus_happiness_stacks > 0 {
+                self.evil_lotus_on_ally_attack(actor);
+            }
+            self.evil_lotus_on_enemy_defeated();
             self.notify_zandar_phase2_defeat(1);
             self.refresh_bronya_weakness_lock();
             self.refresh_moon_rage_countdown();
@@ -23559,6 +23969,8 @@ impl Battle<'_> {
         self.notify_battle_turn_finished(actor, false);
         if self.is_party_unit(actor) {
             self.expire_zandar_antinomy_at_turn_end(actor);
+            self.murata_painter_on_ally_turn_end(actor);
+            self.evil_lotus_on_ally_turn_end(actor);
             let aventurine = self.enemies().find(|&unit| {
                 self.units[unit].hp > 0
                     && self.units[unit].enemy_state.aventurine_gamble_active
@@ -24544,6 +24956,366 @@ impl Battle<'_> {
                     }
                 } else {
                     break;
+                }
+            }
+        }
+    }
+
+    fn murata_painter_apply_inferno(
+        &mut self,
+        caster: usize,
+        target: usize,
+        turns: u8,
+        base_chance_bp: u32,
+    ) {
+        if self.units[target].hp == 0 || turns == 0 {
+            return;
+        }
+        if self.roll_status(caster, target, base_chance_bp, false) {
+            self.units[target].murata_painter_inferno_turns = turns;
+            self.units[target].murata_painter_inferno_source = caster;
+            self.emit(
+                EventKind::StatusApplied(StatusKind::BalefireBind),
+                Some(caster),
+                Some(target),
+            );
+        }
+    }
+
+    pub(super) fn murata_painter_on_ally_turn_start(&mut self, actor: usize) {
+        if self.units[actor].murata_painter_inferno_turns == 0 || self.units[actor].hp == 0 {
+            return;
+        }
+        let source = self.units[actor].murata_painter_inferno_source;
+        let ratio_bp = self
+            .plan
+            .units
+            .get(source)
+            .and_then(|unit| match &unit.kit {
+                Kit::OfficialEnemy(kit) => match kit.passive {
+                    EnemyPassiveKind::MurataPainterInferno {
+                        turn_start_ratio_bp,
+                        ..
+                    } => Some(turn_start_ratio_bp),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .unwrap_or(20_000);
+        let caster_atk = self.effective_attack(source);
+        let base_damage = percentage_of(caster_atk, ratio_bp).max(1);
+        let before = self.units[actor].hp;
+        let after = before.saturating_sub(base_damage);
+        let dealt = before.saturating_sub(after);
+        self.units[actor].hp = after;
+        if dealt > 0 {
+            self.emit(
+                EventKind::Damage {
+                    kind: DamageKind::DamageOverTime,
+                    amount: dealt,
+                    hp_loss: dealt,
+                    absorbed: 0,
+                    critical: false,
+                },
+                Some(source),
+                Some(actor),
+            );
+        }
+        if after == 0 {
+            self.confirm_defeat(source, actor);
+        }
+    }
+
+    pub(super) fn murata_painter_on_ally_action(&mut self, actor: usize, attacking: bool) {
+        if self.units[actor].murata_painter_inferno_turns == 0 || self.units[actor].hp == 0 {
+            return;
+        }
+        let source = self.units[actor].murata_painter_inferno_source;
+        let (fail_ratio_bp, endure_dr_bp, extinguish_chance_bp, endure_turns) = self
+            .plan
+            .units
+            .get(source)
+            .and_then(|unit| match &unit.kit {
+                Kit::OfficialEnemy(kit) => match kit.passive {
+                    EnemyPassiveKind::MurataPainterInferno {
+                        extinguish_fail_ratio_bp,
+                        endure_dr_bp,
+                        extinguish_chance_bp,
+                        endure_turns,
+                        ..
+                    } => Some((
+                        extinguish_fail_ratio_bp,
+                        endure_dr_bp,
+                        extinguish_chance_bp,
+                        endure_turns,
+                    )),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .unwrap_or((7_000, 3_000, 3_300, 1));
+        if attacking {
+            // Simulates 【扑灭火焰】: chance to extinguish immediately; on failure, deals Fire DMG.
+            let roll = self.rng.below(10_000) as u32;
+            if roll < extinguish_chance_bp {
+                self.units[actor].murata_painter_inferno_turns = 0;
+                self.emit(
+                    EventKind::StatusExpired(StatusKind::BalefireBind),
+                    Some(source),
+                    Some(actor),
+                );
+            } else {
+                let fail_dmg = percentage_of(self.effective_attack(source), fail_ratio_bp).max(1);
+                let before = self.units[actor].hp;
+                let after = before.saturating_sub(fail_dmg);
+                let dealt = before.saturating_sub(after);
+                self.units[actor].hp = after;
+                if dealt > 0 {
+                    self.emit(
+                        EventKind::Damage {
+                            kind: DamageKind::Direct,
+                            amount: dealt,
+                            hp_loss: dealt,
+                            absorbed: 0,
+                            critical: false,
+                        },
+                        Some(source),
+                        Some(actor),
+                    );
+                }
+                if after == 0 {
+                    self.confirm_defeat(source, actor);
+                }
+            }
+        } else {
+            // Simulates 【忍耐灼烧】: defensive action gains 【忍耐】 DMG taken reduction.
+            self.apply_ally_buff(
+                actor,
+                actor,
+                super::support::AllyBuffKind::DamageReduction,
+                endure_dr_bp,
+                endure_turns.max(1),
+            );
+        }
+    }
+
+    fn murata_painter_on_ally_turn_end(&mut self, actor: usize) {
+        if self.units[actor].murata_painter_inferno_turns == 0 {
+            return;
+        }
+        self.units[actor].murata_painter_inferno_turns -= 1;
+        if self.units[actor].murata_painter_inferno_turns == 0 {
+            let source = self.units[actor].murata_painter_inferno_source;
+            self.emit(
+                EventKind::StatusExpired(StatusKind::BalefireBind),
+                Some(source),
+                Some(actor),
+            );
+        }
+    }
+
+    fn murata_painter_on_summon_defeated(&mut self, killer: usize, summon: usize) {
+        let (owner, stacks, death_boss_hp_bp, death_sp) = {
+            let state = &mut self.units[summon].enemy_state;
+            let info = (
+                state.summon_owner,
+                state.murata_painter_enhance_stacks,
+                state.murata_painter_enhance_death_boss_hp_bp,
+                state.murata_painter_enhance_death_sp,
+            );
+            state.murata_painter_enhance_stacks = 0;
+            state.max_hp_scale_bp = 10_000;
+            info
+        };
+        if let Some(boss) = owner
+            && self.units[boss].hp > 0
+        {
+            self.units[summon].enemy_state.dormant_summon = true;
+            if stacks > 0 {
+                if death_sp > 0 {
+                    self.restore_skill_points(killer, death_sp);
+                }
+                let ratio_bp = death_boss_hp_bp.saturating_mul(u32::from(stacks));
+                let boss_dmg = percentage_of(self.effective_max_hp(boss), ratio_bp).max(1);
+                let before = self.units[boss].hp;
+                let after = before.saturating_sub(boss_dmg);
+                let dealt = before.saturating_sub(after);
+                self.units[boss].hp = after;
+                if dealt > 0 {
+                    self.emit(
+                        EventKind::Damage {
+                            kind: DamageKind::Direct,
+                            amount: dealt,
+                            hp_loss: dealt,
+                            absorbed: 0,
+                            critical: false,
+                        },
+                        Some(killer),
+                        Some(boss),
+                    );
+                }
+                if after == 0 && !self.try_boss_phase_transition(boss) {
+                    self.confirm_defeat(killer, boss);
+                }
+            }
+        }
+    }
+
+    pub(super) fn evil_lotus_init_wave(&mut self, boss: usize) {
+        self.summon_specific_enemy(boss, "5022010", None);
+        self.summon_specific_enemy(boss, "5022010", None);
+    }
+
+    fn evil_lotus_grant_severance(&mut self, ally: usize) {
+        let crit_dmg_bp = self.units[ally].evil_lotus_severance_crit_dmg_bp;
+        let duration = self.units[ally].evil_lotus_severance_duration.max(1);
+        self.units[ally].evil_lotus_severance_turns = u8::try_from(duration).unwrap_or(2);
+        self.apply_ally_buff(
+            ally,
+            ally,
+            super::support::AllyBuffKind::CritDamage,
+            crit_dmg_bp,
+            duration,
+        );
+    }
+
+    fn evil_lotus_apply_puppet(&mut self, caster: usize, target: usize, turns: u8) {
+        if self.units[target].hp == 0 || self.units[target].evil_lotus_severance_turns > 0 {
+            return;
+        }
+        self.units[target].evil_lotus_happiness_stacks = 0;
+        self.units[target].evil_lotus_puppet_turns = turns.max(1);
+        self.emit(
+            EventKind::StatusApplied(StatusKind::Fear),
+            Some(caster),
+            Some(target),
+        );
+    }
+
+    pub(super) fn evil_lotus_on_ally_turn_start(&mut self, actor: usize) {
+        if self.units[actor].hp == 0 {
+            return;
+        }
+        if self.units[actor].evil_lotus_happiness_stacks > 0 {
+            let gain = self.units[actor].evil_lotus_happiness_turn_gain;
+            self.units[actor].evil_lotus_happiness_stacks = self.units[actor]
+                .evil_lotus_happiness_stacks
+                .saturating_add(gain);
+            if let Some(boss) = self
+                .enemies()
+                .find(|&unit| self.units[unit].hp > 0 && self.is_official_enemy_id(unit, "5024010"))
+            {
+                self.summon_specific_enemy(boss, "5022010", None);
+            }
+        }
+        if self.units[actor].evil_lotus_puppet_turns > 0 {
+            let source = self
+                .enemies()
+                .find(|&unit| self.units[unit].hp > 0 && self.is_official_enemy_id(unit, "5024010"))
+                .unwrap_or(actor);
+            let use_outrage = self.rng.below(2) == 0;
+            let control = if use_outrage {
+                DebuffKind::Outrage
+            } else {
+                DebuffKind::Dominated {
+                    damage_ratio_bp: 10_000,
+                }
+            };
+            self.apply_debuff(source, actor, control, 0, 1);
+            let crit_chance = self.units[actor].evil_lotus_crit_punchline_chance_bp;
+            let punchlines = if (self.rng.below(10_000) as u32) < crit_chance {
+                4
+            } else {
+                2
+            };
+            self.grant_punchline_from_enemy(source, punchlines);
+        }
+    }
+
+    pub(super) fn evil_lotus_on_ally_attack(&mut self, actor: usize) {
+        if self.units[actor].evil_lotus_happiness_stacks == 0 || self.units[actor].hp == 0 {
+            return;
+        }
+        self.units[actor].evil_lotus_happiness_stacks -= 1;
+        if self.units[actor].evil_lotus_happiness_stacks == 0 {
+            self.evil_lotus_grant_severance(actor);
+        }
+    }
+
+    fn evil_lotus_on_ally_turn_end(&mut self, actor: usize) {
+        if self.units[actor].evil_lotus_happiness_stacks > 0
+            && self.units[actor].evil_lotus_happiness_stacks
+                >= self.units[actor].evil_lotus_happiness_threshold
+        {
+            let duration = self.units[actor].evil_lotus_puppet_duration;
+            let source = self
+                .enemies()
+                .find(|&unit| self.units[unit].hp > 0 && self.is_official_enemy_id(unit, "5024010"))
+                .unwrap_or(actor);
+            self.evil_lotus_apply_puppet(source, actor, duration);
+        }
+        if self.units[actor].evil_lotus_puppet_turns > 0 {
+            self.units[actor].evil_lotus_puppet_turns -= 1;
+        }
+        if self.units[actor].evil_lotus_severance_turns > 0 {
+            self.units[actor].evil_lotus_severance_turns -= 1;
+        }
+    }
+
+    fn evil_lotus_on_bud_defeated(&mut self, bud: usize) {
+        let punchline = match &self.plan.units[bud].kit {
+            Kit::OfficialEnemy(kit) => match kit.passive {
+                EnemyPassiveKind::EvilLotusBudMockery { death_punchline } => death_punchline,
+                _ => 5,
+            },
+            _ => 5,
+        };
+        if punchline > 0 {
+            self.grant_punchline_from_enemy(bud, punchline);
+        }
+        if let Some(owner) = self.units[bud].enemy_state.summon_owner
+            && self.units[owner].hp > 0
+        {
+            self.units[bud].enemy_state.dormant_summon = true;
+        }
+    }
+
+    fn evil_lotus_on_enemy_defeated(&mut self) {
+        let bosses: Vec<_> = self
+            .enemies()
+            .filter(|&unit| self.units[unit].hp > 0 && self.is_official_enemy_id(unit, "5024010"))
+            .collect();
+        for boss in bosses {
+            let (threshold, vuln_bp, vuln_turns) = match &self.plan.units[boss].kit {
+                Kit::OfficialEnemy(kit) => match kit.passive {
+                    EnemyPassiveKind::EvilLotusLaughStop {
+                        defeat_threshold,
+                        vuln_bp,
+                        vuln_turns,
+                        ..
+                    } => (defeat_threshold.max(1), vuln_bp, vuln_turns.max(1)),
+                    _ => continue,
+                },
+                _ => continue,
+            };
+            self.units[boss].enemy_state.evil_lotus_defeat_counter = self.units[boss]
+                .enemy_state
+                .evil_lotus_defeat_counter
+                .saturating_add(1);
+            if self.units[boss].enemy_state.evil_lotus_defeat_counter >= threshold {
+                self.units[boss].enemy_state.evil_lotus_defeat_counter = 0;
+                if self.units[boss].enemy_state.evil_lotus_smile_stacks > 0 {
+                    self.units[boss].enemy_state.evil_lotus_smile_stacks = 0;
+                    self.emit(
+                        EventKind::StatusExpired(StatusKind::EnemyEnhanced),
+                        Some(boss),
+                        Some(boss),
+                    );
+                }
+                let living_enemies: Vec<_> =
+                    self.enemies().filter(|&u| self.units[u].hp > 0).collect();
+                for enemy in living_enemies {
+                    self.apply_debuff(boss, enemy, DebuffKind::Vulnerability, vuln_bp, vuln_turns);
                 }
             }
         }
