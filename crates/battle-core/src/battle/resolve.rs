@@ -10593,6 +10593,366 @@ impl Battle<'_> {
                 }
                 EnemyTurnFlow::Continue
             }
+            EnemySkillAction::ApoliHuntMark {
+                element,
+                multiplier_bp,
+                sp_hit_milli,
+                decay_threshold,
+                phantom_turns,
+            } => {
+                if let Some(target) = self.select_official_enemy_target(actor) {
+                    self.resolve_official_enemy_single_hit(
+                        actor,
+                        target,
+                        element,
+                        multiplier_bp,
+                        sp_hit_milli,
+                        None,
+                    );
+                    self.apoli_apply_decay_stack(actor, target, decay_threshold, phantom_turns);
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::ApoliHungerRoar {
+                element,
+                multiplier_bp,
+                sp_hit_milli,
+            } => {
+                let targets: Vec<_> = self
+                    .allies()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .map(|unit| (unit, multiplier_bp, sp_hit_milli))
+                    .collect();
+                if let Some(&(primary, _, _)) = targets.first() {
+                    self.resolve_official_enemy_multi_hit(actor, primary, &targets, element, None);
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::ApoliMacroEcosystem {
+                dmg_bonus_bp,
+                dmg_turns,
+                heal_ratio_bp,
+                max_stacks,
+            } => {
+                let sprouts: Vec<_> = self
+                    .enemies()
+                    .filter(|&unit| {
+                        unit != actor
+                            && self.units[unit].hp > 0
+                            && self.is_official_enemy_id(unit, "5032010")
+                    })
+                    .collect();
+                let devoured = sprouts.len();
+                for sprout in sprouts {
+                    // Devoured by Apoli (does not trigger kill-by-party HP loss / instability charge).
+                    self.units[sprout].enemy_state.summon_owner = None;
+                    self.units[sprout].hp = 0;
+                    self.emit(EventKind::UnitDefeated, Some(actor), Some(sprout));
+                }
+                if devoured > 0 && self.units[actor].hp > 0 {
+                    let count = u8::try_from(devoured).unwrap_or(u8::MAX);
+                    let expires = self.units[actor]
+                        .normal_turns
+                        .saturating_add(dmg_turns.max(1));
+                    let state = &mut self.units[actor].enemy_state;
+                    state.temp_damage_stacks = state
+                        .temp_damage_stacks
+                        .saturating_add(count)
+                        .min(max_stacks);
+                    state.temp_damage_per_stack_bp = dmg_bonus_bp;
+                    state.temp_damage_expires_after_turn =
+                        state.temp_damage_expires_after_turn.max(expires);
+                    self.emit(
+                        EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                        Some(actor),
+                        Some(actor),
+                    );
+                    let total_heal_bp = heal_ratio_bp.saturating_mul(u32::from(count));
+                    let heal = percentage_of(self.effective_max_hp(actor), total_heal_bp);
+                    if heal > 0 {
+                        self.restore_hp_unmodified(actor, actor, heal);
+                    }
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::ApoliAllInMe {
+                element,
+                multiplier_bp,
+                sp_hit_milli,
+                hp_drain_bp,
+            } => {
+                self.apoli_cast_all_in_me(actor, element, multiplier_bp, sp_hit_milli, hp_drain_bp);
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::ApoliPhase1Ritual => EnemyTurnFlow::Continue,
+            EnemySkillAction::ApoliSproutStrike {
+                element,
+                multiplier_bp,
+                sp_hit_milli,
+                decay_threshold,
+                phantom_turns,
+                hp_drain_bp,
+            } => {
+                let target = self.units[actor]
+                    .enemy_state
+                    .locked_target
+                    .filter(|&u| self.can_enemy_target(u))
+                    .or_else(|| self.select_official_enemy_target(actor));
+                if let Some(target) = target {
+                    self.resolve_official_enemy_single_hit(
+                        actor,
+                        target,
+                        element,
+                        multiplier_bp,
+                        sp_hit_milli,
+                        None,
+                    );
+                    let apoli_alive = self
+                        .enemies()
+                        .any(|u| self.units[u].hp > 0 && self.is_official_enemy_id(u, "5034010"));
+                    if self.units[target].hp > 0 {
+                        self.apoli_apply_decay_stack(actor, target, decay_threshold, phantom_turns);
+                        if apoli_alive && hp_drain_bp > 0 {
+                            self.apply_prana_siphon(actor, target, hp_drain_bp, 2);
+                        }
+                    }
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::ApoliSproutFeedforward {
+                heal_ratio_bp,
+                dmg_bonus_bp,
+                dmg_turns,
+                max_stacks,
+            } => {
+                let target_enemy = self
+                    .enemies()
+                    .find(|&u| self.units[u].hp > 0 && self.is_official_enemy_id(u, "5034010"))
+                    .or_else(|| {
+                        self.enemies()
+                            .filter(|&u| self.units[u].hp > 0)
+                            .min_by_key(|&u| self.units[u].hp)
+                    });
+                if let Some(ally_enemy) = target_enemy {
+                    let heal = percentage_of(self.effective_max_hp(ally_enemy), heal_ratio_bp);
+                    if heal > 0 {
+                        self.restore_hp_unmodified(actor, ally_enemy, heal);
+                    }
+                    let expires = self.units[ally_enemy]
+                        .normal_turns
+                        .saturating_add(dmg_turns.max(1));
+                    let state = &mut self.units[ally_enemy].enemy_state;
+                    state.temp_damage_stacks =
+                        state.temp_damage_stacks.saturating_add(1).min(max_stacks);
+                    state.temp_damage_per_stack_bp = dmg_bonus_bp;
+                    state.temp_damage_expires_after_turn =
+                        state.temp_damage_expires_after_turn.max(expires);
+                    self.emit(
+                        EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                        Some(actor),
+                        Some(ally_enemy),
+                    );
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::GuijiFarceAoe {
+                element,
+                multiplier_bp,
+                sp_hit_milli,
+            } => {
+                let targets: Vec<_> = self
+                    .allies()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .map(|unit| (unit, multiplier_bp, sp_hit_milli))
+                    .collect();
+                if let Some(&(primary, _, _)) = targets.first() {
+                    self.resolve_official_enemy_multi_hit(actor, primary, &targets, element, None);
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::GuijiMockingGaze {
+                element,
+                multiplier_bp,
+                sp_hit_milli,
+            } => {
+                if let Some(target) = self.select_official_enemy_target(actor) {
+                    self.resolve_official_enemy_single_hit(
+                        actor,
+                        target,
+                        element,
+                        multiplier_bp,
+                        sp_hit_milli,
+                        None,
+                    );
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::GuijiSetupPunchline {
+                total_stacks,
+                sp_hit_milli,
+            } => {
+                self.units[actor].enemy_state.guiji_charged = true;
+                self.emit(
+                    EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                    Some(actor),
+                    Some(actor),
+                );
+                let allies: Vec<_> = self
+                    .allies()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .collect();
+                if !allies.is_empty() {
+                    for i in 0..usize::from(total_stacks) {
+                        let unit = allies[i % allies.len()];
+                        self.units[unit].guiji_punchline_bomb_stacks = self.units[unit]
+                            .guiji_punchline_bomb_stacks
+                            .saturating_add(1);
+                    }
+                    for &unit in &allies {
+                        if sp_hit_milli > 0 {
+                            self.gain_energy(actor, unit, sp_hit_milli);
+                        }
+                    }
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::GuijiDetonatePunchline {
+                element,
+                multiplier_bp,
+                sp_hit_milli,
+                stun_chance_bp,
+                hp_drain_bp,
+            } => {
+                self.units[actor].enemy_state.guiji_charged = false;
+                self.emit(
+                    EventKind::StatusExpired(StatusKind::EnemyEnhanced),
+                    Some(actor),
+                    Some(actor),
+                );
+                let allies: Vec<_> = self
+                    .allies()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .collect();
+                let mut total_bombs = 0_u32;
+                for &unit in &allies {
+                    total_bombs = total_bombs
+                        .saturating_add(u32::from(self.units[unit].guiji_punchline_bomb_stacks));
+                    self.units[unit].guiji_punchline_bomb_stacks = 0;
+                }
+                let effective_mult = if total_bombs > 0 {
+                    multiplier_bp
+                } else {
+                    multiplier_bp / 2
+                };
+                let targets: Vec<_> = allies
+                    .iter()
+                    .map(|&unit| (unit, effective_mult, sp_hit_milli))
+                    .collect();
+                if let Some(&(primary, _, _)) = targets.first() {
+                    self.resolve_official_enemy_multi_hit(actor, primary, &targets, element, None);
+                    if total_bombs > 0 {
+                        for &unit in &allies {
+                            if self.units[unit].hp == 0 {
+                                continue;
+                            }
+                            if self.roll_status(actor, unit, stun_chance_bp, true) {
+                                self.apply_debuff(
+                                    actor,
+                                    unit,
+                                    DebuffKind::StrongReverberation,
+                                    0,
+                                    1,
+                                );
+                            }
+                            if self.units[unit].shields.is_empty() && hp_drain_bp > 0 {
+                                self.apply_prana_siphon(actor, unit, hp_drain_bp, 2);
+                            }
+                        }
+                    }
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::GuijiFateGamble => {
+                // Roll dice: allies gain 1 beneficial outcome (2 Punchline + 10 energy to first ally),
+                // boss gains remaining dice buffs (+15% DMG for 2 turns, +20% action advance).
+                self.add_punchline(actor, 2);
+                let expires = self.units[actor].normal_turns.saturating_add(2);
+                let state = &mut self.units[actor].enemy_state;
+                state.temp_damage_stacks = state.temp_damage_stacks.saturating_add(1).min(5);
+                state.temp_damage_per_stack_bp = 1_500;
+                state.temp_damage_expires_after_turn =
+                    state.temp_damage_expires_after_turn.max(expires);
+                self.emit(
+                    EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                    Some(actor),
+                    Some(actor),
+                );
+                self.shift_gauge(actor, actor, gauge_for(2_000), true);
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::GuijiExistenceOrb {
+                element,
+                multiplier_bp,
+                sp_hit_milli,
+                stun_chance_bp,
+            } => {
+                let allies: Vec<_> = self
+                    .allies()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .collect();
+                let targets: Vec<_> = allies
+                    .iter()
+                    .map(|&unit| (unit, multiplier_bp, sp_hit_milli))
+                    .collect();
+                if let Some(&(primary, _, _)) = targets.first() {
+                    self.resolve_official_enemy_multi_hit(actor, primary, &targets, element, None);
+                    let living: Vec<_> = allies
+                        .into_iter()
+                        .filter(|&u| self.units[u].hp > 0)
+                        .collect();
+                    if !living.is_empty() {
+                        let pick =
+                            usize::try_from(self.rng.below(living.len() as u64)).unwrap_or(0);
+                        let victim = living[pick];
+                        if self.roll_status(actor, victim, stun_chance_bp, true) {
+                            self.apply_debuff(actor, victim, DebuffKind::StrongReverberation, 0, 1);
+                        }
+                    }
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::GuijiShowtimeUltimate {
+                element,
+                multiplier_bp,
+                sp_hit_milli,
+                hp_drain_bp,
+            } => {
+                self.guiji_cast_showtime_ultimate(
+                    actor,
+                    element,
+                    multiplier_bp,
+                    sp_hit_milli,
+                    hp_drain_bp,
+                );
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::GuijiComedianStrike {
+                element,
+                multiplier_bp,
+                sp_hit_milli,
+            } => {
+                if let Some(target) = self.select_official_enemy_target(actor) {
+                    self.resolve_official_enemy_single_hit(
+                        actor,
+                        target,
+                        element,
+                        multiplier_bp,
+                        sp_hit_milli,
+                        None,
+                    );
+                }
+                EnemyTurnFlow::Continue
+            }
             EnemySkillAction::SparkleConOpenPk { main_dr_bp } => {
                 self.sparkle_con_open_pk(actor, main_dr_bp);
                 EnemyTurnFlow::Continue
@@ -12025,6 +12385,22 @@ impl Battle<'_> {
             let heal = percentage_of(self.effective_max_hp(actor), zandar_heal_bp);
             if heal > 0 {
                 self.restore_hp_unmodified(actor, actor, heal);
+            }
+        }
+        if matches!(kit.passive, EnemyPassiveKind::ApoliFallenBlood { .. }) {
+            let allies: Vec<_> = self.allies().collect();
+            for ally in allies {
+                if self.units[ally].apoli_phantom_turns > 0 {
+                    self.units[ally].apoli_phantom_turns -= 1;
+                    if self.units[ally].apoli_phantom_turns == 0 {
+                        self.units[ally].departed = false;
+                        self.emit(
+                            EventKind::StatusExpired(StatusKind::Imprisoned),
+                            Some(actor),
+                            Some(ally),
+                        );
+                    }
+                }
             }
         }
         if matches!(kit.passive, EnemyPassiveKind::JudgeOfOblivionPassive { .. })
@@ -21529,6 +21905,29 @@ impl Battle<'_> {
                     Some(target),
                 );
             }
+            if self.units[target].hp > 0
+                && let Kit::OfficialEnemy(kit) = &self.plan.units[target].kit
+                && let EnemyPassiveKind::ApoliFallenBlood {
+                    phase1_hit_advance_bp,
+                    barrier_hp_threshold_bp,
+                    barrier_dr_bp,
+                    barrier_speed_bp,
+                    barrier_break_dmg_bp,
+                    ..
+                } = kit.passive
+            {
+                self.apoli_on_damaged(
+                    actor,
+                    target,
+                    kind,
+                    hp_loss,
+                    phase1_hit_advance_bp,
+                    barrier_hp_threshold_bp,
+                    barrier_dr_bp,
+                    barrier_speed_bp,
+                    barrier_break_dmg_bp,
+                );
+            }
         }
         if self.units[target].hp == 0 {
             if let Some(mechanics) = self.mechanics(target)
@@ -21890,6 +22289,40 @@ impl Battle<'_> {
                 state.damage_reduction_bp = 0;
                 state.toughness_locked = false;
                 state.ai_flag = 1;
+            }
+            EnemyPassiveKind::ApoliFallenBlood {
+                phase2_mitosis_speed,
+                ..
+            } => {
+                let state = &mut self.units[target].enemy_state;
+                state.apoli_barrier_hp = 0;
+                state.apoli_barrier_max = 0;
+                state.apoli_gluttonous_eyes = 0;
+                state.apoli_instability_charges = 0;
+                state.damage_reduction_bp = 0;
+                state.speed_ratio_bonus_bp = 0;
+                state.toughness_locked = false;
+                state.extra_action_enabled = true;
+                self.enemy_apoli_instability_countdown = None;
+                self.enemy_apoli_mitosis_countdown = Some(SummonTurn {
+                    name: "apoli_mitosis",
+                    speed_micros: u64::from(phase2_mitosis_speed) * 1_000_000,
+                    gauge_quanta: GAUGE_FULL,
+                    can_advance: false,
+                    advanced_to_front: false,
+                });
+            }
+            EnemyPassiveKind::GuijiAsatPramad { .. } => {
+                self.units[target].enemy_state.guiji_charged = false;
+                if new_phase >= 2 && self.enemy_guiji_showtime_countdown.is_none() {
+                    self.enemy_guiji_showtime_countdown = Some(SummonTurn {
+                        name: "guiji_showtime",
+                        speed_micros: 100 * 1_000_000,
+                        gauge_quanta: GAUGE_FULL,
+                        can_advance: false,
+                        advanced_to_front: false,
+                    });
+                }
             }
             EnemyPassiveKind::ArgentiBoss => {
                 let statues: Vec<_> = self
@@ -23559,6 +23992,52 @@ impl Battle<'_> {
             self.clear_beacon_effects_if_source(target);
             self.release_svarog_capture(target, false);
             self.release_death_tomb_captive(target);
+            if self.is_official_enemy_id(target, "5034010") {
+                self.enemy_apoli_mitosis_countdown = None;
+                self.enemy_apoli_instability_countdown = None;
+                let allies: Vec<_> = self.allies().collect();
+                for ally in allies {
+                    if self.units[ally].apoli_phantom_turns > 0 {
+                        self.units[ally].apoli_phantom_turns = 0;
+                        self.units[ally].departed = false;
+                    }
+                    self.units[ally].apoli_decay_stacks = 0;
+                }
+            }
+            if self.is_official_enemy_id(target, "5032010") {
+                self.apoli_on_sprout_defeated(actor, target);
+            }
+            if self.is_official_enemy_id(target, "8015030") {
+                self.enemy_guiji_guest_countdown = None;
+                self.enemy_guiji_showtime_countdown = None;
+                let allies: Vec<_> = self.allies().collect();
+                for ally in allies {
+                    self.units[ally].guiji_punchline_bomb_stacks = 0;
+                }
+            }
+            if self.is_official_enemy_id(target, "8012040")
+                && let Kit::OfficialEnemy(kit) = &self.plan.units[target].kit
+                && let EnemyPassiveKind::GuijiComedian {
+                    tragedy_vuln_bp,
+                    tragedy_turns,
+                } = kit.passive
+            {
+                let allies: Vec<_> = self
+                    .allies()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .collect();
+                for ally in allies {
+                    self.apply_debuff(
+                        target,
+                        ally,
+                        DebuffKind::Vulnerability,
+                        tragedy_vuln_bp,
+                        u32::from(tragedy_turns),
+                    );
+                    self.units[ally].guiji_tragedy_core_turns =
+                        self.units[ally].guiji_tragedy_core_turns.max(tragedy_turns);
+                }
+            }
             if self.is_official_enemy_id(target, "3014020") {
                 let tombs: Vec<_> = self
                     .enemies()
@@ -26010,6 +26489,455 @@ impl Battle<'_> {
                     self.enemies().filter(|&u| self.units[u].hp > 0).collect();
                 for enemy in living_enemies {
                     self.apply_debuff(boss, enemy, DebuffKind::Vulnerability, vuln_bp, vuln_turns);
+                }
+            }
+        }
+    }
+
+    pub(super) fn init_apoli_wave(&mut self, apoli: usize) {
+        let phase1_speed = match &self.plan.units[apoli].kit {
+            Kit::OfficialEnemy(kit) => match kit.passive {
+                EnemyPassiveKind::ApoliFallenBlood {
+                    phase1_mitosis_speed,
+                    ..
+                } => phase1_mitosis_speed,
+                _ => return,
+            },
+            _ => return,
+        };
+        self.enemy_apoli_mitosis_countdown = Some(SummonTurn {
+            name: "apoli_mitosis",
+            speed_micros: u64::from(phase1_speed) * 1_000_000,
+            gauge_quanta: GAUGE_FULL,
+            can_advance: false,
+            advanced_to_front: false,
+        });
+        self.enemy_apoli_instability_countdown = None;
+    }
+
+    pub(super) fn resolve_apoli_mitosis_turn(&mut self) {
+        let Some(countdown) = &mut self.enemy_apoli_mitosis_countdown else {
+            return;
+        };
+        countdown.gauge_quanta = GAUGE_FULL;
+        countdown.advanced_to_front = false;
+        let Some(apoli) = self
+            .enemies()
+            .find(|&u| self.units[u].hp > 0 && self.is_official_enemy_id(u, "5034010"))
+        else {
+            self.enemy_apoli_mitosis_countdown = None;
+            return;
+        };
+        self.apoli_summon_sprouts(apoli, 2);
+    }
+
+    fn apoli_summon_sprouts(&mut self, apoli: usize, max_to_spawn: usize) {
+        let dormant_slots: Vec<_> = self
+            .enemies()
+            .filter(|&u| {
+                u != apoli
+                    && self.units[u].hp == 0
+                    && self.units[u].enemy_state.dormant_summon
+                    && self.is_official_enemy_id(u, "5032010")
+            })
+            .take(max_to_spawn)
+            .collect();
+        for slot in dormant_slots {
+            self.activate_dormant_summon(apoli, slot, false, None);
+        }
+    }
+
+    pub(super) fn resolve_apoli_instability_turn(&mut self) {
+        let Some(countdown) = &mut self.enemy_apoli_instability_countdown else {
+            return;
+        };
+        countdown.gauge_quanta = GAUGE_FULL;
+        countdown.advanced_to_front = false;
+        let Some(apoli) = self
+            .enemies()
+            .find(|&u| self.units[u].hp > 0 && self.is_official_enemy_id(u, "5034010"))
+        else {
+            self.enemy_apoli_instability_countdown = None;
+            return;
+        };
+        let (per_charge_bp, break_dmg_bp) = match &self.plan.units[apoli].kit {
+            Kit::OfficialEnemy(kit) => match kit.passive {
+                EnemyPassiveKind::ApoliFallenBlood {
+                    instability_per_charge_bp,
+                    barrier_break_dmg_bp,
+                    ..
+                } => (instability_per_charge_bp, barrier_break_dmg_bp),
+                _ => return,
+            },
+            _ => return,
+        };
+        if self.units[apoli].enemy_state.apoli_barrier_hp == 0 {
+            self.enemy_apoli_instability_countdown = None;
+            return;
+        }
+        let charges = std::mem::take(&mut self.units[apoli].enemy_state.apoli_instability_charges);
+        if charges == 0 {
+            return;
+        }
+        let barrier_dmg = percentage_of(
+            self.units[apoli].enemy_state.apoli_barrier_max,
+            per_charge_bp.saturating_mul(u32::from(charges)),
+        );
+        if barrier_dmg > 0 {
+            let after = self.units[apoli]
+                .enemy_state
+                .apoli_barrier_hp
+                .saturating_sub(barrier_dmg);
+            self.units[apoli].enemy_state.apoli_barrier_hp = after;
+            if after == 0 {
+                self.apoli_break_barrier(apoli, apoli, break_dmg_bp);
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn apoli_on_damaged(
+        &mut self,
+        attacker: usize,
+        apoli: usize,
+        kind: DamageKind,
+        hp_loss: u32,
+        phase1_hit_advance_bp: u32,
+        barrier_hp_threshold_bp: u32,
+        barrier_dr_bp: u32,
+        barrier_speed_bp: u32,
+        barrier_break_dmg_bp: u32,
+    ) {
+        if self.is_party_unit(attacker) {
+            let sprouts: Vec<_> = self
+                .enemies()
+                .filter(|&u| self.units[u].hp > 0 && self.is_official_enemy_id(u, "5032010"))
+                .collect();
+            let in_phase1 = self.units[apoli].enemy_state.boss_phase <= 1;
+            let is_new_attack =
+                self.units[apoli].enemy_state.last_hit_attack_index != self.attack_index;
+            if is_new_attack {
+                self.units[apoli].enemy_state.last_hit_attack_index = self.attack_index;
+            }
+            for sprout in sprouts {
+                self.units[sprout].enemy_state.locked_target = Some(attacker);
+                if in_phase1 && is_new_attack && phase1_hit_advance_bp > 0 {
+                    let advance = u16::try_from(phase1_hit_advance_bp).unwrap_or(u16::MAX);
+                    self.shift_gauge(apoli, sprout, gauge_for(advance), true);
+                }
+            }
+        }
+        let phase = self.units[apoli].enemy_state.boss_phase;
+        if self.units[apoli].enemy_state.apoli_barrier_hp > 0 {
+            // While Blood-Brain Barrier is active, incoming damage chips the barrier.
+            // Because 98% DR reduces hp_loss, recover approximate pre-DR damage; Elation deals 3x barrier damage.
+            let dr_factor = 10_000_u32.saturating_sub(barrier_dr_bp).max(100);
+            let pre_dr = u32::try_from(u64::from(hp_loss) * 10_000 / u64::from(dr_factor))
+                .unwrap_or(u32::MAX);
+            let barrier_chip = if kind == DamageKind::Elation {
+                pre_dr.saturating_mul(3)
+            } else {
+                pre_dr
+            };
+            let after = self.units[apoli]
+                .enemy_state
+                .apoli_barrier_hp
+                .saturating_sub(barrier_chip);
+            self.units[apoli].enemy_state.apoli_barrier_hp = after;
+            if after == 0 {
+                self.apoli_break_barrier(attacker, apoli, barrier_break_dmg_bp);
+            }
+            return;
+        }
+        if self.units[apoli].enemy_state.apoli_barrier_triggered_phase < phase {
+            let max_hp = self.effective_max_hp(apoli).max(1);
+            if u64::from(self.units[apoli].hp) * 10_000
+                <= u64::from(max_hp) * u64::from(barrier_hp_threshold_bp)
+            {
+                let barrier_max = percentage_of(max_hp, 3_500).max(1);
+                let state = &mut self.units[apoli].enemy_state;
+                state.apoli_barrier_triggered_phase = phase;
+                state.apoli_barrier_max = barrier_max;
+                state.apoli_barrier_hp = barrier_max;
+                state.apoli_instability_charges = 0;
+                state.toughness_locked = true;
+                state.damage_reduction_bp = barrier_dr_bp;
+                if phase >= 2 {
+                    state.speed_ratio_bonus_bp =
+                        state.speed_ratio_bonus_bp.saturating_add(barrier_speed_bp);
+                }
+                self.enemy_apoli_instability_countdown = Some(SummonTurn {
+                    name: "apoli_instability",
+                    speed_micros: 100 * 1_000_000,
+                    gauge_quanta: GAUGE_FULL,
+                    can_advance: false,
+                    advanced_to_front: false,
+                });
+                self.emit(
+                    EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                    Some(apoli),
+                    Some(apoli),
+                );
+            }
+        }
+    }
+
+    fn apoli_break_barrier(&mut self, attacker: usize, apoli: usize, break_dmg_bp: u32) {
+        let barrier_speed_bp = match &self.plan.units[apoli].kit {
+            Kit::OfficialEnemy(kit) => match kit.passive {
+                EnemyPassiveKind::ApoliFallenBlood {
+                    barrier_speed_bp, ..
+                } => barrier_speed_bp,
+                _ => 0,
+            },
+            _ => 0,
+        };
+        let phase = self.units[apoli].enemy_state.boss_phase;
+        let state = &mut self.units[apoli].enemy_state;
+        state.apoli_barrier_hp = 0;
+        state.apoli_barrier_max = 0;
+        state.apoli_instability_charges = 0;
+        state.toughness_locked = false;
+        state.damage_reduction_bp = 0;
+        if phase >= 2 {
+            state.speed_ratio_bonus_bp =
+                state.speed_ratio_bonus_bp.saturating_sub(barrier_speed_bp);
+        }
+        self.enemy_apoli_instability_countdown = None;
+        self.emit(
+            EventKind::StatusExpired(StatusKind::EnemyEnhanced),
+            Some(attacker),
+            Some(apoli),
+        );
+        if self.units[apoli].hp > 0 && break_dmg_bp > 0 {
+            let dmg = percentage_of(self.effective_max_hp(apoli), break_dmg_bp).max(1);
+            let before = self.units[apoli].hp;
+            let applied = before.min(dmg);
+            self.units[apoli].hp = before.saturating_sub(applied);
+            self.emit(
+                EventKind::Damage {
+                    kind: DamageKind::Additional,
+                    amount: applied,
+                    hp_loss: applied,
+                    absorbed: 0,
+                    critical: false,
+                },
+                Some(attacker),
+                Some(apoli),
+            );
+            if self.units[apoli].hp == 0 && !self.try_boss_phase_transition(apoli) {
+                self.confirm_defeat(attacker, apoli);
+            }
+        }
+    }
+
+    fn apoli_on_sprout_defeated(&mut self, attacker: usize, sprout: usize) {
+        let Some(apoli) = self.enemies().find(|&u| {
+            u != sprout && self.units[u].hp > 0 && self.is_official_enemy_id(u, "5034010")
+        }) else {
+            return;
+        };
+        let hp_loss_bp = match &self.plan.units[apoli].kit {
+            Kit::OfficialEnemy(kit) => match kit.passive {
+                EnemyPassiveKind::ApoliFallenBlood {
+                    sprout_death_hp_loss_bp,
+                    ..
+                } => sprout_death_hp_loss_bp,
+                _ => return,
+            },
+            _ => return,
+        };
+        if self.units[apoli].enemy_state.apoli_barrier_hp > 0 {
+            self.units[apoli].enemy_state.apoli_instability_charges = self.units[apoli]
+                .enemy_state
+                .apoli_instability_charges
+                .saturating_add(1);
+        }
+        if hp_loss_bp > 0 && self.units[apoli].hp > 0 {
+            let loss = percentage_of(self.effective_max_hp(apoli), hp_loss_bp).max(1);
+            let before = self.units[apoli].hp;
+            let applied = before.min(loss);
+            self.units[apoli].hp = before.saturating_sub(applied);
+            self.emit(
+                EventKind::Damage {
+                    kind: DamageKind::Additional,
+                    amount: applied,
+                    hp_loss: applied,
+                    absorbed: 0,
+                    critical: false,
+                },
+                Some(attacker),
+                Some(apoli),
+            );
+            if self.units[apoli].hp == 0 && !self.try_boss_phase_transition(apoli) {
+                self.confirm_defeat(attacker, apoli);
+            }
+        }
+    }
+
+    fn apoli_apply_decay_stack(
+        &mut self,
+        source: usize,
+        target: usize,
+        threshold: u8,
+        phantom_turns: u8,
+    ) {
+        if !self.is_party_unit(target)
+            || self.units[target].hp == 0
+            || self.units[target].apoli_phantom_turns > 0
+        {
+            return;
+        }
+        self.units[target].apoli_decay_stacks =
+            self.units[target].apoli_decay_stacks.saturating_add(1);
+        if self.units[target].apoli_decay_stacks >= threshold.max(1) {
+            self.units[target].apoli_decay_stacks = 0;
+            self.units[target].apoli_phantom_turns = phantom_turns.max(1);
+            self.units[target].departed = true;
+            self.emit(
+                EventKind::StatusApplied(StatusKind::Imprisoned),
+                Some(source),
+                Some(target),
+            );
+        }
+    }
+
+    fn apoli_cast_all_in_me(
+        &mut self,
+        actor: usize,
+        element: Element,
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+        hp_drain_bp: u32,
+    ) {
+        let allies: Vec<_> = self
+            .allies()
+            .filter(|&unit| self.can_enemy_target(unit))
+            .collect();
+        let targets: Vec<_> = allies
+            .iter()
+            .map(|&unit| (unit, multiplier_bp, sp_hit_milli))
+            .collect();
+        if let Some(&(primary, _, _)) = targets.first() {
+            self.resolve_official_enemy_multi_hit(actor, primary, &targets, element, None);
+            if hp_drain_bp > 0 {
+                for &unit in &allies {
+                    if self.units[unit].hp > 0 && self.roll_status(actor, unit, 10_000, false) {
+                        self.apply_prana_siphon(actor, unit, hp_drain_bp, 2);
+                    }
+                }
+            }
+        }
+    }
+
+    pub(super) fn init_guiji_wave(&mut self, _guiji: usize) {
+        self.enemy_guiji_guest_countdown = Some(SummonTurn {
+            name: "guiji_guest",
+            speed_micros: 90 * 1_000_000,
+            gauge_quanta: GAUGE_FULL,
+            can_advance: false,
+            advanced_to_front: false,
+        });
+        self.enemy_guiji_showtime_countdown = None;
+    }
+
+    pub(super) fn resolve_guiji_guest_turn(&mut self) {
+        let Some(countdown) = &mut self.enemy_guiji_guest_countdown else {
+            return;
+        };
+        countdown.gauge_quanta = GAUGE_FULL;
+        countdown.advanced_to_front = false;
+        let Some(guiji) = self
+            .enemies()
+            .find(|&u| self.units[u].hp > 0 && self.is_official_enemy_id(u, "8015030"))
+        else {
+            self.enemy_guiji_guest_countdown = None;
+            return;
+        };
+        let dormant_slots: Vec<_> = self
+            .enemies()
+            .filter(|&u| {
+                u != guiji
+                    && self.units[u].hp == 0
+                    && self.units[u].enemy_state.dormant_summon
+                    && self.is_official_enemy_id(u, "8012040")
+            })
+            .take(2)
+            .collect();
+        for slot in dormant_slots {
+            self.activate_dormant_summon(guiji, slot, false, None);
+        }
+    }
+
+    pub(super) fn resolve_guiji_showtime_turn(&mut self) {
+        let Some(countdown) = &mut self.enemy_guiji_showtime_countdown else {
+            return;
+        };
+        countdown.gauge_quanta = GAUGE_FULL;
+        countdown.advanced_to_front = false;
+        let Some(guiji) = self
+            .enemies()
+            .find(|&u| self.units[u].hp > 0 && self.is_official_enemy_id(u, "8015030"))
+        else {
+            self.enemy_guiji_showtime_countdown = None;
+            return;
+        };
+        let (p2_mult, p3_mult, p3_drain, sp_milli) = match &self.plan.units[guiji].kit {
+            Kit::OfficialEnemy(kit) => match kit.passive {
+                EnemyPassiveKind::GuijiAsatPramad {
+                    showtime_p2_multiplier_bp,
+                    showtime_p3_multiplier_bp,
+                    showtime_p3_hp_drain_bp,
+                    showtime_sp_hit_milli,
+                } => (
+                    showtime_p2_multiplier_bp,
+                    showtime_p3_multiplier_bp,
+                    showtime_p3_hp_drain_bp,
+                    showtime_sp_hit_milli,
+                ),
+                _ => return,
+            },
+            _ => return,
+        };
+        // Cleanse control debuffs & weakness break state on Guiji.
+        self.units[guiji].frozen = None;
+        self.units[guiji].entanglement = None;
+        self.units[guiji].debuffs.retain(|d| !d.kind.is_control());
+        let max_tough = self.plan.units[guiji].kit.max_toughness();
+        if self.units[guiji].toughness < max_tough {
+            self.set_toughness(guiji, guiji, max_tough);
+        }
+        let phase = self.units[guiji].enemy_state.boss_phase;
+        if phase >= 3 {
+            self.guiji_cast_showtime_ultimate(guiji, Element::Quantum, p3_mult, sp_milli, p3_drain);
+        } else {
+            self.guiji_cast_showtime_ultimate(guiji, Element::Quantum, p2_mult, sp_milli, 0);
+        }
+    }
+
+    fn guiji_cast_showtime_ultimate(
+        &mut self,
+        actor: usize,
+        element: Element,
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+        hp_drain_bp: u32,
+    ) {
+        let allies: Vec<_> = self
+            .allies()
+            .filter(|&unit| self.can_enemy_target(unit))
+            .collect();
+        let targets: Vec<_> = allies
+            .iter()
+            .map(|&unit| (unit, multiplier_bp, sp_hit_milli))
+            .collect();
+        if let Some(&(primary, _, _)) = targets.first() {
+            self.resolve_official_enemy_multi_hit(actor, primary, &targets, element, None);
+            if hp_drain_bp > 0 {
+                for &unit in &allies {
+                    if self.units[unit].hp > 0 && self.units[unit].shields.is_empty() {
+                        self.apply_prana_siphon(actor, unit, hp_drain_bp, 2);
+                    }
                 }
             }
         }
