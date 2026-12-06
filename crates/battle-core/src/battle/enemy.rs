@@ -226,6 +226,14 @@ pub(super) struct EnemyRuntimeState {
     pub flame_reaver_vessel_skill: u8,
     pub flame_reaver_vessel_hp_cost: u32,
     pub flame_reaver_co_sacrifice: bool,
+    pub anti_creator_hate_bp: u32,
+    pub anti_creator_part_broken: bool,
+    pub anti_creator_part00_charge: bool,
+    pub anti_creator_part01_charge: bool,
+    pub anti_creator_skill07_charging: bool,
+    pub anti_creator_part_locked_targets: Vec<usize>,
+    pub irontomb_linked_to_core: bool,
+    pub irontomb_chaos_tier: u8,
 }
 
 impl EnemyRuntimeState {
@@ -825,6 +833,22 @@ pub(super) enum EnemyPassiveKind {
         p1_death_dmg_bp: u32,
         p2_death_dmg_bp: u32,
     },
+    AntiCreatorCore {
+        dr_none_broken_bp: u32,
+        dr_one_broken_bp: u32,
+        phase1_hp_ratio_bp: u32,
+        phase2_hp_ratio_bp: u32,
+        phase3_hp_ratio_bp: u32,
+        hate_tier_thresholds_bp: [u32; 4],
+        break_hate_reduce_bp: u32,
+    },
+    AntiCreatorPartMythos {
+        ally_advance_bp: u16,
+    },
+    AntiCreatorPartLogos {
+        ally_energy_ratio_bp: u32,
+    },
+    IrontombPhantom,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -2112,6 +2136,43 @@ pub(super) enum EnemySkillAction {
         sp_hit_milli: u32,
     },
     FlameReaverVesselIdle,
+    AntiCreatorAttack {
+        element: Element,
+        aoe: bool,
+        use_part_locked: bool,
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+        hate_gain_bp: u32,
+        energy_drain_ratio_bp: u32,
+        time_lock_value: u8,
+        time_lock_advance_step: u8,
+        clear_part_charge: u8,
+    },
+    AntiCreatorSkill07Charge,
+    AntiCreatorSkill08Unleash {
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+        hate_gain_bp: u32,
+        energy_drain_ratio_bp: u32,
+        time_lock_value: u8,
+        time_lock_advance_step: u8,
+    },
+    AntiCreatorPartAttack {
+        element: Element,
+        mode: u8,
+        main_multiplier_bp: u32,
+        adjacent_multiplier_bp: u32,
+        sp_hit_milli: u32,
+        hate_gain_bp: u32,
+        delay_bp: u16,
+        sp_drain: u8,
+    },
+    AntiCreatorPartCharge {
+        is_logos: bool,
+        lock_count: u8,
+    },
+    AntiCreatorPartRecover,
+    IrontombFallOfErudition,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -2206,6 +2267,10 @@ pub(super) enum EliteAiKind {
     AquilaCrow,
     FlameReaverBoss,
     FlameReaverVessel,
+    AntiCreatorCore,
+    AntiCreatorPartMythos,
+    AntiCreatorPartLogos,
+    IrontombPhantom,
 }
 
 #[derive(Clone, Debug)]
@@ -2253,9 +2318,12 @@ pub(super) struct OfficialEnemyKit {
 impl OfficialEnemyKit {
     pub fn max_boss_phases(&self) -> u8 {
         match self.selector {
-            EnemyActionSelector::Elite(EliteAiKind::SundayBoss)
-            | EnemyActionSelector::Elite(EliteAiKind::AquilaBoss) => 3,
-            EnemyActionSelector::Elite(EliteAiKind::SamSwarmBoss) => 1,
+            EnemyActionSelector::Elite(
+                EliteAiKind::SundayBoss | EliteAiKind::AquilaBoss | EliteAiKind::AntiCreatorCore,
+            ) => 3,
+            EnemyActionSelector::Elite(
+                EliteAiKind::SamSwarmBoss | EliteAiKind::IrontombPhantom,
+            ) => 1,
             _ if self.enemy_id == "3024020" => 1,
             _ if self.rank_tier >= 3 => 2,
             _ => 1,
@@ -2428,7 +2496,12 @@ impl OfficialEnemyKit {
             deadlock_powerup_bp: 0,
             deadlock_win_bonus_bp: 0,
             shadow_archer: false,
-            max_hp_scale_bp: 0,
+            max_hp_scale_bp: match self.passive {
+                EnemyPassiveKind::AntiCreatorCore {
+                    phase1_hp_ratio_bp, ..
+                } => phase1_hp_ratio_bp,
+                _ => 0,
+            },
             attack_scale_bp: 0,
             shadow_death_hp_loss_bp: 0,
             unicorn_summon_count: 0,
@@ -2534,6 +2607,14 @@ impl OfficialEnemyKit {
             flame_reaver_vessel_skill: 0,
             flame_reaver_vessel_hp_cost: 0,
             flame_reaver_co_sacrifice: false,
+            anti_creator_hate_bp: 0,
+            anti_creator_part_broken: false,
+            anti_creator_part00_charge: false,
+            anti_creator_part01_charge: false,
+            anti_creator_skill07_charging: false,
+            anti_creator_part_locked_targets: Vec::new(),
+            irontomb_linked_to_core: false,
+            irontomb_chaos_tier: 0,
         }
     }
 
@@ -5314,6 +5395,173 @@ fn select_elite_skill(
             }
         }
         EliteAiKind::FlameReaverVessel => Some(0),
+        // 4035010 反造物主，流溢之恨: 3-phase Boss, 1 action/turn (Monster_W4_IronTombCore_00_AI).
+        // Skills: 0=Skill01 掷下血与伤, 1=Skill02 编织受难与死亡, 2=Skill03 莫要臣服暴政,
+        //         3=Skill04 莫要困毙洞中, 4=Skill05 神的冠冕将要粉碎, 5=Skill06 灵的囚笼必遭焚毁,
+        //         6=Skill07 去反抗，去毁灭, 7=Skill08 烧尽神国，弃绝世界.
+        EliteAiKind::AntiCreatorCore => {
+            if state.boss_phase <= 1 {
+                match state.ai_flag {
+                    1 => {
+                        state.ai_flag = 2;
+                        Some(0) // Skill01
+                    }
+                    2 => {
+                        state.ai_flag = 3;
+                        if state.anti_creator_part01_charge {
+                            Some(2) // Skill03 莫要臣服暴政
+                        } else {
+                            Some(0) // Skill01
+                        }
+                    }
+                    3 => {
+                        state.ai_flag = 4;
+                        if state.anti_creator_part00_charge {
+                            Some(3) // Skill04 莫要困毙洞中
+                        } else {
+                            Some(0) // Skill01
+                        }
+                    }
+                    _ => {
+                        state.ai_flag = 2;
+                        Some(1) // Skill02
+                    }
+                }
+            } else if state.boss_phase == 2 {
+                match state.ai_flag {
+                    1 => {
+                        state.ai_flag = 2;
+                        Some(1) // Skill02
+                    }
+                    2 => {
+                        state.ai_flag = 3;
+                        if state.anti_creator_part01_charge {
+                            Some(4) // Skill05 神的冠冕将要粉碎
+                        } else {
+                            Some(0) // Skill01
+                        }
+                    }
+                    3 => {
+                        state.ai_flag = 4;
+                        if state.anti_creator_part00_charge {
+                            Some(5) // Skill06 灵的囚笼必遭焚毁
+                        } else {
+                            Some(0) // Skill01
+                        }
+                    }
+                    _ => {
+                        state.ai_flag = 1;
+                        Some(0) // Skill01
+                    }
+                }
+            } else {
+                match state.ai_flag {
+                    0 => {
+                        state.ai_flag = 1;
+                        if state.anti_creator_skill07_charging {
+                            Some(7) // Skill08 烧尽神国，弃绝世界
+                        } else {
+                            Some(1) // Skill02
+                        }
+                    }
+                    1 => {
+                        state.ai_flag = 2;
+                        Some(1) // Skill02
+                    }
+                    2 => {
+                        state.ai_flag = 3;
+                        if state.anti_creator_part01_charge {
+                            Some(4) // Skill05
+                        } else {
+                            Some(0) // Skill01
+                        }
+                    }
+                    3 => {
+                        state.ai_flag = 4;
+                        Some(6) // Skill07 去反抗，去毁灭
+                    }
+                    4 => {
+                        state.ai_flag = 5;
+                        if state.anti_creator_skill07_charging {
+                            Some(7) // Skill08
+                        } else {
+                            Some(1) // Skill02
+                        }
+                    }
+                    5 => {
+                        state.ai_flag = 6;
+                        Some(1) // Skill02
+                    }
+                    6 => {
+                        state.ai_flag = 7;
+                        if state.anti_creator_part00_charge {
+                            Some(5) // Skill06
+                        } else {
+                            Some(0) // Skill01
+                        }
+                    }
+                    _ => {
+                        state.ai_flag = 0;
+                        Some(6) // Skill07
+                    }
+                }
+            }
+        }
+        // 4032060 被囚禁的秘所思: Skills: 0=Skill01(P1), 1=Skill02(P1 charge), 2=Skill03(P2/3),
+        // 3=Skill022(P2/3 charge), 4=PassiveSkill01 永劫回归(P2/3 recover from 重创).
+        EliteAiKind::AntiCreatorPartMythos => {
+            if state.anti_creator_part_broken {
+                if state.boss_phase >= 2 {
+                    return Some(4);
+                }
+                return None;
+            }
+            let use_charge = state.ai_flag.is_multiple_of(2);
+            state.ai_flag = if use_charge { 1 } else { 2 };
+            if state.boss_phase <= 1 {
+                Some(if use_charge { 1 } else { 0 })
+            } else {
+                Some(if use_charge { 3 } else { 2 })
+            }
+        }
+        // 4032070 被操弄的逻各斯: Skills: 0=Skill01(P1), 1=Skill02(P1 charge), 2=Skill03(P2/3),
+        // 3=Skill04(P2/3 AoE -1 SP), 4=Skill022(P2/3 charge), 5=PassiveSkill01 永劫回归.
+        EliteAiKind::AntiCreatorPartLogos => {
+            if state.anti_creator_part_broken {
+                if state.boss_phase >= 2 {
+                    return Some(5);
+                }
+                return None;
+            }
+            if state.boss_phase <= 1 {
+                let use_charge = state.ai_flag.is_multiple_of(2);
+                state.ai_flag = if use_charge { 1 } else { 2 };
+                Some(if use_charge { 1 } else { 0 })
+            } else {
+                match state.ai_flag {
+                    1 => {
+                        state.ai_flag = 2;
+                        Some(2) // Skill03 抹除谬误虚妄
+                    }
+                    2 => {
+                        state.ai_flag = 3;
+                        Some(4) // Skill022 一场愚者的忤逆
+                    }
+                    _ => {
+                        state.ai_flag = 1;
+                        Some(3) // Skill04 大破大立
+                    }
+                }
+            }
+        }
+        // 4035020 铁墓，反诺斯，灵知的葬仪: standalone mode escalates 「智识」的陨落.
+        EliteAiKind::IrontombPhantom => {
+            if state.irontomb_linked_to_core {
+                None
+            } else {
+                Some(0)
+            }
+        }
     }
 }
 
@@ -5428,7 +5676,7 @@ fn catalog() -> Result<&'static EnemyCatalog, BattleError> {
 /// Xianzhou regular units + Batch 10 of 5 Jarilo-VI / Xianzhou Elites & IPC Performance Point team)
 /// whose AI state machines, skill multipliers, hit splits, passive hooks, and secondary effects
 /// have been verified against `ConfigAI`, `ConfigCharacter`, and `ConfigAbility`.
-const VERIFIED_OFFICIAL_ENEMIES: [&str; 129] = [
+const VERIFIED_OFFICIAL_ENEMIES: [&str; 131] = [
     "8001010", // 炎华造物
     "8001020", // 霜晶造物
     "1002040", // 银鬃近卫
@@ -5572,6 +5820,9 @@ const VERIFIED_OFFICIAL_ENEMIES: [&str; 129] = [
     // Batch 26: Amphoreus Dual Bosses (Aquila & Flame Reaver)
     "4015011", // 至高，至阳，天空的化身
     "4034010", // 至黑之剑，盗火行者
+    // Batch 27: Amphoreus Dual Bosses (Anti-Creator & Irontomb)
+    "4035010", // 反造物主，流溢之恨
+    "4035020", // 铁墓，反诺斯，灵知的葬仪
 ];
 
 pub fn supports_official_enemy(enemy_id: &str) -> bool {
@@ -6621,6 +6872,194 @@ pub(super) fn build_official_enemy_summon(
             base_speed_micros: speed_micros,
             flat_speed_micros: 0,
             resist_bp,
+            crit_rate_bp: 0,
+            crit_damage_bp: 0,
+            element_damage_bp: [0; Element::COUNT],
+            break_effect_bp: 0,
+            effect_hit_rate_bp: ehr_bp,
+            effect_resistance_bp: eres_bp,
+            energy_regeneration_bp: 0,
+        };
+        return Ok((kit, stats));
+    }
+    if matches!(enemy.enemy_id.as_str(), "4032060" | "4032070") {
+        // Summon-only parts of 4035010 反造物主，流溢之恨 verified against 4.7.0 MonsterTemplateConfig,
+        // MonsterConfig, and MonsterSkillConfig:
+        // - 4032060 被囚禁的秘所思 (IronTombCorePart_00): HPBase 1488, AttackBase 18, DefenceBase 210,
+        //   SpeedBase 132, no toughness bar, no elemental res/weakness, STAT_CTRL=100%.
+        // - 4032070 被操弄的逻各斯 (IronTombCorePart_01): HPBase 1488, AttackBase 18, DefenceBase 210,
+        //   SpeedBase 132, no toughness bar, no elemental res/weakness, STAT_CTRL=100%.
+        let catalog = catalog()?;
+        let curves = catalog
+            .level_curves
+            .get(&1)
+            .ok_or_else(|| BattleError::UnsupportedData("missing hardLevelGroup 1".into()))?;
+        let curve = curves
+            .get(usize::from(enemy.level.saturating_sub(1)))
+            .filter(|row| row.level == enemy.level)
+            .ok_or_else(|| {
+                BattleError::InvalidInput(format!(
+                    "enemy {} missing level curve {}",
+                    enemy.enemy_id, enemy.level
+                ))
+            })?;
+        let hp = scaled_u32(1488.0 * curve.hp_ratio, "hp", &enemy.enemy_id)?;
+        let attack = scaled_u32(18.0 * curve.attack_ratio, "attack", &enemy.enemy_id)?;
+        let defense = scaled_u32(210.0 * curve.defense_ratio, "defense", &enemy.enemy_id)?;
+        let speed_micros = u64::from(scaled_u32(
+            132.0 * curve.speed_ratio * 1_000_000.0,
+            "speed",
+            &enemy.enemy_id,
+        )?);
+        let ehr_bp = ratio_to_bp(curve.status_probability, "ehr", &enemy.enemy_id)?;
+        let eres_bp = ratio_to_bp(curve.status_resistance, "eres", &enemy.enemy_id)?;
+        let (selector, passive, skills) = if enemy.enemy_id == "4032060" {
+            (
+                EnemyActionSelector::Elite(EliteAiKind::AntiCreatorPartMythos),
+                EnemyPassiveKind::AntiCreatorPartMythos {
+                    ally_advance_bp: 2_000, // 403206006 param[0]=0.2
+                },
+                vec![
+                    EnemySkillPlan {
+                        id: "403206001".into(), // 致狂乱: params=[3, 0.25, 0.05], spHit=10
+                        action: EnemySkillAction::AntiCreatorPartAttack {
+                            element: Element::Imaginary,
+                            mode: 0,
+                            main_multiplier_bp: 30_000,
+                            adjacent_multiplier_bp: 0,
+                            sp_hit_milli: 10_000,
+                            hate_gain_bp: 500,
+                            delay_bp: 2_500,
+                            sp_drain: 0,
+                        },
+                    },
+                    EnemySkillPlan {
+                        id: "403206002".into(), // 亵渎的咒诅 (P1 charge, lock 1)
+                        action: EnemySkillAction::AntiCreatorPartCharge {
+                            is_logos: false,
+                            lock_count: 1,
+                        },
+                    },
+                    EnemySkillPlan {
+                        id: "403206003".into(), // 徒留悲剧残响: params=[3, 0.25, 0.05], spHit=10
+                        action: EnemySkillAction::AntiCreatorPartAttack {
+                            element: Element::Imaginary,
+                            mode: 0,
+                            main_multiplier_bp: 30_000,
+                            adjacent_multiplier_bp: 0,
+                            sp_hit_milli: 10_000,
+                            hate_gain_bp: 500,
+                            delay_bp: 2_500,
+                            sp_drain: 0,
+                        },
+                    },
+                    EnemySkillPlan {
+                        id: "403206004".into(), // 亿年苦厄燃放 (P2/3 charge, lock 2)
+                        action: EnemySkillAction::AntiCreatorPartCharge {
+                            is_logos: false,
+                            lock_count: 2,
+                        },
+                    },
+                    EnemySkillPlan {
+                        id: "403206005".into(), // 永劫回归 (P2/3 recover from 重创)
+                        action: EnemySkillAction::AntiCreatorPartRecover,
+                    },
+                ],
+            )
+        } else {
+            (
+                EnemyActionSelector::Elite(EliteAiKind::AntiCreatorPartLogos),
+                EnemyPassiveKind::AntiCreatorPartLogos {
+                    ally_energy_ratio_bp: 1_500, // 403207007 param[0]=0.15
+                },
+                vec![
+                    EnemySkillPlan {
+                        id: "403207001".into(), // 敬混沌: params=[2.5, 2, 0.05], spHit=10
+                        action: EnemySkillAction::AntiCreatorPartAttack {
+                            element: Element::Quantum,
+                            mode: 1,
+                            main_multiplier_bp: 25_000,
+                            adjacent_multiplier_bp: 20_000,
+                            sp_hit_milli: 10_000,
+                            hate_gain_bp: 500,
+                            delay_bp: 0,
+                            sp_drain: 0,
+                        },
+                    },
+                    EnemySkillPlan {
+                        id: "403207002".into(), // 痴愚的求索 (P1 charge, lock 1)
+                        action: EnemySkillAction::AntiCreatorPartCharge {
+                            is_logos: true,
+                            lock_count: 1,
+                        },
+                    },
+                    EnemySkillPlan {
+                        id: "403207003".into(), // 抹除谬误虚妄: params=[2.5, 2, 0.05], spHit=10
+                        action: EnemySkillAction::AntiCreatorPartAttack {
+                            element: Element::Quantum,
+                            mode: 1,
+                            main_multiplier_bp: 25_000,
+                            adjacent_multiplier_bp: 20_000,
+                            sp_hit_milli: 10_000,
+                            hate_gain_bp: 500,
+                            delay_bp: 0,
+                            sp_drain: 0,
+                        },
+                    },
+                    EnemySkillPlan {
+                        id: "403207004".into(), // 大破大立: params=[1, 4, 0.08], spHit=10
+                        action: EnemySkillAction::AntiCreatorPartAttack {
+                            element: Element::Quantum,
+                            mode: 2,
+                            main_multiplier_bp: 40_000,
+                            adjacent_multiplier_bp: 40_000,
+                            sp_hit_milli: 10_000,
+                            hate_gain_bp: 800,
+                            delay_bp: 0,
+                            sp_drain: 1,
+                        },
+                    },
+                    EnemySkillPlan {
+                        id: "403207005".into(), // 一场愚者的忤逆 (P2/3 charge)
+                        action: EnemySkillAction::AntiCreatorPartCharge {
+                            is_logos: true,
+                            lock_count: 0,
+                        },
+                    },
+                    EnemySkillPlan {
+                        id: "403207006".into(), // 永劫回归 (P2/3 recover from 重创)
+                        action: EnemySkillAction::AntiCreatorPartRecover,
+                    },
+                ],
+            )
+        };
+        let kit = OfficialEnemyKit {
+            enemy_id: enemy.enemy_id.clone(),
+            rank_tier: 1,
+            max_toughness: 0,
+            weakness: [false; Element::COUNT],
+            initial_delay_ratio_bp: 10_000,
+            actions_per_turn: 1,
+            starts_dormant: true,
+            prefers_team_target_lock: false,
+            summon_specs: Vec::new(),
+            passive,
+            debuff_resist_bp: vec![("STAT_CTRL".into(), 10_000)],
+            selector,
+            skills,
+        };
+        let stats = Stats {
+            level: enemy.level,
+            hp,
+            base_hp: hp,
+            attack,
+            base_attack: attack,
+            defense,
+            base_defense: defense,
+            base_aggro: 100,
+            base_speed_micros: speed_micros,
+            flat_speed_micros: 0,
+            resist_bp: [0; Element::COUNT],
             crit_rate_bp: 0,
             crit_damage_bp: 0,
             element_damage_bp: [0; Element::COUNT],
@@ -13408,6 +13847,173 @@ fn build_verified_elite_kit(raw: &RawEnemy) -> Result<Option<EliteKitSpec>, Batt
                     initial_dr_stacks: 4,
                     hp_cost_bp,
                 },
+                skills,
+            }))
+        }
+        // 4035010 反造物主，流溢之恨: 3-phase Boss, 1 action/turn (Monster_W4_IronTombCore_00_AI).
+        // Summons 4035020 (铁墓), 4032060 (被囚禁的秘所思), and 4032070 (被操弄的逻各斯) at battle start.
+        "4035010" => {
+            let s1 = find_skill("403501001")?; // 掷下血与伤: params=[4.5, 0.05], spHit=10
+            let s2 = find_skill("403501002")?; // 编织受难与死亡: params=[4.5, 0.08], spHit=10
+            let s3 = find_skill("403501003")?; // 莫要臣服暴政: params=[4.5, 0.5, 0.08]
+            let s4 = find_skill("403501004")?; // 莫要困毙洞中: params=[5, 0.08, 3, 2], spHit=15
+            let s5 = find_skill("403501005")?; // 神的冠冕将要粉碎: params=[5, 0.5, 0.08]
+            let s6 = find_skill("403501006")?; // 灵的囚笼必遭焚毁: params=[5, 0.08, 3, 2], spHit=15
+            let s7 = find_skill("403501007")?; // 去反抗，去毁灭: params=[6, 10]
+            let s8 = find_skill("403501008")?; // 烧尽神国，弃绝世界: params=[9, 0.2, 0.5], spHit=20
+            let sp1 = find_skill("403501009")?; // 翁法罗斯的「恨」: params=[0.35, 0.6, 0.85, 0, 0.1]
+            let sp2 = find_skill("403501010")?; // 三千万转，罪业回环: params=[0.5, 0.35, 1, 1.25, 1]
+            let sp3 = find_skill("403501012")?; // PassiveSkill03: params=[50, 20]
+            let s4_lock_val = u8::try_from(param_turns(s4, 2)?).unwrap_or(3);
+            let s4_lock_step = u8::try_from(param_turns(s4, 3)?).unwrap_or(2);
+            let s6_lock_val = u8::try_from(param_turns(s6, 2)?).unwrap_or(3);
+            let s6_lock_step = u8::try_from(param_turns(s6, 3)?).unwrap_or(2);
+            let break_hate_reduce_bp = scaled_u32(
+                sp3.params.get(1).copied().unwrap_or(20.0) * 100.0,
+                "breakHateReduce",
+                &raw.id,
+            )?;
+            let skills = vec![
+                EnemySkillPlan {
+                    id: s1.id.clone(),
+                    action: EnemySkillAction::AntiCreatorAttack {
+                        element: Element::Physical,
+                        aoe: false,
+                        use_part_locked: false,
+                        multiplier_bp: param_bp(s1, 0)?,
+                        sp_hit_milli: sp_milli(s1)?,
+                        hate_gain_bp: param_bp(s1, 1)?,
+                        energy_drain_ratio_bp: 0,
+                        time_lock_value: 0,
+                        time_lock_advance_step: 0,
+                        clear_part_charge: 0,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s2.id.clone(),
+                    action: EnemySkillAction::AntiCreatorAttack {
+                        element: Element::Physical,
+                        aoe: true,
+                        use_part_locked: false,
+                        multiplier_bp: param_bp(s2, 0)?,
+                        sp_hit_milli: sp_milli(s2)?,
+                        hate_gain_bp: param_bp(s2, 1)?,
+                        energy_drain_ratio_bp: 0,
+                        time_lock_value: 0,
+                        time_lock_advance_step: 0,
+                        clear_part_charge: 0,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s3.id.clone(),
+                    action: EnemySkillAction::AntiCreatorAttack {
+                        element: Element::Quantum,
+                        aoe: false,
+                        use_part_locked: true,
+                        multiplier_bp: param_bp(s3, 0)?,
+                        sp_hit_milli: 0,
+                        hate_gain_bp: param_bp(s3, 2)?,
+                        energy_drain_ratio_bp: param_bp(s3, 1)?,
+                        time_lock_value: 0,
+                        time_lock_advance_step: 0,
+                        clear_part_charge: 2,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s4.id.clone(),
+                    action: EnemySkillAction::AntiCreatorAttack {
+                        element: Element::Imaginary,
+                        aoe: false,
+                        use_part_locked: true,
+                        multiplier_bp: param_bp(s4, 0)?,
+                        sp_hit_milli: sp_milli(s4)?,
+                        hate_gain_bp: param_bp(s4, 1)?,
+                        energy_drain_ratio_bp: 0,
+                        time_lock_value: s4_lock_val,
+                        time_lock_advance_step: s4_lock_step,
+                        clear_part_charge: 1,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s5.id.clone(),
+                    action: EnemySkillAction::AntiCreatorAttack {
+                        element: Element::Quantum,
+                        aoe: true,
+                        use_part_locked: false,
+                        multiplier_bp: param_bp(s5, 0)?,
+                        sp_hit_milli: 0,
+                        hate_gain_bp: param_bp(s5, 2)?,
+                        energy_drain_ratio_bp: param_bp(s5, 1)?,
+                        time_lock_value: 0,
+                        time_lock_advance_step: 0,
+                        clear_part_charge: 2,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s6.id.clone(),
+                    action: EnemySkillAction::AntiCreatorAttack {
+                        element: Element::Imaginary,
+                        aoe: false,
+                        use_part_locked: true,
+                        multiplier_bp: param_bp(s6, 0)?,
+                        sp_hit_milli: sp_milli(s6)?,
+                        hate_gain_bp: param_bp(s6, 1)?,
+                        energy_drain_ratio_bp: 0,
+                        time_lock_value: s6_lock_val,
+                        time_lock_advance_step: s6_lock_step,
+                        clear_part_charge: 1,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s7.id.clone(),
+                    action: EnemySkillAction::AntiCreatorSkill07Charge,
+                },
+                EnemySkillPlan {
+                    id: s8.id.clone(),
+                    action: EnemySkillAction::AntiCreatorSkill08Unleash {
+                        multiplier_bp: param_bp(s8, 0)?,
+                        sp_hit_milli: sp_milli(s8)?,
+                        hate_gain_bp: param_bp(s8, 1)?,
+                        energy_drain_ratio_bp: param_bp(s8, 2)?,
+                        time_lock_value: s4_lock_val,
+                        time_lock_advance_step: s4_lock_step,
+                    },
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::AntiCreatorCore),
+                actions_per_turn: 1,
+                summon_specs: vec!["4035020".into(), "4032060".into(), "4032070".into()],
+                passive: EnemyPassiveKind::AntiCreatorCore {
+                    dr_none_broken_bp: param_bp(sp2, 0)?,
+                    dr_one_broken_bp: param_bp(sp2, 1)?,
+                    phase1_hp_ratio_bp: param_bp(sp2, 2)?,
+                    phase2_hp_ratio_bp: param_bp(sp2, 3)?,
+                    phase3_hp_ratio_bp: param_bp(sp2, 4)?,
+                    hate_tier_thresholds_bp: [
+                        param_bp(sp1, 4)?,
+                        param_bp(sp1, 0)?,
+                        param_bp(sp1, 1)?,
+                        param_bp(sp1, 2)?,
+                    ],
+                    break_hate_reduce_bp,
+                },
+                skills,
+            }))
+        }
+        // 4035020 铁墓，反诺斯，灵知的葬仪: 1-phase Boss (Monster_W4_IronTombPhantom_00_Config).
+        // Linked summon of 4035010 (triggers 「智识」的陨落 on Hate gain) or standalone Boss.
+        "4035020" => {
+            let sp1 = find_skill("403502001")?; // 「智识」的陨落
+            let skills = vec![EnemySkillPlan {
+                id: sp1.id.clone(),
+                action: EnemySkillAction::IrontombFallOfErudition,
+            }];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::IrontombPhantom),
+                actions_per_turn: 1,
+                summon_specs: Vec::new(),
+                passive: EnemyPassiveKind::IrontombPhantom,
                 skills,
             }))
         }
