@@ -186,6 +186,12 @@ pub(super) struct EnemyRuntimeState {
     pub xuanlu_can_use_ultra: bool,
     pub hoolay_bloodlust: u8,
     pub hoolay_summon_cd: u8,
+    pub aventurine_gamble_active: bool,
+    pub aventurine_gamble_phase2: bool,
+    pub aventurine_boss_score: u8,
+    pub aventurine_gamble_scores: Vec<(usize, u8)>,
+    pub aventurine_no_gambling_allies: Vec<usize>,
+    pub aventurine_gamble_losers: Vec<usize>,
 }
 
 impl EnemyRuntimeState {
@@ -340,6 +346,8 @@ pub(super) struct EnemySelectContext {
     pub xuanlu_twig_counts: [u8; 4],
     pub xuanlu_boss_has_atk_buff: bool,
     pub living_swarm_teammates: u8,
+    pub has_unsoulfreed_statue: bool,
+    pub aventurine_has_gamble_losers: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -684,6 +692,30 @@ pub(super) enum EnemyPassiveKind {
         deathrattle_vuln_max_stacks: u8,
         deathrattle_vuln_turns: u32,
     },
+    ArgentiBoss,
+    ArgentiHonoredStatue {
+        deathrattle_dmg_bp: u32,
+        normal_stacks: u8,
+        soulfreed_stacks: u8,
+    },
+    ArgentiSpeartipStatue {
+        normal_max_hp_ratio_bp: u32,
+        normal_toughness: u16,
+        soulfreed_max_hp_ratio_bp: u32,
+        soulfreed_toughness: u16,
+    },
+    ArgentiShieldStatue,
+    AventurineBoss {
+        win_dmg_up_bp: u32,
+        win_turns: u32,
+        lose_vuln_bp: u32,
+        lose_turns: u32,
+        skill06_multiplier_bp: u32,
+        skill06_sp_milli: u32,
+        skill06_imprison_chance_bp: u32,
+        skill06_imprison_delay_bp: u16,
+    },
+    AventurineDice,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1735,6 +1767,44 @@ pub(super) enum EnemySkillAction {
         dr_bp: u32,
         next_turn_delay_ratio_bp: u32,
     },
+    ArgentiSummonStatues {
+        count: u8,
+    },
+    ArgentiSoulfree,
+    ArgentiHonoredBuff {
+        dmg_per_stack_bp: u32,
+        normal_stacks: u8,
+        soulfreed_stacks: u8,
+    },
+    ArgentiSpeartipAttack {
+        normal_multiplier_bp: u32,
+        soulfreed_multiplier_bp: u32,
+        sp_hit_milli: u32,
+    },
+    ArgentiShieldBarrier,
+    AventurineBounce {
+        element: Element,
+        multiplier_bp: u32,
+        phase1_hits: u8,
+        phase2_hits: u8,
+        sp_hit_milli: u32,
+    },
+    AventurinePointsFountain {
+        element: Element,
+        multiplier_bp: u32,
+        energy_drain_milli: u32,
+    },
+    AventurineGambleSingle,
+    AventurineGambleAll {
+        next_turn_delay_ratio_bp: u32,
+    },
+    AventurineWinnerTakesAll {
+        element: Element,
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+        imprison_chance_bp: u32,
+        imprison_delay_bp: u16,
+    },
     SingleSplitAttack {
         element: Element,
         multiplier_bp: u32,
@@ -1840,6 +1910,8 @@ pub(super) enum EliteAiKind {
     HoolayBoss,
     TrueStingBoss,
     StarcrusherSwarmKing,
+    ArgentiBoss,
+    AventurineBoss,
 }
 
 #[derive(Clone, Debug)]
@@ -2010,7 +2082,7 @@ impl OfficialEnemyKit {
             aux_flag: initial_aux_flag,
             dormant_summon: self.starts_dormant,
             summon_owner: None,
-            toughness_locked: false,
+            toughness_locked: matches!(self.passive, EnemyPassiveKind::AventurineDice),
             vanity_crown: None,
             vanity_attack_damage: 0,
             performance_points: 0,
@@ -2023,7 +2095,7 @@ impl OfficialEnemyKit {
             limao_killer: None,
             stealth: false,
             stealth_break_vuln_pending_clear: false,
-            action_suspended: false,
+            action_suspended: matches!(self.passive, EnemyPassiveKind::AventurineDice),
             command_mark_cd: 0,
             war_armor_layers,
             war_armor_base_max,
@@ -2084,6 +2156,12 @@ impl OfficialEnemyKit {
             xuanlu_can_use_ultra: false,
             hoolay_bloodlust: 0,
             hoolay_summon_cd: 0,
+            aventurine_gamble_active: false,
+            aventurine_gamble_phase2: false,
+            aventurine_boss_score: 0,
+            aventurine_gamble_scores: Vec::new(),
+            aventurine_no_gambling_allies: Vec::new(),
+            aventurine_gamble_losers: Vec::new(),
         }
     }
 
@@ -4238,6 +4316,204 @@ fn select_elite_skill(
                 }
             }
         }
+        // 3024010 银枝: 2 actions/turn, 2 phases (Monster_W2_Argenti_00_AI).
+        // Skills: 0=Skill01 虔诚, 1=Skill02 渐臻虔诚, 2=Skill03 枪与盾(P1), 3=Skill04 坚韧灵魂,
+        //         4=Skill05 纯美的勇气赞歌, 5=Skill07 枪与盾(P2).
+        EliteAiKind::ArgentiBoss => {
+            if state.boss_phase <= 1 {
+                match state.ai_flag {
+                    1 => {
+                        state.ai_flag = 2;
+                        if ctx.living_teammates >= 4 {
+                            if ctx.has_unsoulfreed_statue {
+                                Some(3) // Skill04 坚韧灵魂
+                            } else {
+                                Some(1) // Skill02 渐臻虔诚
+                            }
+                        } else {
+                            Some(2) // Skill03 枪与盾
+                        }
+                    }
+                    2 => {
+                        state.ai_flag = 3;
+                        Some(0) // Skill01 虔诚
+                    }
+                    3 => {
+                        state.ai_flag = 4;
+                        if ctx.living_teammates < 1 {
+                            Some(1) // Skill02 渐臻虔诚
+                        } else if ctx.has_unsoulfreed_statue {
+                            Some(3) // Skill04 坚韧灵魂
+                        } else {
+                            Some(1) // Skill02 渐臻虔诚
+                        }
+                    }
+                    4 => {
+                        state.ai_flag = 5;
+                        Some(4) // Skill05 纯美的勇气赞歌
+                    }
+                    5 => {
+                        state.ai_flag = 6;
+                        Some(0) // Skill01 虔诚
+                    }
+                    6 => {
+                        state.ai_flag = 7;
+                        Some(1) // Skill02 渐臻虔诚
+                    }
+                    7 => {
+                        state.ai_flag = 8;
+                        if ctx.living_teammates >= 4 {
+                            if ctx.has_unsoulfreed_statue {
+                                Some(3) // Skill04 坚韧灵魂
+                            } else {
+                                Some(1) // Skill02 渐臻虔诚
+                            }
+                        } else {
+                            Some(2) // Skill03 枪与盾
+                        }
+                    }
+                    8 => {
+                        state.ai_flag = 9;
+                        Some(0) // Skill01 虔诚
+                    }
+                    9 => {
+                        state.ai_flag = 10;
+                        if ctx.living_teammates < 1 {
+                            Some(0) // Skill01 虔诚
+                        } else if ctx.has_unsoulfreed_statue {
+                            Some(3) // Skill04 坚韧灵魂
+                        } else {
+                            Some(0) // Skill01 虔诚
+                        }
+                    }
+                    10 => {
+                        state.ai_flag = 11;
+                        Some(1) // Skill02 渐臻虔诚
+                    }
+                    11 => {
+                        state.ai_flag = 12;
+                        Some(0) // Skill01 虔诚
+                    }
+                    _ => {
+                        state.ai_flag = 1;
+                        Some(4) // Skill05 纯美的勇气赞歌
+                    }
+                }
+            } else {
+                match state.ai_flag {
+                    1 => {
+                        state.ai_flag = 2;
+                        if ctx.living_teammates >= 4 {
+                            Some(0) // Skill01 虔诚
+                        } else {
+                            Some(5) // Skill07 枪与盾 (Phase 2)
+                        }
+                    }
+                    2 => {
+                        state.ai_flag = 3;
+                        if ctx.living_teammates < 1 {
+                            Some(0) // Skill01 虔诚
+                        } else if ctx.has_unsoulfreed_statue {
+                            Some(3) // Skill04 坚韧灵魂
+                        } else {
+                            Some(0) // Skill01 虔诚
+                        }
+                    }
+                    3 => {
+                        state.ai_flag = 4;
+                        Some(1) // Skill02 渐臻虔诚
+                    }
+                    4 => {
+                        state.ai_flag = 5;
+                        Some(4) // Skill05 纯美的勇气赞歌
+                    }
+                    5 => {
+                        state.ai_flag = 6;
+                        if ctx.living_teammates < 1 {
+                            Some(0) // Skill01 虔诚
+                        } else if ctx.has_unsoulfreed_statue {
+                            Some(3) // Skill04 坚韧灵魂
+                        } else {
+                            Some(0) // Skill01 虔诚
+                        }
+                    }
+                    _ => {
+                        state.ai_flag = 1;
+                        Some(4) // Skill05 纯美的勇气赞歌
+                    }
+                }
+            }
+        }
+        // 8034010 「石心十人」诡弈砂金: 2 actions/turn, 2 phases (Monster_W3_Aventurine_00_AI).
+        // Skills: 0=Skill01 押以重注, 1=Skill02 分散投资, 2=Skill03 点数喷泉,
+        //         3=Skill04 对赌时刻(P1), 4=Skill05 豪赌盛宴(P2), 5=Skill07 胜者通杀(P2).
+        EliteAiKind::AventurineBoss => {
+            if state.boss_phase <= 1 {
+                match state.ai_flag {
+                    1 => {
+                        state.ai_flag = 2;
+                        Some(0) // Skill01 押以重注
+                    }
+                    2 => {
+                        state.ai_flag = 3;
+                        Some(2) // Skill03 点数喷泉
+                    }
+                    3 => {
+                        state.ai_flag = 4;
+                        Some(1) // Skill02 分散投资
+                    }
+                    _ => {
+                        if ctx.has_more_actions {
+                            state.ai_flag = 4;
+                            Some(0) // Skill01 押以重注
+                        } else {
+                            state.ai_flag = 1;
+                            Some(3) // Skill04 对赌时刻
+                        }
+                    }
+                }
+            } else {
+                match state.ai_flag {
+                    1 => {
+                        state.ai_flag = 2;
+                        Some(1) // Skill02 分散投资
+                    }
+                    2 => {
+                        state.ai_flag = 3;
+                        Some(0) // Skill01 押以重注
+                    }
+                    3 => {
+                        state.ai_flag = 4;
+                        Some(2) // Skill03 点数喷泉
+                    }
+                    4 => {
+                        if ctx.has_more_actions {
+                            state.ai_flag = 4;
+                            Some(1) // Skill02 分散投资
+                        } else {
+                            state.ai_flag = 5;
+                            Some(4) // Skill05 豪赌盛宴
+                        }
+                    }
+                    5 => {
+                        state.ai_flag = 6;
+                        if ctx.aventurine_has_gamble_losers {
+                            Some(5) // Skill07 胜者通杀
+                        } else {
+                            Some(0) // Skill01 押以重注
+                        }
+                    }
+                    6 => {
+                        state.ai_flag = 3;
+                        Some(1) // Skill02 分散投资
+                    }
+                    _ => {
+                        state.ai_flag = 2;
+                        Some(1) // Skill02 分散投资
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -4352,7 +4628,7 @@ fn catalog() -> Result<&'static EnemyCatalog, BattleError> {
 /// Xianzhou regular units + Batch 10 of 5 Jarilo-VI / Xianzhou Elites & IPC Performance Point team)
 /// whose AI state machines, skill multipliers, hit splits, passive hooks, and secondary effects
 /// have been verified against `ConfigAI`, `ConfigCharacter`, and `ConfigAbility`.
-const VERIFIED_OFFICIAL_ENEMIES: [&str; 121] = [
+const VERIFIED_OFFICIAL_ENEMIES: [&str; 123] = [
     "8001010", // 炎华造物
     "8001020", // 霜晶造物
     "1002040", // 银鬃近卫
@@ -4484,6 +4760,9 @@ const VERIFIED_OFFICIAL_ENEMIES: [&str; 121] = [
     // Batch 21: Herta Space Station Swarm Bosses
     "8024011", // 虫群•真蛰虫
     "8025010", // 碎星王虫•斯喀拉卡巴兹（拟造）
+    // Batch 23: Penacony Standard Bosses
+    "3024010", // 银枝
+    "8034010", // 「石心十人」诡弈砂金
 ];
 
 pub fn supports_official_enemy(enemy_id: &str) -> bool {
@@ -5090,7 +5369,16 @@ pub(super) fn build_official_enemy_summon(
     }
     if matches!(
         enemy.enemy_id.as_str(),
-        "2002020" | "2002021" | "2022070" | "2022080" | "2022090" | "2022100"
+        "2002020"
+            | "2002021"
+            | "2022070"
+            | "2022080"
+            | "2022090"
+            | "2022100"
+            | "3021020"
+            | "3021030"
+            | "3021040"
+            | "8032030"
     ) {
         let catalog = catalog()?;
         let curves = catalog.level_curves.get(&1).ok_or_else(|| {
@@ -5114,6 +5402,10 @@ pub(super) fn build_official_enemy_summon(
             "2022080" => (186.0, 120.0, 90.0),             // 缃叶之梢
             "2022090" => (186.0, 100.0, 90.0),             // 繁花之梢
             "2022100" => (223.2, 66.0, 120.0),             // 嘉实之梢
+            "3021020" => (255.75, 100.0, 90.0),            // 「授勋」
+            "3021030" => (148.8, 100.0, 90.0),             // 「枪尖」
+            "3021040" => (176.7, 100.0, 90.0),             // 「盾」
+            "8032030" => (46.5, 100.0, 0.0),               // 「所有或一无所有」
             _ => unreachable!(),
         };
         let hp = scaled_u32(hp_base * curve.hp_ratio, "hp", &enemy.enemy_id)?;
@@ -5261,6 +5553,80 @@ pub(super) fn build_official_enemy_summon(
                             action: EnemySkillAction::XuanluFruitTwigGrow { is_final: true },
                         },
                     ],
+                )
+            }
+            "3021020" => {
+                // 「授勋」: Weak=[Physical, Ice], Skill01 血色女皇授勋 (+12% DMG to Argenti, 1/2 stacks),
+                // Passive 颠仆的星花阶石 (+20% DMG to killer, 1/2 stacks).
+                for elem in [Element::Physical, Element::Ice] {
+                    weaknesses[elem.index()] = true;
+                    resist_bp[elem.index()] = 0;
+                }
+                (
+                    EnemyPassiveKind::ArgentiHonoredStatue {
+                        deathrattle_dmg_bp: 2_000, // 302102002 params=[0.2, 1, 2, 3]
+                        normal_stacks: 1,
+                        soulfreed_stacks: 2,
+                    },
+                    EnemyActionSelector::Sequence(vec![0]),
+                    vec![EnemySkillPlan {
+                        id: "302102001".into(),
+                        action: EnemySkillAction::ArgentiHonoredBuff {
+                            dmg_per_stack_bp: 1_200, // 302102001 params=[0.12, 1, 2, 3]
+                            normal_stacks: 1,
+                            soulfreed_stacks: 2,
+                        },
+                    }],
+                )
+            }
+            "3021030" => {
+                // 「枪尖」: Weak=[Physical, Fire], Skill01 纯美骑士之踵 (240%/400% Physical AoE, SP 10),
+                // Passive 已死命运风情 (60%/80% own Max HP Physical + 10/20 Toughness to all enemies).
+                for elem in [Element::Physical, Element::Fire] {
+                    weaknesses[elem.index()] = true;
+                    resist_bp[elem.index()] = 0;
+                }
+                (
+                    EnemyPassiveKind::ArgentiSpeartipStatue {
+                        normal_max_hp_ratio_bp: 6_000, // 302103002 params=[0.6, 30, 0.8, 60]
+                        normal_toughness: 10,
+                        soulfreed_max_hp_ratio_bp: 8_000,
+                        soulfreed_toughness: 20,
+                    },
+                    EnemyActionSelector::Sequence(vec![0]),
+                    vec![EnemySkillPlan {
+                        id: "302103001".into(),
+                        action: EnemySkillAction::ArgentiSpeartipAttack {
+                            normal_multiplier_bp: 24_000,    // 302103001 params=[2.4, 4]
+                            soulfreed_multiplier_bp: 40_000, // Soulfreed
+                            sp_hit_milli: 10_000,            // spHitBase=10
+                        },
+                    }],
+                )
+            }
+            "3021040" => {
+                // 「盾」: Weak=[Physical, Thunder], Skill01 捍卫的冕旒 (Barrier to Argenti / all enemies),
+                // Passive 飞速欲念摹本 (Barrier to killer / all allies).
+                for elem in [Element::Physical, Element::Thunder] {
+                    weaknesses[elem.index()] = true;
+                    resist_bp[elem.index()] = 0;
+                }
+                (
+                    EnemyPassiveKind::ArgentiShieldStatue,
+                    EnemyActionSelector::Sequence(vec![0]),
+                    vec![EnemySkillPlan {
+                        id: "302104001".into(),
+                        action: EnemySkillAction::ArgentiShieldBarrier,
+                    }],
+                )
+            }
+            "8032030" => {
+                // 「所有或一无所有」: 0 toughness, 0% RES, takes 0 damage, suspended turn, rolls 1..=6 when attacked.
+                resist_bp = [0; Element::COUNT];
+                (
+                    EnemyPassiveKind::AventurineDice,
+                    EnemyActionSelector::Sequence(Vec::new()),
+                    Vec::new(),
                 )
             }
             _ => unreachable!(),
@@ -10970,6 +11336,179 @@ fn build_verified_elite_kit(raw: &RawEnemy) -> Result<Option<EliteKitSpec>, Batt
                 skills,
             }))
         }
+        // 3024010 银枝: 2-phase Boss, 2 actions/turn (Monster_W2_Argenti_00_AI).
+        // Skill01 虔诚 (400% Physical Single, SP 15);
+        // Skill02 渐臻虔诚 (360%/180% Physical Blast, SP 10/10);
+        // Skill03 枪与盾 (Phase 1: summons 2 random statues from 3021020/3021030/3021040);
+        // Skill04 坚韧灵魂 (Soulfrees 1 random un-Soulfreed statue);
+        // Skill05 纯美的勇气赞歌 (360% Physical AoE, SP 10);
+        // Skill07 枪与盾 (Phase 2: summons up to 4 random statues).
+        "3024010" => {
+            let s1 = find_skill("302401001")?; // 虔诚 params=[4], spHit=15
+            let s2 = find_skill("302401002")?; // 渐臻虔诚 params=[3.6, 1.8], spHit=10
+            let s3 = find_skill("302401003")?; // 枪与盾 params=[1, 0.5, 0.5]
+            let s4 = find_skill("302401004")?; // 坚韧灵魂 params=[3]
+            let s5 = find_skill("302401005")?; // 纯美的勇气赞歌 params=[3.6], spHit=10
+            let s7 = find_skill("302401007")?; // 枪与盾 (Phase 2)
+            let s2_sp = sp_milli(s2)?;
+            let skills = vec![
+                EnemySkillPlan {
+                    id: s1.id.clone(),
+                    action: EnemySkillAction::SingleAttack {
+                        element: Element::Physical,
+                        multiplier_bp: param_bp(s1, 0)?,
+                        sp_hit_milli: sp_milli(s1)?,
+                        on_hit: None,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s2.id.clone(),
+                    action: EnemySkillAction::BlastAttack {
+                        element: Element::Physical,
+                        main_multiplier_bp: param_bp(s2, 0)?,
+                        adjacent_multiplier_bp: param_bp(s2, 1)?,
+                        sp_hit_milli: s2_sp,
+                        adjacent_sp_hit_milli: s2_sp,
+                        on_hit: None,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s3.id.clone(),
+                    action: EnemySkillAction::ArgentiSummonStatues { count: 2 },
+                },
+                EnemySkillPlan {
+                    id: s4.id.clone(),
+                    action: EnemySkillAction::ArgentiSoulfree,
+                },
+                EnemySkillPlan {
+                    id: s5.id.clone(),
+                    action: EnemySkillAction::AllAttack {
+                        element: Element::Physical,
+                        multiplier_bp: param_bp(s5, 0)?,
+                        sp_hit_milli: sp_milli(s5)?,
+                        on_hit: None,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s7.id.clone(),
+                    action: EnemySkillAction::ArgentiSummonStatues { count: 4 },
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::ArgentiBoss),
+                actions_per_turn: 2,
+                summon_specs: vec![
+                    "3021020".into(),
+                    "3021020".into(),
+                    "3021020".into(),
+                    "3021020".into(),
+                    "3021030".into(),
+                    "3021030".into(),
+                    "3021030".into(),
+                    "3021030".into(),
+                    "3021040".into(),
+                    "3021040".into(),
+                    "3021040".into(),
+                    "3021040".into(),
+                ],
+                passive: EnemyPassiveKind::ArgentiBoss,
+                skills,
+            }))
+        }
+        // 8034010 「石心十人」诡弈砂金: 2-phase Boss, 2 actions/turn (Monster_W3_Aventurine_00_AI).
+        // Skill01 押以重注 (350% Imaginary Single, SP 10);
+        // Skill02 分散投资 (110% Imaginary Bounce: 5 hits P1 / 8 hits P2, SP 5/hit);
+        // Skill03 点数喷泉 (250% Imaginary AoE, 0 hit SP, drains 10 Energy from all allies);
+        // Skill04 对赌时刻 (P1 single-ally Gamble, summons 2x 8032030, non-gamblers get unresistible 观局勿语);
+        // Skill05 豪赌盛宴 (P2 all-ally Gamble, summons 4x 8032030, delayRatio 0.4);
+        // Skill06 败者退席 (P1 loser insert: 570% Imaginary, SP 20, 100% Imprisonment 30% delay);
+        // Skill07 胜者通杀 (P2 losers AoE: 570% Imaginary, SP 20, 100% Imprisonment 30% delay).
+        "8034010" => {
+            let s1 = find_skill("803401001")?; // 押以重注 params=[3.5], spHit=10
+            let s2 = find_skill("803401002")?; // 分散投资 params=[1.1, 5, 8], spHit=5
+            let s3 = find_skill("803401003")?; // 点数喷泉 params=[2.5, 10]
+            let s4 = find_skill("803401004")?; // 对赌时刻 params=[1.5, 0]
+            let s5 = find_skill("803401005")?; // 豪赌盛宴 params=[0.5, 0.2, 2, 2], delayRatio=0.4
+            let s6 = find_skill("803401006")?; // 败者退席 params=[5.7, 1, 0.3], spHit=20
+            let s7 = find_skill("803401007")?; // 胜者通杀 params=[5.7, 1, 0.3], spHit=20
+            let phase1_hits = u8::try_from(param_turns(s2, 1)?).unwrap_or(5);
+            let phase2_hits = u8::try_from(param_turns(s2, 2)?).unwrap_or(8);
+            let energy_drain_milli = param_turns(s3, 1)?.saturating_mul(1_000);
+            let win_dmg_up_bp = param_bp(s5, 0)?;
+            let lose_vuln_bp = param_bp(s5, 1)?;
+            let win_turns = param_turns(s5, 2)?;
+            let lose_turns = param_turns(s5, 3)?;
+            let skills = vec![
+                EnemySkillPlan {
+                    id: s1.id.clone(),
+                    action: EnemySkillAction::SingleAttack {
+                        element: Element::Imaginary,
+                        multiplier_bp: param_bp(s1, 0)?,
+                        sp_hit_milli: sp_milli(s1)?,
+                        on_hit: None,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s2.id.clone(),
+                    action: EnemySkillAction::AventurineBounce {
+                        element: Element::Imaginary,
+                        multiplier_bp: param_bp(s2, 0)?,
+                        phase1_hits,
+                        phase2_hits,
+                        sp_hit_milli: sp_milli(s2)?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s3.id.clone(),
+                    action: EnemySkillAction::AventurinePointsFountain {
+                        element: Element::Imaginary,
+                        multiplier_bp: param_bp(s3, 0)?,
+                        energy_drain_milli,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s4.id.clone(),
+                    action: EnemySkillAction::AventurineGambleSingle,
+                },
+                EnemySkillPlan {
+                    id: s5.id.clone(),
+                    action: EnemySkillAction::AventurineGambleAll {
+                        next_turn_delay_ratio_bp: 4_000, // delayRatio=0.4
+                    },
+                },
+                EnemySkillPlan {
+                    id: s7.id.clone(),
+                    action: EnemySkillAction::AventurineWinnerTakesAll {
+                        element: Element::Imaginary,
+                        multiplier_bp: param_bp(s7, 0)?,
+                        sp_hit_milli: sp_milli(s7)?,
+                        imprison_chance_bp: param_bp(s7, 1)?,
+                        imprison_delay_bp: param_u16_bp(s7, 2)?,
+                    },
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::AventurineBoss),
+                actions_per_turn: 2,
+                summon_specs: vec![
+                    "8032030".into(),
+                    "8032030".into(),
+                    "8032030".into(),
+                    "8032030".into(),
+                ],
+                passive: EnemyPassiveKind::AventurineBoss {
+                    win_dmg_up_bp,
+                    win_turns,
+                    lose_vuln_bp,
+                    lose_turns,
+                    skill06_multiplier_bp: param_bp(s6, 0)?,
+                    skill06_sp_milli: sp_milli(s6)?,
+                    skill06_imprison_chance_bp: param_bp(s6, 1)?,
+                    skill06_imprison_delay_bp: param_u16_bp(s6, 2)?,
+                },
+                skills,
+            }))
+        }
         _ => Ok(None),
     }
 }
@@ -11320,6 +11859,8 @@ mod tests {
             xuanlu_twig_counts: [0; 4],
             xuanlu_boss_has_atk_buff: false,
             living_swarm_teammates: 0,
+            has_unsoulfreed_statue: false,
+            aventurine_has_gamble_losers: false,
         };
         let mut rng = Rng::new(1);
         let mut state = kit.init_runtime_state();
@@ -11385,6 +11926,8 @@ mod tests {
             xuanlu_twig_counts: [0; 4],
             xuanlu_boss_has_atk_buff: false,
             living_swarm_teammates: 0,
+            has_unsoulfreed_statue: false,
+            aventurine_has_gamble_losers: false,
         };
         let mut rng = Rng::new(1);
         let mut state = kit.init_runtime_state();

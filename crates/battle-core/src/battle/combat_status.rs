@@ -899,11 +899,19 @@ impl Battle<'_> {
         while let Some(status) = self.units[target]
             .debuffs
             .iter()
-            .find(|status| status.kind == DebuffKind::StrongReverberation)
+            .find(|status| {
+                status.kind == DebuffKind::StrongReverberation
+                    && status.expires_after_turn.is_some()
+            })
             .copied()
         {
             skipped = true;
             self.remove_debuff(status.source, target, status.kind);
+        }
+        if self.units[target].debuffs.iter().any(|status| {
+            status.kind == DebuffKind::StrongReverberation && status.expires_after_turn.is_none()
+        }) {
+            skipped = true;
         }
         if skipped {
             self.reset_gauge(target);

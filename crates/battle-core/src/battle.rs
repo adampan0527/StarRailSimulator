@@ -694,7 +694,10 @@ impl<'a> Battle<'a> {
             }
             (Target::Enemy, Some(id)) => {
                 let target = self.find_target(self.enemies(), id)?;
-                if target.is_some_and(|unit| self.units[unit].enemy_state.stealth) {
+                if target.is_some_and(|unit| {
+                    self.units[unit].enemy_state.stealth
+                        || self.units[unit].enemy_state.aventurine_gamble_active
+                }) {
                     return Err(BattleError::InvalidTarget);
                 }
                 target
@@ -1126,7 +1129,8 @@ impl<'a> Battle<'a> {
                 for unit in range.filter(|&unit| {
                     self.is_targetable(unit)
                         && (!matches!(ability.target, Target::Enemy)
-                            || !self.units[unit].enemy_state.stealth)
+                            || (!self.units[unit].enemy_state.stealth
+                                && !self.units[unit].enemy_state.aventurine_gamble_active))
                         && forced_target.is_none_or(|forced| forced == unit)
                         && (!matches!(ability.target, Target::OtherAlly) || unit != actor)
                 }) {

@@ -256,7 +256,7 @@ fn verifies_supported_and_unsupported_official_enemies_and_level_stats() {
     }
 
     // Unsupported bosses/elites/gimmicks/passives must explicitly fail.
-    for unsupported in ["3014020", "3024010", "4014010", "8015012", "9999999"] {
+    for unsupported in ["3014020", "4014030", "4014010", "8015012", "9999999"] {
         assert!(!supports_official_enemy(unsupported));
         let err = PreparedBattle::official_encounter(
             &[arlan("ally.arlan", 100_000_000, 10_000, 100)],
