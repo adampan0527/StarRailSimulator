@@ -339,6 +339,7 @@ pub(super) struct EnemySelectContext {
     pub svarog_summoner_disabled: bool,
     pub xuanlu_twig_counts: [u8; 4],
     pub xuanlu_boss_has_atk_buff: bool,
+    pub living_swarm_teammates: u8,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -659,6 +660,30 @@ pub(super) enum EnemyPassiveKind {
         lupine_chase_sp_hit_milli: u32,
         wolf_delay_bp: [u32; 2],
     },
+    TrueStingSwarm {
+        pheromone_dmg_per_stack_bp: u32,
+        deathrattle_element: Element,
+        deathrattle_max_hp_ratio_bp: u32,
+        deathrattle_toughness: u16,
+        deathrattle_vuln_stacks: u8,
+        deathrattle_vuln_per_stack_bp: u32,
+        deathrattle_vuln_max_stacks: u8,
+        deathrattle_vuln_turns: u32,
+    },
+    StarcrusherCarapace {
+        phase2_max_hp_ratio_bp: u32,
+        carapace_dr_bp: u32,
+        break_vuln_stacks: u8,
+        break_vuln_per_stack_bp: u32,
+        break_vuln_max_stacks: u8,
+        break_vuln_turns: u32,
+        deathrattle_max_hp_ratio_bp: u32,
+        deathrattle_toughness: u16,
+        deathrattle_vuln_stacks: u8,
+        deathrattle_vuln_per_stack_bp: u32,
+        deathrattle_vuln_max_stacks: u8,
+        deathrattle_vuln_turns: u32,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -710,6 +735,13 @@ pub(super) enum EnemyOnHit {
         scale: EnemyDotScale,
         base_chance_bp: u32,
         turns: u32,
+    },
+    WindShearStacks {
+        stacks: u8,
+        scale: EnemyDotScale,
+        base_chance_bp: u32,
+        turns: u32,
+        max_stacks: u8,
     },
     Reverberation {
         base_chance_bp: u32,
@@ -1674,6 +1706,35 @@ pub(super) enum EnemySkillAction {
         ally_multiplier_bp: u32,
         enemy_multiplier_bp: u32,
     },
+    TrueStingDetonateWindShear {
+        element: Element,
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+    },
+    TrueStingBreed,
+    TrueStingSwarmOnslaught {
+        main_multiplier_bp: u32,
+        sp_hit_milli: u32,
+        wind_shear_bp: u16,
+        wind_shear_turns: u32,
+        wind_shear_max_stacks: u8,
+        minion_multiplier_bp: u32,
+        minion_sp_hit_milli: u32,
+        rally_minions: bool,
+    },
+    StarcrusherRadiantVenom {
+        element: Element,
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+        entangle_chance_bp: u32,
+        entangle_delay_bp: u16,
+        entangle_dot_bp: u16,
+    },
+    StarcrusherCarapace {
+        is_phase2: bool,
+        dr_bp: u32,
+        next_turn_delay_ratio_bp: u32,
+    },
     SingleSplitAttack {
         element: Element,
         multiplier_bp: u32,
@@ -1777,6 +1838,8 @@ pub(super) enum EliteAiKind {
     XuanluYellowTwig,
     XuanluFruitTwig,
     HoolayBoss,
+    TrueStingBoss,
+    StarcrusherSwarmKing,
 }
 
 #[derive(Clone, Debug)]
@@ -4025,6 +4088,156 @@ fn select_elite_skill(
                 Some(2) // Skill03 雷动风咆
             }
         },
+        // 8024011 虫群•真蛰虫: 2 actions/turn, 2 phases (Monster_SW_Boss_00_AI).
+        // Phase 1: 1:(<5 enemies ? Skill04 繁殖 : Skill03 飓风)->2; 2:Skill01->3; 3:Skill03->4;
+        //          4:Skill01->5; 5:Skill02 战争兵器->6; 6:Skill03->1.
+        // Phase 2: 1..3 same; 4:(has_more ? Skill01 keep 4 : <3 enemies ? Skill02->7 : Skill05 指挥准备->5);
+        //          5:(living_swarm_teammates<1 ? Skill07 : Skill06 虫群突袭)->6; 6:Skill02->1; 7:Skill01->1.
+        EliteAiKind::TrueStingBoss => {
+            if state.boss_phase <= 1 {
+                match state.ai_flag {
+                    1 => {
+                        state.ai_flag = 2;
+                        if ctx.living_dark_team_count < 5 {
+                            Some(3) // Skill04 繁殖
+                        } else {
+                            Some(2) // Skill03 飓风
+                        }
+                    }
+                    2 => {
+                        state.ai_flag = 3;
+                        Some(0) // Skill01 作战时刻
+                    }
+                    3 => {
+                        state.ai_flag = 4;
+                        Some(2) // Skill03 飓风
+                    }
+                    4 => {
+                        state.ai_flag = 5;
+                        Some(0) // Skill01 作战时刻
+                    }
+                    5 => {
+                        state.ai_flag = 6;
+                        Some(1) // Skill02 战争兵器
+                    }
+                    _ => {
+                        state.ai_flag = 1;
+                        Some(2) // Skill03 飓风
+                    }
+                }
+            } else {
+                match state.ai_flag {
+                    1 => {
+                        state.ai_flag = 2;
+                        if ctx.living_dark_team_count < 5 {
+                            Some(3) // Skill04 繁殖
+                        } else {
+                            Some(2) // Skill03 飓风
+                        }
+                    }
+                    2 => {
+                        state.ai_flag = 3;
+                        Some(0) // Skill01 作战时刻
+                    }
+                    3 => {
+                        state.ai_flag = 4;
+                        Some(2) // Skill03 飓风
+                    }
+                    4 => {
+                        if ctx.has_more_actions {
+                            state.ai_flag = 4;
+                            Some(0) // Skill01 作战时刻
+                        } else if ctx.living_dark_team_count < 3 {
+                            state.ai_flag = 7;
+                            Some(1) // Skill02 战争兵器
+                        } else {
+                            state.ai_flag = 5;
+                            Some(4) // Skill05 指挥准备
+                        }
+                    }
+                    5 => {
+                        state.ai_flag = 6;
+                        if ctx.living_swarm_teammates < 1 {
+                            Some(6) // Skill07 虫群突袭 (solo)
+                        } else {
+                            Some(5) // Skill06 虫群突袭 (swarm)
+                        }
+                    }
+                    6 => {
+                        state.ai_flag = 1;
+                        Some(1) // Skill02 战争兵器
+                    }
+                    _ => {
+                        state.ai_flag = 1;
+                        Some(0) // Skill01 作战时刻
+                    }
+                }
+            }
+        }
+        // 8025010 碎星王虫•斯喀拉卡巴兹（拟造）: 2 actions/turn, 2 phases (Monster_SW_Boss_01_AI).
+        // Phase 1: 1:Skill01->2; 2:Skill03->3; 3:Skill02->4;
+        //          4:(has_more ? Skill02 keep 4 : Skill04 孳孽虫甲->5); 5:Skill03->6; 6:Skill01->1.
+        // Phase 2: 1:Skill02->2; 2:(has_more ? Skill02 keep 2 : Skill05 孕灾虫甲->3);
+        //          3:Skill06 坍星之卵->4; 4:Skill01->1.
+        EliteAiKind::StarcrusherSwarmKing => {
+            if state.boss_phase <= 1 {
+                match state.ai_flag {
+                    1 => {
+                        state.ai_flag = 2;
+                        Some(0) // Skill01 王虫炮
+                    }
+                    2 => {
+                        state.ai_flag = 3;
+                        Some(2) // Skill03 热解死光
+                    }
+                    3 => {
+                        state.ai_flag = 4;
+                        Some(1) // Skill02 辐裂蛰毒
+                    }
+                    4 => {
+                        if ctx.has_more_actions {
+                            state.ai_flag = 4;
+                            Some(1) // Skill02 辐裂蛰毒
+                        } else {
+                            state.ai_flag = 5;
+                            Some(3) // Skill04 孳孽虫甲
+                        }
+                    }
+                    5 => {
+                        state.ai_flag = 6;
+                        Some(2) // Skill03 热解死光
+                    }
+                    _ => {
+                        state.ai_flag = 1;
+                        Some(0) // Skill01 王虫炮
+                    }
+                }
+            } else {
+                match state.ai_flag {
+                    1 => {
+                        state.ai_flag = 2;
+                        Some(1) // Skill02 辐裂蛰毒
+                    }
+                    2 => {
+                        if ctx.has_more_actions {
+                            state.ai_flag = 2;
+                            Some(1) // Skill02 辐裂蛰毒
+                        } else {
+                            state.ai_flag = 3;
+                            Some(4) // Skill05 孕灾虫甲
+                        }
+                    }
+                    3 => {
+                        state.ai_flag = 4;
+                        Some(5) // Skill06 坍星之卵
+                    }
+                    _ => {
+                        state.ai_flag = 1;
+                        Some(0) // Skill01 王虫炮
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -4139,7 +4352,7 @@ fn catalog() -> Result<&'static EnemyCatalog, BattleError> {
 /// Xianzhou regular units + Batch 10 of 5 Jarilo-VI / Xianzhou Elites & IPC Performance Point team)
 /// whose AI state machines, skill multipliers, hit splits, passive hooks, and secondary effects
 /// have been verified against `ConfigAI`, `ConfigCharacter`, and `ConfigAbility`.
-const VERIFIED_OFFICIAL_ENEMIES: [&str; 119] = [
+const VERIFIED_OFFICIAL_ENEMIES: [&str; 121] = [
     "8001010", // 炎华造物
     "8001020", // 霜晶造物
     "1002040", // 银鬃近卫
@@ -4268,6 +4481,9 @@ const VERIFIED_OFFICIAL_ENEMIES: [&str; 119] = [
     "2004020", // 云骑骁卫•彦卿
     "2024010", // 丰饶玄鹿
     "2034010", // 步离战首•呼雷
+    // Batch 21: Herta Space Station Swarm Bosses
+    "8024011", // 虫群•真蛰虫
+    "8025010", // 碎星王虫•斯喀拉卡巴兹（拟造）
 ];
 
 pub fn supports_official_enemy(enemy_id: &str) -> bool {
@@ -10497,6 +10713,263 @@ fn build_verified_elite_kit(raw: &RawEnemy) -> Result<Option<EliteKitSpec>, Batt
                 skills,
             }))
         }
+        // 8024011 虫群•真蛰虫: 2 phases, 2 actions/turn.
+        // Skill01 作战时刻 (250% Wind Single, SP 10, 2 stacks Wind Shear 50% ATK 3t max 5);
+        // Skill02 战争兵器 (300% Wind Single, SP 20, prefers Wind Shear target & detonates Wind Shear);
+        // Skill03 飓风 (200% Wind AoE, SP 10, 1 stack Wind Shear);
+        // Skill04 繁殖 (Phase 1: 1x 8022010; Phase 2: 1x 8022020 + 1x 8022010);
+        // Skill05 指挥准备 (Charge); Skill06/Skill07 虫群突袭 (cleanses/unbreaks Swarm teammates + 200% follow-ups + 180% Wind AoE + Wind Shear);
+        // PassiveSkill01 传衍信息素 (+8% DMG to all Swarm units per bug bred);
+        // PassiveSkill02 蛰亡语 (40% Max HP Wind + 10 Toughness + 2 stacks +10% Vuln 3t max 10 on final defeat).
+        "8024011" => {
+            let s1 = find_skill("802401101")?; // 作战时刻 params=[2.5, 2, 0.5, 3, 5], spHit=10
+            let s2 = find_skill("802401102")?; // 战争兵器 params=[3], spHit=20
+            let s3 = find_skill("802401103")?; // 飓风 params=[2, 1], spHit=10
+            let s4 = find_skill("802401104")?; // 繁殖 params=[]
+            let s5 = find_skill("802401105")?; // 指挥准备 params=[]
+            let s6 = find_skill("802401106")?; // 虫群突袭 params=[1.8, 1, 2, 1, 5], spHit=10
+            let s7 = find_skill("802401107")?; // 虫群突袭(单) params=[], spHit=10
+            let sp1 = find_skill("802401108")?; // 传衍信息素 params=[0.08, 0.08]
+            let sp2 = find_skill("802401109")?; // 蛰亡语 params=[0.4, 2, 0.1, 3, 10, 30]
+            let s1_stacks = u8::try_from(param_turns(s1, 1)?).unwrap_or(2);
+            let ws_dmg_bp = param_u16_bp(s1, 2)?;
+            let ws_turns = param_turns(s1, 3)?;
+            let ws_max_stacks = u8::try_from(param_turns(s1, 4)?).unwrap_or(5);
+            let s6_main_bp = param_bp(s6, 0)?;
+            let s6_sp = sp_milli(s6)?;
+            let s7_sp = sp_milli(s7)?;
+            let stance_raw = sp2.params.get(5).copied().ok_or_else(|| {
+                BattleError::InvalidInput(format!(
+                    "enemy {} skill {} missing param[5]",
+                    raw.id, sp2.id
+                ))
+            })?;
+            let deathrattle_toughness =
+                u16::try_from(scaled_u32(stance_raw / 3.0, "toughness", &raw.id)?).map_err(
+                    |_| BattleError::InvalidInput(format!("enemy {} toughness overflow", raw.id)),
+                )?;
+            let deathrattle_vuln_stacks = u8::try_from(param_turns(sp2, 1)?).unwrap_or(2);
+            let deathrattle_vuln_max_stacks = u8::try_from(param_turns(sp2, 4)?).unwrap_or(10);
+            let skills = vec![
+                EnemySkillPlan {
+                    id: s1.id.clone(),
+                    action: EnemySkillAction::SingleAttack {
+                        element: Element::Wind,
+                        multiplier_bp: param_bp(s1, 0)?,
+                        sp_hit_milli: sp_milli(s1)?,
+                        on_hit: Some(EnemyOnHit::WindShearStacks {
+                            stacks: s1_stacks,
+                            scale: EnemyDotScale::Attack(ws_dmg_bp),
+                            base_chance_bp: 10_000,
+                            turns: ws_turns,
+                            max_stacks: ws_max_stacks,
+                        }),
+                    },
+                },
+                EnemySkillPlan {
+                    id: s2.id.clone(),
+                    action: EnemySkillAction::TrueStingDetonateWindShear {
+                        element: Element::Wind,
+                        multiplier_bp: param_bp(s2, 0)?,
+                        sp_hit_milli: sp_milli(s2)?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s3.id.clone(),
+                    action: EnemySkillAction::AllAttack {
+                        element: Element::Wind,
+                        multiplier_bp: param_bp(s3, 0)?,
+                        sp_hit_milli: sp_milli(s3)?,
+                        on_hit: Some(EnemyOnHit::Dot {
+                            element: Element::Wind,
+                            scale: EnemyDotScale::Attack(ws_dmg_bp),
+                            base_chance_bp: 10_000,
+                            turns: ws_turns,
+                        }),
+                    },
+                },
+                EnemySkillPlan {
+                    id: s4.id.clone(),
+                    action: EnemySkillAction::TrueStingBreed,
+                },
+                EnemySkillPlan {
+                    id: s5.id.clone(),
+                    action: EnemySkillAction::ChargeSkill,
+                },
+                EnemySkillPlan {
+                    id: s6.id.clone(),
+                    action: EnemySkillAction::TrueStingSwarmOnslaught {
+                        main_multiplier_bp: s6_main_bp,
+                        sp_hit_milli: s6_sp,
+                        wind_shear_bp: ws_dmg_bp,
+                        wind_shear_turns: ws_turns,
+                        wind_shear_max_stacks: ws_max_stacks,
+                        minion_multiplier_bp: 20_000, // 802201003/802202003 Skill03 params[0]=2.0
+                        minion_sp_hit_milli: 10_000,
+                        rally_minions: true,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s7.id.clone(),
+                    action: EnemySkillAction::TrueStingSwarmOnslaught {
+                        main_multiplier_bp: s6_main_bp,
+                        sp_hit_milli: s7_sp,
+                        wind_shear_bp: ws_dmg_bp,
+                        wind_shear_turns: ws_turns,
+                        wind_shear_max_stacks: ws_max_stacks,
+                        minion_multiplier_bp: 20_000,
+                        minion_sp_hit_milli: 10_000,
+                        rally_minions: false,
+                    },
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::TrueStingBoss),
+                actions_per_turn: 2,
+                summon_specs: vec![
+                    "8022010".into(),
+                    "8022010".into(),
+                    "8022010".into(),
+                    "8022010".into(),
+                    "8022020".into(),
+                    "8022020".into(),
+                    "8022020".into(),
+                    "8022020".into(),
+                ],
+                passive: EnemyPassiveKind::TrueStingSwarm {
+                    pheromone_dmg_per_stack_bp: param_bp(sp1, 0)?,
+                    deathrattle_element: Element::Wind,
+                    deathrattle_max_hp_ratio_bp: param_bp(sp2, 0)?,
+                    deathrattle_toughness,
+                    deathrattle_vuln_stacks,
+                    deathrattle_vuln_per_stack_bp: param_bp(sp2, 2)?,
+                    deathrattle_vuln_max_stacks,
+                    deathrattle_vuln_turns: param_turns(sp2, 3)?,
+                },
+                skills,
+            }))
+        }
+        // 8025010 碎星王虫•斯喀拉卡巴兹（拟造）: 2 phases (Phase 2 Max HP x1.4), 2 actions/turn.
+        // Skill01 王虫炮 (350% Quantum Single, SP 10);
+        // Skill02 辐裂蛰毒 (300% Quantum Single, SP 15, prefers non-Entangled, 100% Entangle 50% delay 120% ATK, summons 1x 8022030);
+        // Skill03 热解死光 (480%/400% Quantum Blast, SP 10/10);
+        // Skill04 孳孽虫甲 (Multiply Carapace: -50% DMG taken, DelayRatio 1.5, summons 8022030 on each attack; Break deals own max toughness + 5x +10% Vuln 3t to other enemies);
+        // Skill05 孕灾虫甲 (Phase 2 Carapace + Charge Skill06: -50% DMG taken, DelayRatio 1.25, summons 8022030/8022020 on attack; Break cancels Skill06 + AoE break/vuln);
+        // Skill06 坍星之卵 (660% Quantum AoE, SP 20);
+        // PassiveSkill01 Deathrattle (25% Max HP Quantum + 10 Toughness + 1x +10% Vuln 3t max 10).
+        "8025010" => {
+            let s1 = find_skill("802501001")?; // 王虫炮 params=[3.5], spHit=10
+            let s2 = find_skill("802501002")?; // 辐裂蛰毒 params=[3, 0.5, 1.2, 1, 0], spHit=15
+            let s3 = find_skill("802501003")?; // 热解死光 params=[4.8, 4], spHit=10
+            let s4 = find_skill("802501005")?; // 孳孽虫甲 params=[0.3, 5, 0.1, 3, 10, 0.5], delayRatio=1.5
+            let s5 = find_skill("802501007")?; // 孕灾虫甲 params=[0, 0.07], delayRatio=1.25
+            let s6 = find_skill("802501006")?; // 坍星之卵 params=[6.6], spHit=20
+            let s8 = find_skill("802501008")?; // Phase2 MaxHP ratio params=[1.4]
+            let sp = find_skill("802501009")?; // PassiveSkill01 params=[0.25, 1, 0.1, 3, 10, 30]
+            let s3_sp = sp_milli(s3)?;
+            let carapace_dr_bp = param_bp(s4, 5)?;
+            let break_vuln_stacks = u8::try_from(param_turns(s4, 1)?).unwrap_or(5);
+            let break_vuln_max_stacks = u8::try_from(param_turns(s4, 4)?).unwrap_or(10);
+            let stance_raw = sp.params.get(5).copied().ok_or_else(|| {
+                BattleError::InvalidInput(format!(
+                    "enemy {} skill {} missing param[5]",
+                    raw.id, sp.id
+                ))
+            })?;
+            let deathrattle_toughness =
+                u16::try_from(scaled_u32(stance_raw / 3.0, "toughness", &raw.id)?).map_err(
+                    |_| BattleError::InvalidInput(format!("enemy {} toughness overflow", raw.id)),
+                )?;
+            let deathrattle_vuln_stacks = u8::try_from(param_turns(sp, 1)?).unwrap_or(1);
+            let deathrattle_vuln_max_stacks = u8::try_from(param_turns(sp, 4)?).unwrap_or(10);
+            let skills = vec![
+                EnemySkillPlan {
+                    id: s1.id.clone(),
+                    action: EnemySkillAction::SingleAttack {
+                        element: Element::Quantum,
+                        multiplier_bp: param_bp(s1, 0)?,
+                        sp_hit_milli: sp_milli(s1)?,
+                        on_hit: None,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s2.id.clone(),
+                    action: EnemySkillAction::StarcrusherRadiantVenom {
+                        element: Element::Quantum,
+                        multiplier_bp: param_bp(s2, 0)?,
+                        sp_hit_milli: sp_milli(s2)?,
+                        entangle_chance_bp: 10_000,
+                        entangle_delay_bp: param_u16_bp(s2, 1)?,
+                        entangle_dot_bp: param_u16_bp(s2, 2)?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s3.id.clone(),
+                    action: EnemySkillAction::BlastAttack {
+                        element: Element::Quantum,
+                        main_multiplier_bp: param_bp(s3, 0)?,
+                        adjacent_multiplier_bp: param_bp(s3, 1)?,
+                        sp_hit_milli: s3_sp,
+                        adjacent_sp_hit_milli: s3_sp,
+                        on_hit: None,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s4.id.clone(),
+                    action: EnemySkillAction::StarcrusherCarapace {
+                        is_phase2: false,
+                        dr_bp: carapace_dr_bp,
+                        next_turn_delay_ratio_bp: 15_000, // delayRatio=1.5
+                    },
+                },
+                EnemySkillPlan {
+                    id: s5.id.clone(),
+                    action: EnemySkillAction::StarcrusherCarapace {
+                        is_phase2: true,
+                        dr_bp: carapace_dr_bp,
+                        next_turn_delay_ratio_bp: 12_500, // delayRatio=1.25
+                    },
+                },
+                EnemySkillPlan {
+                    id: s6.id.clone(),
+                    action: EnemySkillAction::AllAttack {
+                        element: Element::Quantum,
+                        multiplier_bp: param_bp(s6, 0)?,
+                        sp_hit_milli: sp_milli(s6)?,
+                        on_hit: None,
+                    },
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::StarcrusherSwarmKing),
+                actions_per_turn: 2,
+                summon_specs: vec![
+                    "8022030".into(),
+                    "8022030".into(),
+                    "8022030".into(),
+                    "8022030".into(),
+                    "8022020".into(),
+                    "8022020".into(),
+                    "8022020".into(),
+                    "8022020".into(),
+                ],
+                passive: EnemyPassiveKind::StarcrusherCarapace {
+                    phase2_max_hp_ratio_bp: param_bp(s8, 0)?,
+                    carapace_dr_bp,
+                    break_vuln_stacks,
+                    break_vuln_per_stack_bp: param_bp(s4, 2)?,
+                    break_vuln_max_stacks,
+                    break_vuln_turns: param_turns(s4, 3)?,
+                    deathrattle_max_hp_ratio_bp: param_bp(sp, 0)?,
+                    deathrattle_toughness,
+                    deathrattle_vuln_stacks,
+                    deathrattle_vuln_per_stack_bp: param_bp(sp, 2)?,
+                    deathrattle_vuln_max_stacks,
+                    deathrattle_vuln_turns: param_turns(sp, 3)?,
+                },
+                skills,
+            }))
+        }
         _ => Ok(None),
     }
 }
@@ -10846,6 +11319,7 @@ mod tests {
             svarog_summoner_disabled: false,
             xuanlu_twig_counts: [0; 4],
             xuanlu_boss_has_atk_buff: false,
+            living_swarm_teammates: 0,
         };
         let mut rng = Rng::new(1);
         let mut state = kit.init_runtime_state();
@@ -10910,6 +11384,7 @@ mod tests {
             svarog_summoner_disabled: false,
             xuanlu_twig_counts: [0; 4],
             xuanlu_boss_has_atk_buff: false,
+            living_swarm_teammates: 0,
         };
         let mut rng = Rng::new(1);
         let mut state = kit.init_runtime_state();
