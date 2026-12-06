@@ -10226,6 +10226,367 @@ impl Battle<'_> {
                 }
                 EnemyTurnFlow::Continue
             }
+            EnemySkillAction::ZandarPotentialRealize { damage_bp, heal_bp } => {
+                self.notify_active_ability(actor);
+                let target = self
+                    .enemies()
+                    .find(|&unit| {
+                        unit != actor
+                            && self.units[unit].hp > 0
+                            && !self.units[unit]
+                                .enemy_state
+                                .dispellable_buffs
+                                .iter()
+                                .any(|b| matches!(b, EnemyBuffKind::ZandarPotentialRealized { .. }))
+                    })
+                    .or_else(|| {
+                        self.enemies()
+                            .find(|&unit| unit != actor && self.units[unit].hp > 0)
+                    });
+                if let Some(ally_enemy) = target {
+                    let buffs = &mut self.units[ally_enemy].enemy_state.dispellable_buffs;
+                    if !buffs
+                        .iter()
+                        .any(|b| matches!(b, EnemyBuffKind::ZandarPotentialRealized { .. }))
+                    {
+                        buffs.push(EnemyBuffKind::ZandarPotentialRealized {
+                            damage_bp,
+                            turn_start_heal_bp: heal_bp,
+                        });
+                    }
+                    self.emit(
+                        EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                        Some(actor),
+                        Some(ally_enemy),
+                    );
+                    self.advance_ally_immediate(actor, ally_enemy);
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::ZandarAntinomy {
+                element,
+                multiplier_bp,
+                sp_hit_milli,
+                target_count,
+                duration_turns,
+                ult_hp_loss_bp,
+            } => {
+                let mut candidates: Vec<_> = self
+                    .allies()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .collect();
+                let mut chosen = Vec::new();
+                for _ in 0..usize::from(target_count) {
+                    if candidates.is_empty() {
+                        break;
+                    }
+                    let idx = self.rng.below(candidates.len() as u64) as usize;
+                    chosen.push(candidates.swap_remove(idx));
+                }
+                if !chosen.is_empty() {
+                    let targets: Vec<_> = chosen
+                        .iter()
+                        .map(|&unit| (unit, multiplier_bp, sp_hit_milli))
+                        .collect();
+                    let primary = chosen[0];
+                    self.resolve_official_enemy_multi_hit(actor, primary, &targets, element, None);
+                    for unit in chosen {
+                        if self.units[unit].hp == 0 {
+                            continue;
+                        }
+                        self.zandar_cleanse_ally_control(actor, unit);
+                        let max_energy = self.plan.units[unit].kit.max_energy_milli();
+                        if max_energy > 0 {
+                            let saved = self.units[unit].energy_milli;
+                            self.units[unit].zandar_antinomy_saved_energy_milli = saved;
+                            self.units[unit].zandar_antinomy_turns = duration_turns.max(1);
+                            self.units[unit].zandar_antinomy_hp_loss_bp = ult_hp_loss_bp;
+                            if saved < max_energy {
+                                self.gain_energy(actor, unit, max_energy - saved);
+                            }
+                        }
+                        self.advance_ally_immediate(actor, unit);
+                    }
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::ZandarSwitchToPhase2 => {
+                self.zandar_switch_to_phase2(actor);
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::ZandarDefragOptimize { law_hp_loss_bp } => {
+                self.notify_active_ability(actor);
+                let teammates: Vec<_> = self
+                    .enemies()
+                    .filter(|&unit| unit != actor && self.units[unit].hp > 0)
+                    .collect();
+                for mate in teammates {
+                    let state = &mut self.units[mate].enemy_state;
+                    if !state
+                        .dispellable_buffs
+                        .iter()
+                        .any(|b| matches!(b, EnemyBuffKind::ZandarPermanentFastAction))
+                    {
+                        state
+                            .dispellable_buffs
+                            .push(EnemyBuffKind::ZandarPermanentFastAction);
+                    }
+                    state.zandar_law_punishment_bp = law_hp_loss_bp;
+                    state.zandar_law_source = Some(actor);
+                    self.emit(
+                        EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                        Some(actor),
+                        Some(mate),
+                    );
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::ZandarFirstCause {
+                element,
+                base_total_multiplier_bp,
+                per_stack_bonus_bp,
+                sp_hit_milli,
+                entangle_chance_bp,
+                entangle_delay_bp,
+                entangle_dmg_bp,
+                entangle_turns,
+            } => {
+                self.zandar_cast_first_cause(
+                    actor,
+                    element,
+                    base_total_multiplier_bp,
+                    per_stack_bonus_bp,
+                    sp_hit_milli,
+                    entangle_chance_bp,
+                    entangle_delay_bp,
+                    entangle_dmg_bp,
+                    entangle_turns,
+                );
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::JudgeOfOblivionBite {
+                element,
+                multiplier_bp,
+                sp_hit_milli,
+                shield_self_toughness,
+                corrosion_transfer_bp,
+                corrosion_heal_bp,
+                corrosion_strongth_bp,
+            } => {
+                let locked = self.units[actor]
+                    .enemy_state
+                    .judge_of_oblivion_charge01_target
+                    .filter(|&unit| self.can_enemy_target(unit));
+                if let Some(target) = locked.or_else(|| self.select_official_enemy_target(actor)) {
+                    let had_shield = self.shield_amount(target) > 0;
+                    let hp_before = [(target, self.units[target].hp)];
+                    self.resolve_official_enemy_single_hit(
+                        actor,
+                        target,
+                        element,
+                        multiplier_bp,
+                        sp_hit_milli,
+                        None,
+                    );
+                    if corrosion_transfer_bp > 0 {
+                        self.apply_corrosion_with_params(
+                            actor,
+                            &hp_before,
+                            corrosion_transfer_bp,
+                            corrosion_heal_bp,
+                            corrosion_strongth_bp,
+                        );
+                    }
+                    if had_shield && self.units[actor].hp > 0 && shield_self_toughness > 0 {
+                        self.judge_of_oblivion_reduce_toughness_floor_one(
+                            actor,
+                            shield_self_toughness,
+                        );
+                    }
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::JudgeOfOblivionSummon {
+                summon_count,
+                death_toughness: _,
+            } => {
+                self.notify_active_ability(actor);
+                for _ in 0..summon_count {
+                    let before_alive: Vec<_> =
+                        self.enemies().filter(|&u| self.units[u].hp > 0).collect();
+                    self.summon_specific_enemy(actor, "4062010", None);
+                    let newly_spawned: Vec<_> = self
+                        .enemies()
+                        .filter(|&u| self.units[u].hp > 0 && !before_alive.contains(&u))
+                        .collect();
+                    for spawned in newly_spawned {
+                        self.units[spawned]
+                            .enemy_state
+                            .judge_of_oblivion_execution_owner = Some(actor);
+                    }
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::JudgeOfOblivionGaze {
+                speed_bonus_bp,
+                duration_turns,
+            } => {
+                self.notify_active_ability(actor);
+                let target = self
+                    .allies()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .collect::<Vec<_>>();
+                let chosen = if target.is_empty() {
+                    self.select_official_enemy_target(actor)
+                } else {
+                    let idx = self.rng.below(target.len() as u64) as usize;
+                    Some(target[idx])
+                };
+                if let Some(locked) = chosen {
+                    let state = &mut self.units[actor].enemy_state;
+                    state.judge_of_oblivion_charge01_target = Some(locked);
+                    state.judge_of_oblivion_charge01_turns = duration_turns;
+                    state.judge_of_oblivion_attack_flag = 1;
+                    state.judge_of_oblivion_next_attack_flag = 2;
+                    state.speed_ratio_bonus_bp = speed_bonus_bp;
+                    self.emit(
+                        EventKind::StatusApplied(StatusKind::SpeedUp),
+                        Some(actor),
+                        Some(actor),
+                    );
+                }
+                EnemyTurnFlow::GrantExtra(1)
+            }
+            EnemySkillAction::JudgeOfOblivionPincers {
+                element,
+                multiplier_bp,
+                sp_hit_milli,
+                corrosion_transfer_bp,
+                corrosion_heal_bp,
+                corrosion_strongth_bp,
+            } => {
+                let targets: Vec<_> = self
+                    .party_units()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .map(|unit| (unit, multiplier_bp, sp_hit_milli))
+                    .collect();
+                if let Some(&(primary, _, _)) = targets.first() {
+                    let hp_before: Vec<_> = targets
+                        .iter()
+                        .map(|&(unit, _, _)| (unit, self.units[unit].hp))
+                        .collect();
+                    self.resolve_official_enemy_multi_hit(actor, primary, &targets, element, None);
+                    if corrosion_transfer_bp > 0 {
+                        self.apply_corrosion_with_params(
+                            actor,
+                            &hp_before,
+                            corrosion_transfer_bp,
+                            corrosion_heal_bp,
+                            corrosion_strongth_bp,
+                        );
+                    }
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::JudgeOfOblivionIndict => {
+                self.notify_active_ability(actor);
+                let unmarked: Vec<_> = self
+                    .allies()
+                    .filter(|&unit| {
+                        self.can_enemy_target(unit)
+                            && !self.units[actor]
+                                .enemy_state
+                                .judge_of_oblivion_marked_targets
+                                .contains(&unit)
+                    })
+                    .collect();
+                let pool = if !unmarked.is_empty() {
+                    unmarked
+                } else {
+                    self.allies()
+                        .filter(|&unit| self.can_enemy_target(unit))
+                        .collect()
+                };
+                if !pool.is_empty() {
+                    let idx = self.rng.below(pool.len() as u64) as usize;
+                    let prime = pool[idx];
+                    let state = &mut self.units[actor].enemy_state;
+                    state.judge_of_oblivion_charge02_active = true;
+                    state.judge_of_oblivion_charge02_target = Some(prime);
+                    if !state.judge_of_oblivion_marked_targets.contains(&prime) {
+                        state.judge_of_oblivion_marked_targets.push(prime);
+                    }
+                    self.emit(
+                        EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                        Some(actor),
+                        Some(actor),
+                    );
+                }
+                EnemyTurnFlow::EndTurn
+            }
+            EnemySkillAction::JudgeOfOblivionBehead {
+                element,
+                prime_multiplier_bp,
+                other_multiplier_bp,
+                sp_hit_milli,
+                sin_blood_dot_ratio_bp,
+            } => {
+                let prime = self.units[actor]
+                    .enemy_state
+                    .judge_of_oblivion_charge02_target
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .or_else(|| self.select_official_enemy_target(actor));
+                let was_charged = self.units[actor]
+                    .enemy_state
+                    .judge_of_oblivion_charge02_active;
+                self.units[actor]
+                    .enemy_state
+                    .judge_of_oblivion_charge02_active = false;
+                self.units[actor]
+                    .enemy_state
+                    .judge_of_oblivion_charge02_target = None;
+                if was_charged {
+                    self.emit(
+                        EventKind::StatusExpired(StatusKind::EnemyEnhanced),
+                        Some(actor),
+                        Some(actor),
+                    );
+                }
+                let targets: Vec<_> = self
+                    .party_units()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .map(|unit| {
+                        let mult = if Some(unit) == prime {
+                            prime_multiplier_bp
+                        } else {
+                            other_multiplier_bp
+                        };
+                        (unit, mult, sp_hit_milli)
+                    })
+                    .collect();
+                if let Some(primary) = prime.or_else(|| targets.first().map(|&(u, _, _)| u)) {
+                    let prime_hp_before = prime.map_or(0, |u| self.units[u].hp);
+                    self.resolve_official_enemy_multi_hit(actor, primary, &targets, element, None);
+                    if let Some(prime_unit) = prime
+                        && self.units[prime_unit].hp > 0
+                        && sin_blood_dot_ratio_bp > 0
+                    {
+                        let unshielded_loss =
+                            prime_hp_before.saturating_sub(self.units[prime_unit].hp);
+                        let dot_damage = percentage_of(unshielded_loss, sin_blood_dot_ratio_bp);
+                        if dot_damage > 0 {
+                            self.inflict_fixed_base_dot(
+                                actor,
+                                prime_unit,
+                                Element::Imaginary,
+                                dot_damage,
+                                1,
+                            );
+                        }
+                    }
+                }
+                EnemyTurnFlow::Continue
+            }
         };
         if nikador_should_clear_glory {
             let war_armor_dr = match kit.passive {
@@ -10251,6 +10612,28 @@ impl Battle<'_> {
                 );
             }
             self.clear_all_nikador_glory();
+        }
+        if self.units[actor].hp > 0 && self.units[actor].enemy_state.zandar_law_punishment_bp > 0 {
+            let loss_bp = self.units[actor].enemy_state.zandar_law_punishment_bp;
+            let loss = percentage_of(self.effective_max_hp(actor), loss_bp).max(1);
+            let before = self.units[actor].hp;
+            if before <= loss {
+                self.units[actor].hp = 0;
+                self.emit(
+                    EventKind::HpSpent { amount: before },
+                    Some(actor),
+                    Some(actor),
+                );
+                self.confirm_defeat(actor, actor);
+                return EnemyTurnFlow::EndTurn;
+            } else {
+                self.units[actor].hp = before - loss;
+                self.emit(
+                    EventKind::HpSpent { amount: loss },
+                    Some(actor),
+                    Some(actor),
+                );
+            }
         }
         if std::mem::take(&mut self.units[actor].enemy_state.death_end_turn_after_action) {
             return EnemyTurnFlow::EndTurn;
@@ -10492,7 +10875,9 @@ impl Battle<'_> {
             | EnemyBuffKind::RebirthAccelerate { .. }
             | EnemyBuffKind::ValkyrieWrath
             | EnemyBuffKind::ScholarPreach { .. }
-            | EnemyBuffKind::FastAction => true,
+            | EnemyBuffKind::FastAction
+            | EnemyBuffKind::ZandarPotentialRealized { .. }
+            | EnemyBuffKind::ZandarPermanentFastAction => true,
         });
         if state.dispellable_buffs.len() < before_len {
             expired = true;
@@ -10567,6 +10952,22 @@ impl Battle<'_> {
                     );
                 }
             }
+            EnemyPassiveKind::JudgeOfOblivionPassive { .. } => {
+                let state = &mut self.units[actor].enemy_state;
+                if state.judge_of_oblivion_charge01_turns > 0 {
+                    state.judge_of_oblivion_charge01_turns -= 1;
+                    if state.judge_of_oblivion_charge01_turns == 0 {
+                        state.judge_of_oblivion_charge01_target = None;
+                        state.judge_of_oblivion_attack_flag = 0;
+                        state.speed_ratio_bonus_bp = 0;
+                        self.emit(
+                            EventKind::StatusExpired(StatusKind::SpeedUp),
+                            Some(actor),
+                            Some(actor),
+                        );
+                    }
+                }
+            }
             _ => {}
         }
         let consumed_fast_action = if self.units[actor].hp > 0 {
@@ -10579,6 +10980,19 @@ impl Battle<'_> {
                 self.units[actor].enemy_state.dispellable_buffs.remove(pos);
                 expired = true;
                 true
+            } else if self.units[actor]
+                .enemy_state
+                .dispellable_buffs
+                .iter()
+                .any(|buff| matches!(buff, EnemyBuffKind::ZandarPermanentFastAction))
+            {
+                if self.units[actor].enemy_state.zandar_in_fast_action_turn {
+                    self.units[actor].enemy_state.zandar_in_fast_action_turn = false;
+                    false
+                } else {
+                    self.units[actor].enemy_state.zandar_in_fast_action_turn = true;
+                    true
+                }
             } else {
                 false
             }
@@ -11107,6 +11521,46 @@ impl Battle<'_> {
             && self.units[actor].enemy_state.aventurine_gamble_active
         {
             self.resolve_aventurine_gamble(actor);
+        }
+        let zandar_heal_bp = self.units[actor]
+            .enemy_state
+            .dispellable_buffs
+            .iter()
+            .find_map(|buff| match *buff {
+                EnemyBuffKind::ZandarPotentialRealized {
+                    turn_start_heal_bp, ..
+                } => Some(turn_start_heal_bp),
+                _ => None,
+            })
+            .unwrap_or(0);
+        if zandar_heal_bp > 0 && self.units[actor].hp > 0 {
+            let heal = percentage_of(self.effective_max_hp(actor), zandar_heal_bp);
+            if heal > 0 {
+                self.restore_hp_unmodified(actor, actor, heal);
+            }
+        }
+        if matches!(kit.passive, EnemyPassiveKind::JudgeOfOblivionPassive { .. })
+            && self.units[actor]
+                .enemy_state
+                .judge_of_oblivion_charge01_turns
+                > 0
+        {
+            let target_alive = self.units[actor]
+                .enemy_state
+                .judge_of_oblivion_charge01_target
+                .is_some_and(|unit| self.can_enemy_target(unit));
+            if target_alive {
+                let state = &mut self.units[actor].enemy_state;
+                let next = state.judge_of_oblivion_next_attack_flag;
+                state.judge_of_oblivion_attack_flag = next;
+                state.judge_of_oblivion_next_attack_flag = if next == 1 { 2 } else { 1 };
+            } else {
+                let state = &mut self.units[actor].enemy_state;
+                state.judge_of_oblivion_charge01_turns = 0;
+                state.judge_of_oblivion_charge01_target = None;
+                state.judge_of_oblivion_attack_flag = 0;
+                state.speed_ratio_bonus_bp = 0;
+            }
         }
         if matches!(kit.passive, EnemyPassiveKind::StarcrusherCarapace { .. })
             && self.units[actor].enemy_state.enhanced_state
@@ -13669,6 +14123,31 @@ impl Battle<'_> {
                     self.units[actor].enemy_state.toughness_layers_remaining = layers;
                 }
             }
+            Some(EliteAiKind::JudgeOfOblivionBoss) => {
+                if let Kit::OfficialEnemy(kit) = &self.plan.units[actor].kit
+                    && let EnemyPassiveKind::JudgeOfOblivionPassive {
+                        stance_layers,
+                        unbroken_dr_bp,
+                        broken_vuln_bp,
+                        ..
+                    } = kit.passive
+                {
+                    let state = &mut self.units[actor].enemy_state;
+                    state.toughness_layers_remaining = stance_layers;
+                    state.damage_reduction_bp = unbroken_dr_bp;
+                    if state.judge_of_oblivion_broken_vuln_active {
+                        state.judge_of_oblivion_broken_vuln_active = false;
+                        state.incoming_vulnerability_bp = state
+                            .incoming_vulnerability_bp
+                            .saturating_sub(broken_vuln_bp);
+                        self.emit(
+                            EventKind::StatusExpired(StatusKind::Vulnerability),
+                            Some(actor),
+                            Some(actor),
+                        );
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -14608,6 +15087,87 @@ impl Battle<'_> {
         }
         if matches!(passive, EnemyPassiveKind::SvarogRobotArm) {
             self.release_svarog_capture(target, true);
+        }
+        {
+            let state = &mut self.units[target].enemy_state;
+            let before = state.dispellable_buffs.len();
+            state
+                .dispellable_buffs
+                .retain(|b| !matches!(b, EnemyBuffKind::ZandarPermanentFastAction));
+            if state.dispellable_buffs.len() < before {
+                state.zandar_in_fast_action_turn = false;
+            }
+        }
+        if let EnemyPassiveKind::JudgeOfOblivionPassive {
+            break_delay_bp,
+            broken_vuln_bp,
+            break_self_dmg_bp,
+            ..
+        } = passive
+            && self.units[target].enemy_state.toughness_layers_remaining <= 1
+        {
+            let had_charge02 = self.units[target]
+                .enemy_state
+                .judge_of_oblivion_charge02_active;
+            {
+                let state = &mut self.units[target].enemy_state;
+                state.damage_reduction_bp = 0;
+                if !state.judge_of_oblivion_broken_vuln_active {
+                    state.judge_of_oblivion_broken_vuln_active = true;
+                    state.incoming_vulnerability_bp = state
+                        .incoming_vulnerability_bp
+                        .saturating_add(broken_vuln_bp);
+                }
+                if had_charge02 {
+                    state.judge_of_oblivion_charge02_active = false;
+                    state.judge_of_oblivion_charge02_target = None;
+                    if state.boss_phase >= 2 && state.ai_flag == 4 {
+                        state.ai_flag = 5;
+                    }
+                }
+            }
+            self.emit(
+                EventKind::StatusApplied(StatusKind::Vulnerability),
+                Some(actor),
+                Some(target),
+            );
+            if had_charge02 {
+                self.emit(
+                    EventKind::StatusExpired(StatusKind::EnemyEnhanced),
+                    Some(target),
+                    Some(target),
+                );
+            }
+            if self.units[target].hp > 0 && break_delay_bp > 0 {
+                let delayed = self.units[target]
+                    .gauge_quanta
+                    .saturating_add(gauge_for(break_delay_bp));
+                self.shift_gauge(actor, target, delayed, false);
+            }
+            if self.units[target].hp > 0 && break_self_dmg_bp > 0 {
+                let self_dmg = percentage_of(self.effective_max_hp(target), break_self_dmg_bp);
+                if self_dmg > 0 {
+                    let before = self.units[target].hp;
+                    let after = before.saturating_sub(self_dmg);
+                    let loss = before - after;
+                    self.units[target].hp = after;
+                    self.enemy_hp_lost = self.enemy_hp_lost.saturating_add(loss);
+                    self.emit(
+                        EventKind::Damage {
+                            kind: DamageKind::Additional,
+                            amount: loss,
+                            hp_loss: loss,
+                            absorbed: 0,
+                            critical: false,
+                        },
+                        Some(target),
+                        Some(target),
+                    );
+                    if after == 0 && !self.try_boss_phase_transition(target) {
+                        self.confirm_defeat(actor, target);
+                    }
+                }
+            }
         }
         if let EnemyPassiveKind::SundayChoir {
             p3_break_delay_bp,
@@ -20779,6 +21339,31 @@ impl Battle<'_> {
                     self.set_toughness(target, target, p3_layer_toughness);
                 }
             }
+            EnemyPassiveKind::JudgeOfOblivionPassive {
+                stance_layers,
+                unbroken_dr_bp,
+                broken_vuln_bp,
+                ..
+            } => {
+                let base_toughness = self.plan.units[target].kit.max_toughness();
+                let state = &mut self.units[target].enemy_state;
+                state.toughness_layers_remaining = stance_layers;
+                state.layer_max_toughness = base_toughness;
+                state.damage_reduction_bp = unbroken_dr_bp;
+                if state.judge_of_oblivion_broken_vuln_active {
+                    state.judge_of_oblivion_broken_vuln_active = false;
+                    state.incoming_vulnerability_bp = state
+                        .incoming_vulnerability_bp
+                        .saturating_sub(broken_vuln_bp);
+                }
+                state.judge_of_oblivion_charge01_turns = 0;
+                state.judge_of_oblivion_charge01_target = None;
+                state.judge_of_oblivion_attack_flag = 0;
+                state.judge_of_oblivion_next_attack_flag = 1;
+                state.judge_of_oblivion_charge02_active = false;
+                state.judge_of_oblivion_charge02_target = None;
+                state.speed_ratio_bonus_bp = 0;
+            }
             EnemyPassiveKind::ArgentiBoss => {
                 let statues: Vec<_> = self
                     .enemies()
@@ -22607,6 +23192,26 @@ impl Battle<'_> {
             {
                 self.flame_reaver_on_vessel_defeated(actor, target, owner);
             }
+            if self.is_official_enemy_id(target, "4044010") {
+                self.zandar_clear_law_buffs_from(target);
+                let other_zandar_alive = self.enemies().any(|unit| {
+                    unit != target
+                        && self.units[unit].hp > 0
+                        && self.is_official_enemy_id(unit, "4044010")
+                });
+                if !other_zandar_alive {
+                    self.enemy_zandar_countdown = None;
+                }
+            }
+            if let Some(judge_owner) = self.units[target]
+                .enemy_state
+                .judge_of_oblivion_execution_owner
+                .take()
+                && self.units[judge_owner].hp > 0
+            {
+                self.judge_of_oblivion_reduce_toughness_on_summon_death(actor, judge_owner);
+            }
+            self.notify_zandar_phase2_defeat(1);
             self.refresh_bronya_weakness_lock();
             self.refresh_moon_rage_countdown();
             for owner in self.allies() {
@@ -22617,6 +23222,7 @@ impl Battle<'_> {
                 }
             }
         } else if target < self.plan.ally_count {
+            self.notify_zandar_phase2_defeat(1);
             let eaters: Vec<_> = self
                 .enemies()
                 .filter(|&unit| {
@@ -22952,6 +23558,7 @@ impl Battle<'_> {
         self.notify_ordinary_turn_finished(actor);
         self.notify_battle_turn_finished(actor, false);
         if self.is_party_unit(actor) {
+            self.expire_zandar_antinomy_at_turn_end(actor);
             let aventurine = self.enemies().find(|&unit| {
                 self.units[unit].hp > 0
                     && self.units[unit].enemy_state.aventurine_gamble_active
@@ -23473,6 +24080,472 @@ impl Battle<'_> {
         {
             self.units[boss].enemy_state.flame_reaver_calamity_stacks -= 1;
             self.flame_reaver_summon_vessels(boss, 1, 2, hp_cost_bp);
+        }
+    }
+
+    pub(super) fn init_zandar_wave(&mut self, zandar: usize) {
+        let gen_sum: u32 = self.units.iter().map(|u| u.memosprite_generation).sum();
+        self.units[zandar]
+            .enemy_state
+            .zandar_observed_memosprite_gen = gen_sum;
+        self.units[zandar].enemy_state.zandar_phase2 = false;
+        self.units[zandar].enemy_state.zandar_phase1_spawn_count = 0;
+        self.units[zandar].enemy_state.zandar_phase2_defeat_count = 0;
+        self.units[zandar].enemy_state.zandar_skill16_count = 1;
+        self.enemy_zandar_countdown = Some(super::SummonTurn::new(
+            "神话生命演化系统",
+            MOON_RAGE_COUNTDOWN_SPEED_MICROS,
+        ));
+    }
+
+    pub(super) fn resolve_zandar_event_turn(&mut self) {
+        let Some(zandar) = self
+            .enemies()
+            .find(|&unit| self.units[unit].hp > 0 && self.is_official_enemy_id(unit, "4044010"))
+        else {
+            self.enemy_zandar_countdown = None;
+            return;
+        };
+        if !self.units[zandar].enemy_state.zandar_phase2 {
+            // Form 1 (演化形态): 【神话生命演化系统】 summons up to 2x 4012010 (泰坦眷属).
+            self.enemy_zandar_countdown = Some(super::SummonTurn::new(
+                "神话生命演化系统",
+                MOON_RAGE_COUNTDOWN_SPEED_MICROS,
+            ));
+            let mut spawned = 0_u8;
+            for _ in 0..2 {
+                let before = self.enemies().filter(|&u| self.units[u].hp > 0).count();
+                self.summon_specific_enemy(zandar, "4012010", None);
+                let after = self.enemies().filter(|&u| self.units[u].hp > 0).count();
+                if after > before {
+                    spawned = spawned.saturating_add(1);
+                }
+            }
+            if spawned > 0 {
+                self.notify_zandar_phase1_spawn(spawned);
+            }
+        } else {
+            // Form 2 (论证形态): 【CALL _毁灭论证法】 empowers next Skill16.
+            self.units[zandar].enemy_state.zandar_skill16_count = self.units[zandar]
+                .enemy_state
+                .zandar_skill16_count
+                .saturating_add(1);
+            self.enemy_zandar_countdown = Some(super::SummonTurn::new(
+                "CALL _毁灭论证法",
+                MOON_RAGE_COUNTDOWN_SPEED_MICROS,
+            ));
+        }
+    }
+
+    pub(super) fn sync_zandar_memosprite_summons(&mut self) {
+        let gen_sum: u32 = self.units.iter().map(|u| u.memosprite_generation).sum();
+        let zandars: Vec<_> = self
+            .enemies()
+            .filter(|&unit| self.units[unit].hp > 0 && self.is_official_enemy_id(unit, "4044010"))
+            .collect();
+        for zandar in zandars {
+            let observed = self.units[zandar]
+                .enemy_state
+                .zandar_observed_memosprite_gen;
+            if gen_sum > observed {
+                let delta = u8::try_from(gen_sum - observed).unwrap_or(u8::MAX);
+                self.units[zandar]
+                    .enemy_state
+                    .zandar_observed_memosprite_gen = gen_sum;
+                if !self.units[zandar].enemy_state.zandar_phase2 {
+                    self.notify_zandar_phase1_spawn(delta);
+                }
+            }
+        }
+    }
+
+    fn notify_zandar_phase1_spawn(&mut self, count: u8) {
+        if count == 0 {
+            return;
+        }
+        let zandars: Vec<_> = self
+            .enemies()
+            .filter(|&unit| {
+                self.units[unit].hp > 0
+                    && self.is_official_enemy_id(unit, "4044010")
+                    && !self.units[unit].enemy_state.zandar_phase2
+            })
+            .collect();
+        for zandar in zandars {
+            let threshold = match &self.plan.units[zandar].kit {
+                Kit::OfficialEnemy(kit) => match kit.passive {
+                    EnemyPassiveKind::ZandarEntelechy {
+                        phase1_spawn_threshold,
+                        ..
+                    } => phase1_spawn_threshold,
+                    _ => continue,
+                },
+                _ => continue,
+            };
+            let next = self.units[zandar]
+                .enemy_state
+                .zandar_phase1_spawn_count
+                .saturating_add(count);
+            self.units[zandar].enemy_state.zandar_phase1_spawn_count = next;
+            if next >= threshold {
+                self.zandar_switch_to_phase2(zandar);
+            }
+        }
+    }
+
+    pub(super) fn notify_zandar_phase2_defeat(&mut self, count: u8) {
+        if count == 0 {
+            return;
+        }
+        let zandars: Vec<_> = self
+            .enemies()
+            .filter(|&unit| {
+                self.units[unit].hp > 0
+                    && self.is_official_enemy_id(unit, "4044010")
+                    && self.units[unit].enemy_state.zandar_phase2
+            })
+            .collect();
+        for zandar in zandars {
+            let (threshold, skill16_action) = match &self.plan.units[zandar].kit {
+                Kit::OfficialEnemy(kit) => {
+                    let threshold = match kit.passive {
+                        EnemyPassiveKind::ZandarEntelechy {
+                            phase2_defeat_threshold,
+                            ..
+                        } => phase2_defeat_threshold,
+                        _ => continue,
+                    };
+                    let action = kit.skills.get(9).map(|s| s.action);
+                    (threshold, action)
+                }
+                _ => continue,
+            };
+            let next = self.units[zandar]
+                .enemy_state
+                .zandar_phase2_defeat_count
+                .saturating_add(count);
+            self.units[zandar].enemy_state.zandar_phase2_defeat_count = next;
+            if next >= threshold {
+                if let Some(EnemySkillAction::ZandarFirstCause {
+                    element,
+                    base_total_multiplier_bp,
+                    per_stack_bonus_bp,
+                    sp_hit_milli,
+                    entangle_chance_bp,
+                    entangle_delay_bp,
+                    entangle_dmg_bp,
+                    entangle_turns,
+                }) = skill16_action
+                {
+                    self.zandar_cast_first_cause(
+                        zandar,
+                        element,
+                        base_total_multiplier_bp,
+                        per_stack_bonus_bp,
+                        sp_hit_milli,
+                        entangle_chance_bp,
+                        entangle_delay_bp,
+                        entangle_dmg_bp,
+                        entangle_turns,
+                    );
+                }
+            } else {
+                // Refill Black Tide creature while in Form 2 and below threshold.
+                let (primary_id, fallback_id) = if next % 2 == 1 {
+                    ("4032010", "4032030")
+                } else {
+                    ("4032030", "4032010")
+                };
+                let before = self.enemies().filter(|&u| self.units[u].hp > 0).count();
+                self.summon_specific_enemy(zandar, primary_id, None);
+                let after = self.enemies().filter(|&u| self.units[u].hp > 0).count();
+                if after == before {
+                    self.summon_specific_enemy(zandar, fallback_id, None);
+                }
+            }
+        }
+    }
+
+    fn zandar_apply_form_switch_vuln(&mut self, zandar: usize) {
+        let (vuln_bp, max_stacks) = match &self.plan.units[zandar].kit {
+            Kit::OfficialEnemy(kit) => match kit.passive {
+                EnemyPassiveKind::ZandarEntelechy {
+                    form_switch_vuln_bp,
+                    form_switch_max_stacks,
+                    ..
+                } => (form_switch_vuln_bp, form_switch_max_stacks),
+                _ => return,
+            },
+            _ => return,
+        };
+        let state = &mut self.units[zandar].enemy_state;
+        if state.zandar_form_switch_stacks < max_stacks {
+            state.zandar_form_switch_stacks += 1;
+            state.incoming_vulnerability_bp =
+                state.incoming_vulnerability_bp.saturating_add(vuln_bp);
+            self.emit(
+                EventKind::StatusApplied(StatusKind::Vulnerability),
+                Some(zandar),
+                Some(zandar),
+            );
+        }
+    }
+
+    fn zandar_clear_law_buffs_from(&mut self, zandar: usize) {
+        let affected: Vec<_> = self
+            .enemies()
+            .filter(|&unit| self.units[unit].enemy_state.zandar_law_source == Some(zandar))
+            .collect();
+        for unit in affected {
+            let state = &mut self.units[unit].enemy_state;
+            state
+                .dispellable_buffs
+                .retain(|b| !matches!(b, EnemyBuffKind::ZandarPermanentFastAction));
+            state.zandar_in_fast_action_turn = false;
+            state.zandar_law_punishment_bp = 0;
+            state.zandar_law_source = None;
+        }
+    }
+
+    fn zandar_switch_to_phase2(&mut self, zandar: usize) {
+        if self.units[zandar].hp == 0 || self.units[zandar].enemy_state.zandar_phase2 {
+            return;
+        }
+        {
+            let state = &mut self.units[zandar].enemy_state;
+            state.zandar_phase2 = true;
+            state.ai_flag = 1;
+            state.zandar_phase1_spawn_count = 0;
+            state.zandar_phase2_defeat_count = 0;
+            state.zandar_skill16_count = 1;
+        }
+        self.zandar_apply_form_switch_vuln(zandar);
+        for summon_id in ["4032010", "4032030", "4032010", "4032030"] {
+            self.summon_specific_enemy(zandar, summon_id, None);
+        }
+        self.enemy_zandar_countdown = Some(super::SummonTurn::new(
+            "CALL _毁灭论证法",
+            MOON_RAGE_COUNTDOWN_SPEED_MICROS,
+        ));
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn zandar_cast_first_cause(
+        &mut self,
+        zandar: usize,
+        element: Element,
+        base_total_multiplier_bp: u32,
+        per_stack_bonus_bp: u32,
+        sp_hit_milli: u32,
+        entangle_chance_bp: u32,
+        entangle_delay_bp: u16,
+        entangle_dmg_bp: u32,
+        _entangle_turns: u32,
+    ) {
+        if self.units[zandar].hp == 0 {
+            return;
+        }
+        let stacks = self.units[zandar].enemy_state.zandar_skill16_count.max(1);
+        let extra_stacks = u32::from(stacks.saturating_sub(1));
+        let bonus_bp = percentage_of(base_total_multiplier_bp, per_stack_bonus_bp)
+            .saturating_mul(extra_stacks);
+        let total_mult_bp = base_total_multiplier_bp.saturating_add(bonus_bp);
+        let living_party: Vec<_> = self
+            .party_units()
+            .filter(|&unit| self.can_enemy_target(unit))
+            .collect();
+        if !living_party.is_empty() {
+            let split_mult_bp = total_mult_bp / living_party.len() as u32;
+            let targets: Vec<_> = living_party
+                .iter()
+                .map(|&unit| (unit, split_mult_bp, sp_hit_milli))
+                .collect();
+            let primary = living_party[0];
+            self.resolve_official_enemy_multi_hit(zandar, primary, &targets, element, None);
+            let mut pool: Vec<_> = living_party
+                .into_iter()
+                .filter(|&unit| self.units[unit].hp > 0)
+                .collect();
+            let entangle_dmg_u16 = u16::try_from(entangle_dmg_bp).unwrap_or(u16::MAX);
+            for _ in 0..usize::from(stacks) {
+                if pool.is_empty() {
+                    break;
+                }
+                let idx = self.rng.below(pool.len() as u64) as usize;
+                let victim = pool.swap_remove(idx);
+                if self.roll_effect(zandar, victim, entangle_chance_bp) {
+                    self.apply_enemy_entanglement(
+                        zandar,
+                        victim,
+                        entangle_delay_bp,
+                        entangle_dmg_u16,
+                    );
+                }
+            }
+        }
+        // Switch back to Form 1 (演化形态).
+        self.zandar_clear_law_buffs_from(zandar);
+        let gen_sum: u32 = self.units.iter().map(|u| u.memosprite_generation).sum();
+        {
+            let state = &mut self.units[zandar].enemy_state;
+            state.zandar_phase2 = false;
+            state.ai_flag = 1;
+            state.zandar_phase1_spawn_count = 0;
+            state.zandar_phase2_defeat_count = 0;
+            state.zandar_skill16_count = 1;
+            state.zandar_observed_memosprite_gen = gen_sum;
+        }
+        self.zandar_apply_form_switch_vuln(zandar);
+        self.enemy_zandar_countdown = Some(super::SummonTurn::new(
+            "神话生命演化系统",
+            MOON_RAGE_COUNTDOWN_SPEED_MICROS,
+        ));
+    }
+
+    fn zandar_cleanse_ally_control(&mut self, actor: usize, target: usize) {
+        let had_frozen = self.units[target].frozen.take().is_some();
+        let had_entangle = self.units[target].entanglement.take().is_some();
+        let before_debuffs = self.units[target].debuffs.len();
+        self.units[target]
+            .debuffs
+            .retain(|status| !status.kind.is_control());
+        let had_ctrl_debuff = self.units[target].debuffs.len() < before_debuffs;
+        self.units[target].outrage_target = None;
+        if had_frozen {
+            self.emit(
+                EventKind::StatusExpired(StatusKind::Frozen),
+                Some(actor),
+                Some(target),
+            );
+        }
+        if had_entangle {
+            self.emit(
+                EventKind::StatusExpired(StatusKind::Entangled),
+                Some(actor),
+                Some(target),
+            );
+        }
+        if had_frozen || had_entangle || had_ctrl_debuff {
+            self.emit(EventKind::StatusCleared, Some(actor), Some(target));
+        }
+    }
+
+    pub(super) fn trigger_zandar_antinomy_on_ultimate(&mut self, actor: usize) {
+        if self.units[actor].zandar_antinomy_turns == 0 {
+            return;
+        }
+        let hp_loss_bp = self.units[actor].zandar_antinomy_hp_loss_bp;
+        self.units[actor].zandar_antinomy_turns = 0;
+        self.units[actor].zandar_antinomy_hp_loss_bp = 0;
+        self.units[actor].zandar_antinomy_saved_energy_milli = 0;
+        if hp_loss_bp == 0 || self.units[actor].hp == 0 {
+            return;
+        }
+        let total_loss = percentage_of(self.effective_max_hp(actor), hp_loss_bp);
+        if total_loss == 0 {
+            return;
+        }
+        let shield = self.shield_amount(actor);
+        let shield_absorbed = total_loss.min(shield);
+        if shield_absorbed > 0 {
+            self.deplete_shields(actor, shield_absorbed);
+        }
+        let remaining = total_loss.saturating_sub(shield_absorbed);
+        let before = self.units[actor].hp;
+        if remaining > 0 && before > 1 {
+            let actual = remaining.min(before - 1);
+            self.units[actor].hp = before - actual;
+            self.emit(
+                EventKind::HpSpent { amount: actual },
+                Some(actor),
+                Some(actor),
+            );
+        }
+    }
+
+    fn expire_zandar_antinomy_at_turn_end(&mut self, actor: usize) {
+        if self.units[actor].zandar_antinomy_turns == 0 {
+            return;
+        }
+        self.units[actor].zandar_antinomy_turns -= 1;
+        if self.units[actor].zandar_antinomy_turns == 0 {
+            let saved = self.units[actor].zandar_antinomy_saved_energy_milli;
+            self.units[actor].zandar_antinomy_saved_energy_milli = 0;
+            self.units[actor].zandar_antinomy_hp_loss_bp = 0;
+            let cap = self.plan.units[actor].kit.max_energy_milli();
+            if cap > 0 {
+                self.set_energy(actor, actor, saved.min(cap));
+            }
+        }
+    }
+
+    fn judge_of_oblivion_reduce_toughness_floor_one(&mut self, boss: usize, reduction: u16) {
+        if self.units[boss].hp == 0
+            || self.units[boss].enemy_state.toughness_locked
+            || reduction == 0
+        {
+            return;
+        }
+        let cur = self.units[boss].toughness;
+        if cur <= 1 {
+            return;
+        }
+        let after = cur.saturating_sub(reduction).max(1);
+        self.set_toughness(boss, boss, after);
+    }
+
+    fn judge_of_oblivion_reduce_toughness_on_summon_death(&mut self, attacker: usize, boss: usize) {
+        let reduction = match &self.plan.units[boss].kit {
+            Kit::OfficialEnemy(kit) => match kit.passive {
+                EnemyPassiveKind::JudgeOfOblivionPassive {
+                    execution_death_toughness,
+                    ..
+                } => execution_death_toughness,
+                _ => return,
+            },
+            _ => return,
+        };
+        if self.units[boss].hp == 0
+            || self.units[boss].enemy_state.toughness_locked
+            || self.units[boss].toughness == 0
+            || reduction == 0
+        {
+            return;
+        }
+        let mut remaining = reduction;
+        while remaining > 0
+            && self.units[boss].hp > 0
+            && !self.units[boss].enemy_state.toughness_locked
+            && self.units[boss].toughness > 0
+        {
+            let cur = self.units[boss].toughness;
+            let used = remaining.min(cur);
+            let after = cur - used;
+            remaining -= used;
+            self.set_toughness(attacker, boss, after);
+            if after == 0 {
+                let source_stats = self.plan.units[attacker].stats;
+                self.resolve_weakness_break(
+                    attacker,
+                    boss,
+                    Element::Imaginary,
+                    Some(Action::Basic),
+                    source_stats,
+                );
+                let layers = self.units[boss]
+                    .enemy_state
+                    .toughness_layers_remaining
+                    .saturating_sub(1);
+                self.units[boss].enemy_state.toughness_layers_remaining = layers;
+                if layers > 0 && self.units[boss].hp > 0 {
+                    let layer_max = self.units[boss].enemy_state.layer_max_toughness;
+                    if layer_max > 0 {
+                        self.set_toughness(attacker, boss, layer_max);
+                    }
+                } else {
+                    break;
+                }
+            }
         }
     }
 }

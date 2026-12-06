@@ -61,6 +61,11 @@ pub(super) enum EnemyBuffKind {
         speed_ratio_bp: u32,
         expires_after_turn: u32,
     },
+    ZandarPotentialRealized {
+        damage_bp: u32,
+        turn_start_heal_bp: u32,
+    },
+    ZandarPermanentFastAction,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -242,6 +247,24 @@ pub(super) struct EnemyRuntimeState {
     pub pollux_delay_immune: bool,
     pub pollux_part_strong_turns: u8,
     pub pollux_arm_empowered_turns: u8,
+    pub zandar_phase2: bool,
+    pub zandar_phase1_spawn_count: u8,
+    pub zandar_phase2_defeat_count: u8,
+    pub zandar_skill16_count: u8,
+    pub zandar_form_switch_stacks: u8,
+    pub zandar_observed_memosprite_gen: u32,
+    pub zandar_in_fast_action_turn: bool,
+    pub zandar_law_punishment_bp: u32,
+    pub zandar_law_source: Option<usize>,
+    pub judge_of_oblivion_charge01_turns: u8,
+    pub judge_of_oblivion_charge01_target: Option<usize>,
+    pub judge_of_oblivion_attack_flag: u8,
+    pub judge_of_oblivion_next_attack_flag: u8,
+    pub judge_of_oblivion_charge02_active: bool,
+    pub judge_of_oblivion_charge02_target: Option<usize>,
+    pub judge_of_oblivion_marked_targets: Vec<usize>,
+    pub judge_of_oblivion_broken_vuln_active: bool,
+    pub judge_of_oblivion_execution_owner: Option<usize>,
 }
 
 impl EnemyRuntimeState {
@@ -319,6 +342,7 @@ impl EnemyRuntimeState {
                 EnemyBuffKind::ScholarPreach {
                     damage_bonus_bp, ..
                 } => damage_bonus_bp,
+                EnemyBuffKind::ZandarPotentialRealized { damage_bp, .. } => damage_bp,
                 _ => 0,
             };
             acc.saturating_add(add)
@@ -884,6 +908,20 @@ pub(super) enum EnemyPassiveKind {
     },
     PolluxArmSharedHp {
         init_dr_bp: u32,
+    },
+    ZandarEntelechy {
+        phase1_spawn_threshold: u8,
+        phase2_defeat_threshold: u8,
+        form_switch_vuln_bp: u32,
+        form_switch_max_stacks: u8,
+    },
+    JudgeOfOblivionPassive {
+        stance_layers: u8,
+        unbroken_dr_bp: u32,
+        break_delay_bp: u16,
+        broken_vuln_bp: u32,
+        break_self_dmg_bp: u32,
+        execution_death_toughness: u16,
     },
 }
 
@@ -2032,6 +2070,65 @@ pub(super) enum EnemySkillAction {
         imprison_chance_bp: u32,
         imprison_delay_bp: u16,
     },
+    ZandarPotentialRealize {
+        damage_bp: u32,
+        heal_bp: u32,
+    },
+    ZandarAntinomy {
+        element: Element,
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+        target_count: u8,
+        duration_turns: u8,
+        ult_hp_loss_bp: u32,
+    },
+    ZandarSwitchToPhase2,
+    ZandarDefragOptimize {
+        law_hp_loss_bp: u32,
+    },
+    ZandarFirstCause {
+        element: Element,
+        base_total_multiplier_bp: u32,
+        per_stack_bonus_bp: u32,
+        sp_hit_milli: u32,
+        entangle_chance_bp: u32,
+        entangle_delay_bp: u16,
+        entangle_dmg_bp: u32,
+        entangle_turns: u32,
+    },
+    JudgeOfOblivionBite {
+        element: Element,
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+        shield_self_toughness: u16,
+        corrosion_transfer_bp: u32,
+        corrosion_heal_bp: u32,
+        corrosion_strongth_bp: u32,
+    },
+    JudgeOfOblivionSummon {
+        summon_count: u8,
+        death_toughness: u16,
+    },
+    JudgeOfOblivionGaze {
+        speed_bonus_bp: u32,
+        duration_turns: u8,
+    },
+    JudgeOfOblivionPincers {
+        element: Element,
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+        corrosion_transfer_bp: u32,
+        corrosion_heal_bp: u32,
+        corrosion_strongth_bp: u32,
+    },
+    JudgeOfOblivionIndict,
+    JudgeOfOblivionBehead {
+        element: Element,
+        prime_multiplier_bp: u32,
+        other_multiplier_bp: u32,
+        sp_hit_milli: u32,
+        sin_blood_dot_ratio_bp: u32,
+    },
     SingleSplitAttack {
         element: Element,
         multiplier_bp: u32,
@@ -2363,6 +2460,8 @@ pub(super) enum EliteAiKind {
     NikadorBoss,
     PolluxBoss,
     PolluxArm,
+    ZandarBoss,
+    JudgeOfOblivionBoss,
 }
 
 #[derive(Clone, Debug)]
@@ -2414,7 +2513,7 @@ impl OfficialEnemyKit {
                 EliteAiKind::SundayBoss | EliteAiKind::AquilaBoss | EliteAiKind::AntiCreatorCore,
             ) => 3,
             EnemyActionSelector::Elite(
-                EliteAiKind::SamSwarmBoss | EliteAiKind::IrontombPhantom,
+                EliteAiKind::SamSwarmBoss | EliteAiKind::IrontombPhantom | EliteAiKind::ZandarBoss,
             ) => 1,
             _ if self.enemy_id == "3024020" => 1,
             _ if self.rank_tier >= 3 => 2,
@@ -2488,6 +2587,9 @@ impl OfficialEnemyKit {
                 | EnemyPassiveKind::NikadorBoss { dr_bp, .. } => (false, 0, dr_bp),
                 EnemyPassiveKind::PolluxBoss { init_dr_bp, .. }
                 | EnemyPassiveKind::PolluxArmSharedHp { init_dr_bp } => (false, 0, init_dr_bp),
+                EnemyPassiveKind::JudgeOfOblivionPassive { unbroken_dr_bp, .. } => {
+                    (false, 0, unbroken_dr_bp)
+                }
                 _ => (false, 0, 0),
             };
         let (war_armor_layers, war_armor_base_max) = match self.passive {
@@ -2654,10 +2756,12 @@ impl OfficialEnemyKit {
             sam_break_vuln_active: false,
             toughness_layers_remaining: match self.passive {
                 EnemyPassiveKind::SundayChoir { p12_layers, .. } => p12_layers,
+                EnemyPassiveKind::JudgeOfOblivionPassive { stance_layers, .. } => stance_layers,
                 _ => 0,
             },
             layer_max_toughness: match self.passive {
-                EnemyPassiveKind::SundayChoir { .. } => self.max_toughness,
+                EnemyPassiveKind::SundayChoir { .. }
+                | EnemyPassiveKind::JudgeOfOblivionPassive { .. } => self.max_toughness,
                 _ => 0,
             },
             sunday_time_pause_active: false,
@@ -2719,6 +2823,24 @@ impl OfficialEnemyKit {
             pollux_delay_immune: false,
             pollux_part_strong_turns: 0,
             pollux_arm_empowered_turns: 0,
+            zandar_phase2: false,
+            zandar_phase1_spawn_count: 0,
+            zandar_phase2_defeat_count: 0,
+            zandar_skill16_count: 1,
+            zandar_form_switch_stacks: 0,
+            zandar_observed_memosprite_gen: 0,
+            zandar_in_fast_action_turn: false,
+            zandar_law_punishment_bp: 0,
+            zandar_law_source: None,
+            judge_of_oblivion_charge01_turns: 0,
+            judge_of_oblivion_charge01_target: None,
+            judge_of_oblivion_attack_flag: 0,
+            judge_of_oblivion_next_attack_flag: 1,
+            judge_of_oblivion_charge02_active: false,
+            judge_of_oblivion_charge02_target: None,
+            judge_of_oblivion_marked_targets: Vec::new(),
+            judge_of_oblivion_broken_vuln_active: false,
+            judge_of_oblivion_execution_owner: None,
         }
     }
 
@@ -5806,6 +5928,173 @@ fn select_elite_skill(
                 Some(0) // Skill01 生者不应逃离
             }
         }
+        // 4044010 第一位天才，隐德来希，赞达尔 (Monster_W4_Theoroi_00_AI):
+        // Single HP bar MultiForm Boss, 2 actions/turn (OneMorePerTurn).
+        // Form 1 (演化形态): 1:Skill01->2; 2:(teammates<1? Skill04 : Skill02)->3;
+        // 3:Skill04->4; 4:(OneMore? Skill01->4 : Skill03->1).
+        // Form 2 (论证形态): 1:Skill12->2; 2:(OneMore? Skill14->2 : Skill13->3);
+        // 3:Skill11->4; 4:Skill14->5; 5:Skill11->6; 6:Skill13->3.
+        EliteAiKind::ZandarBoss => {
+            if !state.zandar_phase2 {
+                match state.ai_flag {
+                    1 => {
+                        state.ai_flag = 2;
+                        Some(0) // Skill01 天球偏移论
+                    }
+                    2 => {
+                        state.ai_flag = 3;
+                        if ctx.living_teammates < 1 {
+                            Some(3) // Skill04 虚数几何演绎法
+                        } else {
+                            Some(1) // Skill02 潜能实现猜想
+                        }
+                    }
+                    3 => {
+                        state.ai_flag = 4;
+                        Some(3) // Skill04 虚数几何演绎法
+                    }
+                    _ => {
+                        if ctx.has_more_actions {
+                            state.ai_flag = 4;
+                            Some(0) // Skill01 天球偏移论
+                        } else {
+                            state.ai_flag = 1;
+                            Some(2) // Skill03 智识的二律背反
+                        }
+                    }
+                }
+            } else {
+                match state.ai_flag {
+                    1 => {
+                        state.ai_flag = 2;
+                        Some(6) // Skill12 DEFRAG 生命优化
+                    }
+                    2 if ctx.has_more_actions => {
+                        state.ai_flag = 2;
+                        Some(8) // Skill14 FORMAT 故障空间
+                    }
+                    3 => {
+                        state.ai_flag = 4;
+                        Some(5) // Skill11 DEL 入侵变量
+                    }
+                    4 => {
+                        state.ai_flag = 5;
+                        Some(8) // Skill14 FORMAT 故障空间
+                    }
+                    5 => {
+                        state.ai_flag = 6;
+                        Some(5) // Skill11 DEL 入侵变量
+                    }
+                    _ => {
+                        state.ai_flag = 3;
+                        Some(7) // Skill13 创生&&毁灭
+                    }
+                }
+            }
+        }
+        // 4064010 金血忆灵•裁定忘却之形 (Monster_W4_Serpent_01_AI):
+        // 2-phase Boss, 2 actions/turn (OneMorePerTurn), 4 toughness layers (StanceCount=4).
+        // Priority: P2 AIFlag=4 (score 1.5) -> Skill07->5;
+        // Charge01 + AttackFlag=1 (score 1.0) -> Skill01;
+        // Charge01 + AttackFlag=2 (score 1.0) -> Skill04;
+        // P1: 1:Skill03->2; 2:(all_enemies<5? Skill02 : Skill05)->3; 3:(all_enemies<5? Skill02 : Skill05)->4; 4:Skill05->1.
+        // P2: 1:Skill05->2; 2:Skill02->3; 3:(OneMore? Skill06->4 : Skill05->3);
+        // 4:Skill07->5; 5:Skill03->6; 6:(all_enemies<5? Skill02 : Skill05)->7;
+        // 7:(all_enemies<5? Skill02 : Skill05)->8; 8:(OneMore? Skill06->4 : Skill05->3).
+        EliteAiKind::JudgeOfOblivionBoss => {
+            if state.boss_phase >= 2 && state.ai_flag == 4 {
+                state.ai_flag = 5;
+                return Some(6); // Skill07 罪血枭首
+            }
+            if state.judge_of_oblivion_charge01_turns > 0 {
+                if state.judge_of_oblivion_attack_flag == 1 {
+                    state.judge_of_oblivion_attack_flag = 0;
+                    return Some(0); // Skill01 罪血嚼齿
+                }
+                if state.judge_of_oblivion_attack_flag == 2 {
+                    state.judge_of_oblivion_attack_flag = 0;
+                    return Some(3); // Skill04 罪血锯刑
+                }
+            }
+            let can_summon = ctx.living_teammates.saturating_add(1) < 5;
+            if state.boss_phase <= 1 {
+                match state.ai_flag {
+                    1 => {
+                        state.ai_flag = 2;
+                        Some(2) // Skill03 罪血眈视
+                    }
+                    2 => {
+                        state.ai_flag = 3;
+                        if can_summon {
+                            Some(1) // Skill02 执刑就位
+                        } else {
+                            Some(4) // Skill05 罪血钳刑
+                        }
+                    }
+                    3 => {
+                        state.ai_flag = 4;
+                        if can_summon {
+                            Some(1) // Skill02 执刑就位
+                        } else {
+                            Some(4) // Skill05 罪血钳刑
+                        }
+                    }
+                    _ => {
+                        state.ai_flag = 1;
+                        Some(4) // Skill05 罪血钳刑
+                    }
+                }
+            } else {
+                match state.ai_flag {
+                    1 => {
+                        state.ai_flag = 2;
+                        Some(4) // Skill05 罪血钳刑
+                    }
+                    2 => {
+                        state.ai_flag = 3;
+                        Some(1) // Skill02 执刑就位
+                    }
+                    3 => {
+                        if ctx.has_more_actions {
+                            state.ai_flag = 4;
+                            Some(5) // Skill06 指名祸首
+                        } else {
+                            state.ai_flag = 3;
+                            Some(4) // Skill05 罪血钳刑
+                        }
+                    }
+                    5 => {
+                        state.ai_flag = 6;
+                        Some(2) // Skill03 罪血眈视
+                    }
+                    6 => {
+                        state.ai_flag = 7;
+                        if can_summon {
+                            Some(1) // Skill02 执刑就位
+                        } else {
+                            Some(4) // Skill05 罪血钳刑
+                        }
+                    }
+                    7 => {
+                        state.ai_flag = 8;
+                        if can_summon {
+                            Some(1) // Skill02 执刑就位
+                        } else {
+                            Some(4) // Skill05 罪血钳刑
+                        }
+                    }
+                    _ => {
+                        if ctx.has_more_actions {
+                            state.ai_flag = 4;
+                            Some(5) // Skill06 指名祸首
+                        } else {
+                            state.ai_flag = 3;
+                            Some(4) // Skill05 罪血钳刑
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -5920,7 +6209,7 @@ fn catalog() -> Result<&'static EnemyCatalog, BattleError> {
 /// Xianzhou regular units + Batch 10 of 5 Jarilo-VI / Xianzhou Elites & IPC Performance Point team)
 /// whose AI state machines, skill multipliers, hit splits, passive hooks, and secondary effects
 /// have been verified against `ConfigAI`, `ConfigCharacter`, and `ConfigAbility`.
-const VERIFIED_OFFICIAL_ENEMIES: [&str; 133] = [
+const VERIFIED_OFFICIAL_ENEMIES: [&str; 135] = [
     "8001010", // 炎华造物
     "8001020", // 霜晶造物
     "1002040", // 银鬃近卫
@@ -6070,6 +6359,9 @@ const VERIFIED_OFFICIAL_ENEMIES: [&str; 133] = [
     // Batch 25: Amphoreus Dual Bosses (Nikador & Pollux)
     "4014010", // 蛮神，疯王，纷争的化身
     "4014030", // 冥魂渡者，死龙残躯，玻吕刻斯
+    // Batch 28: Amphoreus Dual Bosses (Zandar & Judge of Oblivion)
+    "4044010", // 第一位天才，隐德来希，赞达尔
+    "4064010", // 金血忆灵•裁定忘却之形
 ];
 
 pub fn supports_official_enemy(enemy_id: &str) -> bool {
@@ -14639,6 +14931,286 @@ fn build_verified_elite_kit(raw: &RawEnemy) -> Result<Option<EliteKitSpec>, Batt
                     thirst_dot_bp: param_bp(sp2, 3)?,
                     slumber_dr_bp: param_bp(s05, 4)?,
                     slumber_heal_threshold_bp: param_bp(sp2, 1)?,
+                },
+                skills,
+            }))
+        }
+        // 4044010 第一位天才，隐德来希，赞达尔 (Monster_W4_Theoroi_00):
+        // Single HP bar MultiForm Boss, 2 actions/turn (OneMorePerTurn).
+        // Form 1 (演化形态): Skill01 天球偏移论 (200%/200% Quantum Blast, SP 10),
+        // Skill02 潜能实现猜想 (+30% DMG, 50% Max HP turn-start heal, immediate advance),
+        // Skill03 智识的二律背反 (200% Quantum Single, SP 10, 100% advance, cleanse CC, 1t Antinomy: activate Ult, 50% Max HP shield-first non-lethal on Ult, restore energy if unused),
+        // Skill04 虚数几何演绎法 (6-hit 48% Quantum Bounce, SP 5),
+        // Skill05 SET 论证方法=黑潮 (triggered on 4 spawns -> Form 2 + Black Tide summons + +50% vuln stack).
+        // Form 2 (论证形态): Skill11 DEL 入侵变量 (250%/200% Quantum Blast, SP 10),
+        // Skill12 DEFRAG 生命优化 (teammates gain permanent FastAction + 20% Max HP drain/action while Form 2),
+        // Skill13 创生&&毁灭 (300% Quantum to 2 allies, SP 10, 100% advance, cleanse CC, 1t Antinomy),
+        // Skill14 FORMAT 故障空间 (6-hit 60% Quantum Bounce, SP 5),
+        // Skill16 求解：第一因之果 (triggered on 10 defeats -> 1800%*(1+0.5*(count-1)) shared Quantum AoE, SP 15, Entangle up to count targets -> Form 1 + +50% vuln stack).
+        "4044010" => {
+            let s1 = find_skill("404401001")?; // 天球偏移论 params=[2, 2], spHit=10
+            let s2 = find_skill("404401002")?; // 潜能实现猜想 params=[0.3, 0.5]
+            let s3 = find_skill("404401003")?; // 智识的二律背反 params=[2, 1, 0.5], spHit=10
+            let s4 = find_skill("404401004")?; // 虚数几何演绎法 params=[0.48], spHit=5
+            let s5 = find_skill("404401005")?; // SET 论证方法=黑潮 params=[]
+            let s11 = find_skill("404401006")?; // DEL 入侵变量 params=[2.5, 2], spHit=10
+            let s12 = find_skill("404401007")?; // DEFRAG 生命优化 params=[0.2]
+            let s13 = find_skill("404401008")?; // 创生&&毁灭 params=[3], spHit=10
+            let s14 = find_skill("404401009")?; // FORMAT 故障空间 params=[0.6], spHit=5
+            let s16 = find_skill("404401010")?; // 求解：第一因之果 params=[18, 0.5, 1, 0.5, 0.6, 1], spHit=15
+            let p1 = find_skill("404401011")?; // 秘所思公理 params=[4, 0.7]
+            let p2 = find_skill("404401012")?; // 逻各斯ALG params=[0.4, 10, 10, 1]
+            let p3 = find_skill("404401013")?; // 化形公式 params=[0.4, 0, 0.5, 1, 1.5, 5]
+            let s3_duration = u8::try_from(param_turns(s3, 1)?).unwrap_or(1);
+            let s3_hp_loss_bp = param_bp(s3, 2)?;
+            let phase1_threshold = u8::try_from(param_turns(p1, 0)?).unwrap_or(4);
+            let phase2_threshold = u8::try_from(param_turns(p2, 1)?).unwrap_or(10);
+            let form_switch_vuln_bp = param_bp(p3, 2)?;
+            let form_switch_max_stacks = u8::try_from(param_turns(p3, 5)?).unwrap_or(5);
+            let skills = vec![
+                EnemySkillPlan {
+                    id: s1.id.clone(),
+                    action: EnemySkillAction::BlastAttack {
+                        element: Element::Quantum,
+                        main_multiplier_bp: param_bp(s1, 0)?,
+                        adjacent_multiplier_bp: param_bp(s1, 1)?,
+                        sp_hit_milli: sp_milli(s1)?,
+                        adjacent_sp_hit_milli: sp_milli(s1)?,
+                        on_hit: None,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s2.id.clone(),
+                    action: EnemySkillAction::ZandarPotentialRealize {
+                        damage_bp: param_bp(s2, 0)?,
+                        heal_bp: param_bp(s2, 1)?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s3.id.clone(),
+                    action: EnemySkillAction::ZandarAntinomy {
+                        element: Element::Quantum,
+                        multiplier_bp: param_bp(s3, 0)?,
+                        sp_hit_milli: sp_milli(s3)?,
+                        target_count: 1,
+                        duration_turns: s3_duration,
+                        ult_hp_loss_bp: s3_hp_loss_bp,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s4.id.clone(),
+                    action: EnemySkillAction::BounceAttack {
+                        element: Element::Quantum,
+                        primary_multiplier_bp: param_bp(s4, 0)?,
+                        primary_sp_hit_milli: sp_milli(s4)?,
+                        bounce_count: 5,
+                        bounce_multiplier_bp: param_bp(s4, 0)?,
+                        bounce_sp_hit_milli: sp_milli(s4)?,
+                        on_hit: None,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s5.id.clone(),
+                    action: EnemySkillAction::ZandarSwitchToPhase2,
+                },
+                EnemySkillPlan {
+                    id: s11.id.clone(),
+                    action: EnemySkillAction::BlastAttack {
+                        element: Element::Quantum,
+                        main_multiplier_bp: param_bp(s11, 0)?,
+                        adjacent_multiplier_bp: param_bp(s11, 1)?,
+                        sp_hit_milli: sp_milli(s11)?,
+                        adjacent_sp_hit_milli: sp_milli(s11)?,
+                        on_hit: None,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s12.id.clone(),
+                    action: EnemySkillAction::ZandarDefragOptimize {
+                        law_hp_loss_bp: param_bp(s12, 0)?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s13.id.clone(),
+                    action: EnemySkillAction::ZandarAntinomy {
+                        element: Element::Quantum,
+                        multiplier_bp: param_bp(s13, 0)?,
+                        sp_hit_milli: sp_milli(s13)?,
+                        target_count: 2,
+                        duration_turns: s3_duration,
+                        ult_hp_loss_bp: s3_hp_loss_bp,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s14.id.clone(),
+                    action: EnemySkillAction::BounceAttack {
+                        element: Element::Quantum,
+                        primary_multiplier_bp: param_bp(s14, 0)?,
+                        primary_sp_hit_milli: sp_milli(s14)?,
+                        bounce_count: 5,
+                        bounce_multiplier_bp: param_bp(s14, 0)?,
+                        bounce_sp_hit_milli: sp_milli(s14)?,
+                        on_hit: None,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s16.id.clone(),
+                    action: EnemySkillAction::ZandarFirstCause {
+                        element: Element::Quantum,
+                        base_total_multiplier_bp: param_bp(s16, 0)?,
+                        per_stack_bonus_bp: param_bp(s16, 1)?,
+                        sp_hit_milli: sp_milli(s16)?,
+                        entangle_chance_bp: param_bp(s16, 2)?,
+                        entangle_delay_bp: param_u16_bp(s16, 3)?,
+                        entangle_dmg_bp: param_bp(s16, 4)?,
+                        entangle_turns: param_turns(s16, 5)?,
+                    },
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::ZandarBoss),
+                actions_per_turn: 2,
+                summon_specs: vec![
+                    "4012010".into(),
+                    "4012010".into(),
+                    "4012010".into(),
+                    "4012010".into(),
+                    "4032010".into(),
+                    "4032010".into(),
+                    "4032030".into(),
+                    "4032030".into(),
+                ],
+                passive: EnemyPassiveKind::ZandarEntelechy {
+                    phase1_spawn_threshold: phase1_threshold,
+                    phase2_defeat_threshold: phase2_threshold,
+                    form_switch_vuln_bp,
+                    form_switch_max_stacks,
+                },
+                skills,
+            }))
+        }
+        // 4064010 金血忆灵•裁定忘却之形 (Monster_W4_Serpent_01):
+        // 2-phase Boss, 2 actions/turn (OneMorePerTurn), 4 toughness bars (StanceCount=4, 120/bar).
+        // Skill01 罪血嚼齿 (450% Imaginary Single, SP 10; shielded target -> self -60 toughness floor 1),
+        // Skill02 执刑就位 (summon 2x 4062010 执行队; each death -> Boss -60 toughness),
+        // Skill03 罪血眈视 (+50% SPD 3t, lock non-memosprite ally, AttackFlag=1, +1 extra action),
+        // Skill04 罪血锯刑 (600% Imaginary Single, SP 15, Corrosion 50%/20%/50%; shielded -> self -60 toughness floor 1),
+        // Skill05 罪血钳刑 (400% Imaginary AoE, SP 10, Corrosion 50%/20%/50%),
+        // Skill06 指名祸首 (P2 Charge 备刑, mark 首犯, ends turn),
+        // Skill07 罪血枭首 (P2 1400% 首犯 / 450% others Imaginary AoE, SP 15; 50% unshielded DMG -> 罪血腐蚀 DoT),
+        // Passive 决狱从速 (-50% DMG taken unbroken; full 4-bar break -> +200% delay, 20% Max HP self Imaginary DMG, +50% vuln while broken).
+        "4064010" => {
+            let s1 = find_skill("406401001")?; // 罪血嚼齿 params=[4.5, 180, 0], spHit=10
+            let s2 = find_skill("406401002")?; // 执刑就位 params=[0.1, 2, 180, 0.5]
+            let s3 = find_skill("406401003")?; // 罪血眈视 params=[0.5, 0, 3]
+            let s4 = find_skill("406401004")?; // 罪血锯刑 params=[6, 180], spHit=15
+            let s5 = find_skill("406401005")?; // 罪血钳刑 params=[4, 0.5, 0.2, 0.5], spHit=10
+            let s6 = find_skill("406401006")?; // 指名祸首 params=[1]
+            let s7 = find_skill("406401007")?; // 罪血枭首 params=[14, 4.5, 0.5], spHit=15
+            let sp = find_skill("406401008")?; // 决狱从速 params=[0.5, 2, 0.5, 0.2]
+            let s1_self_tough = u16::try_from(scaled_u32(
+                s1.params.get(1).copied().unwrap_or(180.0) / 3.0,
+                "skillParam",
+                &raw.id,
+            )?)
+            .unwrap_or(60);
+            let s2_count = u8::try_from(param_turns(s2, 1)?).unwrap_or(2);
+            let s2_death_tough = u16::try_from(scaled_u32(
+                s2.params.get(2).copied().unwrap_or(180.0) / 3.0,
+                "skillParam",
+                &raw.id,
+            )?)
+            .unwrap_or(60);
+            let s4_self_tough = u16::try_from(scaled_u32(
+                s4.params.get(1).copied().unwrap_or(180.0) / 3.0,
+                "skillParam",
+                &raw.id,
+            )?)
+            .unwrap_or(60);
+            let corrosion_transfer_bp = param_bp(s5, 1)?;
+            let corrosion_heal_bp = param_bp(s5, 2)?;
+            let corrosion_strongth_bp = param_bp(s5, 3)?;
+            let skills = vec![
+                EnemySkillPlan {
+                    id: s1.id.clone(),
+                    action: EnemySkillAction::JudgeOfOblivionBite {
+                        element: Element::Imaginary,
+                        multiplier_bp: param_bp(s1, 0)?,
+                        sp_hit_milli: sp_milli(s1)?,
+                        shield_self_toughness: s1_self_tough,
+                        corrosion_transfer_bp: 0,
+                        corrosion_heal_bp: 0,
+                        corrosion_strongth_bp: 0,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s2.id.clone(),
+                    action: EnemySkillAction::JudgeOfOblivionSummon {
+                        summon_count: s2_count,
+                        death_toughness: s2_death_tough,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s3.id.clone(),
+                    action: EnemySkillAction::JudgeOfOblivionGaze {
+                        speed_bonus_bp: param_bp(s3, 0)?,
+                        duration_turns: u8::try_from(param_turns(s3, 2)?).unwrap_or(3),
+                    },
+                },
+                EnemySkillPlan {
+                    id: s4.id.clone(),
+                    action: EnemySkillAction::JudgeOfOblivionBite {
+                        element: Element::Imaginary,
+                        multiplier_bp: param_bp(s4, 0)?,
+                        sp_hit_milli: sp_milli(s4)?,
+                        shield_self_toughness: s4_self_tough,
+                        corrosion_transfer_bp,
+                        corrosion_heal_bp,
+                        corrosion_strongth_bp,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s5.id.clone(),
+                    action: EnemySkillAction::JudgeOfOblivionPincers {
+                        element: Element::Imaginary,
+                        multiplier_bp: param_bp(s5, 0)?,
+                        sp_hit_milli: sp_milli(s5)?,
+                        corrosion_transfer_bp,
+                        corrosion_heal_bp,
+                        corrosion_strongth_bp,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s6.id.clone(),
+                    action: EnemySkillAction::JudgeOfOblivionIndict,
+                },
+                EnemySkillPlan {
+                    id: s7.id.clone(),
+                    action: EnemySkillAction::JudgeOfOblivionBehead {
+                        element: Element::Imaginary,
+                        prime_multiplier_bp: param_bp(s7, 0)?,
+                        other_multiplier_bp: param_bp(s7, 1)?,
+                        sp_hit_milli: sp_milli(s7)?,
+                        sin_blood_dot_ratio_bp: param_bp(s7, 2)?,
+                    },
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::JudgeOfOblivionBoss),
+                actions_per_turn: 2,
+                summon_specs: vec![
+                    "4062010".into(),
+                    "4062010".into(),
+                    "4062010".into(),
+                    "4062010".into(),
+                ],
+                passive: EnemyPassiveKind::JudgeOfOblivionPassive {
+                    stance_layers: 4,
+                    unbroken_dr_bp: param_bp(sp, 0)?,
+                    break_delay_bp: param_u16_bp(sp, 1)?,
+                    broken_vuln_bp: param_bp(sp, 2)?,
+                    break_self_dmg_bp: param_bp(sp, 3)?,
+                    execution_death_toughness: s2_death_tough,
                 },
                 skills,
             }))

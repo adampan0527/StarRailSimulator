@@ -92,6 +92,7 @@ enum TurnSlot {
     Countdown(usize),
     EnemyCountdown,
     EnemyMantaCountdown,
+    EnemyZandarCountdown,
     Aha,
 }
 
@@ -265,6 +266,9 @@ struct UnitState {
     nikador_glory_stacks: u8,
     pollux_thirst_blood: bool,
     pollux_slumber_active: bool,
+    zandar_antinomy_turns: u8,
+    zandar_antinomy_hp_loss_bp: u32,
+    zandar_antinomy_saved_energy_milli: u32,
     enemy_state: enemy::EnemyRuntimeState,
 }
 
@@ -334,6 +338,7 @@ pub struct Battle<'a> {
     enemy_moon_rage_active: bool,
     enemy_moon_rage_countdown: Option<SummonTurn>,
     enemy_manta_countdown: Option<SummonTurn>,
+    enemy_zandar_countdown: Option<SummonTurn>,
     manta_passive_up_threshold_reduction: u8,
     manta_passive_up_transfer_bp: u32,
     manta_passive_up_virus_turns: u32,
@@ -515,6 +520,9 @@ impl<'a> Battle<'a> {
                     nikador_glory_stacks: 0,
                     pollux_thirst_blood: false,
                     pollux_slumber_active: false,
+                    zandar_antinomy_turns: 0,
+                    zandar_antinomy_hp_loss_bp: 0,
+                    zandar_antinomy_saved_energy_milli: 0,
                     enemy_state: match &unit.kit {
                         Kit::OfficialEnemy(kit) => kit.init_runtime_state(),
                         _ => enemy::EnemyRuntimeState::default(),
@@ -591,6 +599,7 @@ impl<'a> Battle<'a> {
             enemy_moon_rage_active: false,
             enemy_moon_rage_countdown: None,
             enemy_manta_countdown: None,
+            enemy_zandar_countdown: None,
             manta_passive_up_threshold_reduction: 0,
             manta_passive_up_transfer_bp: 0,
             manta_passive_up_virus_turns: 0,
@@ -826,6 +835,9 @@ impl<'a> Battle<'a> {
         {
             self.notify_enemies_ally_skill(actor);
         }
+        if self.is_party_unit(actor) && command.action.is_ultimate() {
+            self.trigger_zandar_antinomy_on_ultimate(actor);
+        }
         self.notify_ally_targets(actor, target, ability.target, command.action);
         if !keeps_turn || attacking {
             self.activate_attack_bonuses(actor, command.action);
@@ -877,6 +889,7 @@ impl<'a> Battle<'a> {
         }
         self.finish_debuff_action(actor, parent_debuff_targets);
         self.resolve_follow_ups();
+        self.sync_zandar_memosprite_summons();
         self.notify_ally_action_finished(actor, command.action);
         if self.is_party_unit(actor) {
             self.trigger_enemy_action_edicts(actor, command.action);
@@ -1006,6 +1019,10 @@ impl<'a> Battle<'a> {
                     }
                     TurnSlot::EnemyMantaCountdown => {
                         let countdown = self.enemy_manta_countdown?;
+                        format!("countdown:{}", countdown.name)
+                    }
+                    TurnSlot::EnemyZandarCountdown => {
+                        let countdown = self.enemy_zandar_countdown?;
                         format!("countdown:{}", countdown.name)
                     }
                 };
@@ -1274,6 +1291,7 @@ impl<'a> Battle<'a> {
                 rules.on_memosprite_departed(self, owner, sprite);
             }
         }
+        self.notify_zandar_phase2_defeat(1);
     }
 
     fn notify_memosprite_turn_finished(&mut self, sprite: usize) {
@@ -1562,6 +1580,13 @@ impl<'a> Battle<'a> {
                 TurnSlot::EnemyMantaCountdown,
             )
         });
+        let enemy_zandar_countdown = self.enemy_zandar_countdown.map(|countdown| {
+            (
+                countdown.gauge_quanta.div_ceil(countdown.speed_micros),
+                !countdown.advanced_to_front,
+                TurnSlot::EnemyZandarCountdown,
+            )
+        });
         let aha = self
             .aha
             .as_ref()
@@ -1572,6 +1597,7 @@ impl<'a> Battle<'a> {
             .chain(countdowns)
             .chain(enemy_countdown)
             .chain(enemy_manta_countdown)
+            .chain(enemy_zandar_countdown)
             .chain(aha)
     }
 
@@ -1616,6 +1642,11 @@ impl<'a> Battle<'a> {
                     .saturating_sub(delta * countdown.speed_micros);
             }
             if let Some(countdown) = &mut self.enemy_manta_countdown {
+                countdown.gauge_quanta = countdown
+                    .gauge_quanta
+                    .saturating_sub(delta * countdown.speed_micros);
+            }
+            if let Some(countdown) = &mut self.enemy_zandar_countdown {
                 countdown.gauge_quanta = countdown
                     .gauge_quanta
                     .saturating_sub(delta * countdown.speed_micros);
@@ -1675,6 +1706,11 @@ impl<'a> Battle<'a> {
                 }
                 TurnSlot::EnemyMantaCountdown => {
                     self.end_manta_passive_up_countdown();
+                    self.resolve_wave_or_end();
+                    continue;
+                }
+                TurnSlot::EnemyZandarCountdown => {
+                    self.resolve_zandar_event_turn();
                     self.resolve_wave_or_end();
                     continue;
                 }
@@ -1939,6 +1975,7 @@ impl<'a> Battle<'a> {
             self.enemy_moon_rage_active = false;
             self.enemy_moon_rage_countdown = None;
             self.enemy_manta_countdown = None;
+            self.enemy_zandar_countdown = None;
             self.manta_passive_up_threshold_reduction = 0;
             self.manta_passive_up_transfer_bp = 0;
             self.manta_passive_up_virus_turns = 0;
@@ -2019,6 +2056,15 @@ impl<'a> Battle<'a> {
                 )
             {
                 self.init_pollux_wave(enemy);
+            }
+            if self.units[enemy].hp > 0
+                && matches!(
+                    &self.plan.units[enemy].kit,
+                    Kit::OfficialEnemy(kit)
+                        if matches!(kit.passive, enemy::EnemyPassiveKind::ZandarEntelechy { .. })
+                )
+            {
+                self.init_zandar_wave(enemy);
             }
         }
         self.activate_initial_war_armor_halos();
