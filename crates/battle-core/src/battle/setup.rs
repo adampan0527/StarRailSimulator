@@ -237,9 +237,11 @@ impl PreparedBattle {
             for (slot, (owner_id, summon_enemy_id, level)) in
                 pending_summons.into_iter().enumerate()
             {
-                let is_death_split_clone =
-                    summon_enemy_id == "5023011" || summon_enemy_id == "5023012";
-                if !is_death_split_clone {
+                let is_typed_pool_summon = matches!(
+                    summon_enemy_id.as_str(),
+                    "5023011" | "5023012" | "3021020" | "3021030" | "3021040"
+                );
+                if !is_typed_pool_summon {
                     if normal_slots_used >= remaining_slots {
                         continue;
                     }

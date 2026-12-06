@@ -2001,6 +2001,7 @@ impl Battle<'_> {
         let mut xuanlu_boss_has_atk_buff = false;
         let mut living_swarm_teammates = 0_u8;
         let mut sunday_active_echoes = 0_u8;
+        let mut has_unsoulfreed_statue = false;
         for enemy in self.enemies() {
             if self.units[enemy].hp == 0 {
                 continue;
@@ -2024,10 +2025,19 @@ impl Battle<'_> {
                     {
                         sunday_active_echoes = sunday_active_echoes.saturating_add(1);
                     }
+                    "3021020" | "3021030" | "3021040"
+                        if enemy != actor && !self.units[enemy].enemy_state.enhanced_state =>
+                    {
+                        has_unsoulfreed_statue = true;
+                    }
                     _ => {}
                 }
             }
         }
+        let aventurine_has_gamble_losers = !self.units[actor]
+            .enemy_state
+            .aventurine_gamble_losers
+            .is_empty();
         let Some(skill_index) = kit.select_next_skill(
             &mut self.units[actor].enemy_state,
             EnemySelectContext {
@@ -2063,6 +2073,8 @@ impl Battle<'_> {
                 xuanlu_boss_has_atk_buff,
                 living_swarm_teammates,
                 sunday_active_echoes,
+                has_unsoulfreed_statue,
+                aventurine_has_gamble_losers,
             },
             &mut self.rng,
         ) else {
@@ -8255,6 +8267,295 @@ impl Battle<'_> {
                 self.units[actor].enemy_state.attack_def_ignore_bp = 0;
                 EnemyTurnFlow::Continue
             }
+            EnemySkillAction::ArgentiSummonStatues { count } => {
+                self.notify_active_ability(actor);
+                const STATUES: [&str; 3] = ["3021020", "3021030", "3021040"];
+                for _ in 0..count {
+                    let living_enemies = self
+                        .enemies()
+                        .filter(|&unit| self.units[unit].hp > 0)
+                        .count();
+                    if living_enemies >= 5 {
+                        break;
+                    }
+                    let pick = STATUES[self.rng.below(STATUES.len() as u64) as usize];
+                    self.summon_specific_enemy(actor, pick, None);
+                }
+                self.finish_enemy_action();
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::ArgentiSoulfree => {
+                self.notify_active_ability(actor);
+                let candidates: Vec<_> = self
+                    .enemies()
+                    .filter(|&unit| {
+                        unit != actor
+                            && self.units[unit].hp > 0
+                            && !self.units[unit].enemy_state.enhanced_state
+                            && matches!(
+                                &self.plan.units[unit].kit,
+                                Kit::OfficialEnemy(other)
+                                    if matches!(
+                                        other.enemy_id.as_str(),
+                                        "3021020" | "3021030" | "3021040"
+                                    )
+                            )
+                    })
+                    .collect();
+                if !candidates.is_empty() {
+                    let chosen = candidates[self.rng.below(candidates.len() as u64) as usize];
+                    self.units[chosen].enemy_state.enhanced_state = true;
+                    self.emit(
+                        EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                        Some(actor),
+                        Some(chosen),
+                    );
+                }
+                self.finish_enemy_action();
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::ArgentiHonoredBuff {
+                dmg_per_stack_bp,
+                normal_stacks,
+                soulfreed_stacks,
+            } => {
+                self.notify_active_ability(actor);
+                let stacks = if self.units[actor].enemy_state.enhanced_state {
+                    soulfreed_stacks
+                } else {
+                    normal_stacks
+                };
+                let target = self.units[actor]
+                    .enemy_state
+                    .summon_owner
+                    .filter(|&owner| self.units[owner].hp > 0)
+                    .or_else(|| {
+                        self.enemies().find(|&unit| {
+                            self.units[unit].hp > 0 && self.is_official_enemy_id(unit, "3024010")
+                        })
+                    });
+                if let Some(boss) = target {
+                    let add = u32::from(stacks).saturating_mul(dmg_per_stack_bp);
+                    let state = &mut self.units[boss].enemy_state;
+                    state.enhanced_damage_bonus_bp =
+                        state.enhanced_damage_bonus_bp.saturating_add(add);
+                    self.emit(
+                        EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                        Some(actor),
+                        Some(boss),
+                    );
+                }
+                self.finish_enemy_action();
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::ArgentiSpeartipAttack {
+                normal_multiplier_bp,
+                soulfreed_multiplier_bp,
+                sp_hit_milli,
+            } => {
+                let multiplier_bp = if self.units[actor].enemy_state.enhanced_state {
+                    soulfreed_multiplier_bp
+                } else {
+                    normal_multiplier_bp
+                };
+                let targets: Vec<_> = self
+                    .party_units()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .map(|unit| (unit, multiplier_bp, sp_hit_milli))
+                    .collect();
+                if let Some(&(primary, _, _)) = targets.first() {
+                    self.resolve_official_enemy_multi_hit(
+                        actor,
+                        primary,
+                        &targets,
+                        Element::Physical,
+                        None,
+                    );
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::ArgentiShieldBarrier => {
+                self.notify_active_ability(actor);
+                let soulfreed = self.units[actor].enemy_state.enhanced_state;
+                let recipients: Vec<_> = if soulfreed {
+                    self.enemies()
+                        .filter(|&unit| self.units[unit].hp > 0)
+                        .collect()
+                } else {
+                    self.units[actor]
+                        .enemy_state
+                        .summon_owner
+                        .filter(|&owner| self.units[owner].hp > 0)
+                        .or_else(|| {
+                            self.enemies().find(|&unit| {
+                                self.units[unit].hp > 0
+                                    && self.is_official_enemy_id(unit, "3024010")
+                            })
+                        })
+                        .into_iter()
+                        .collect()
+                };
+                for recipient in recipients {
+                    if !self.units[recipient].enemy_state.barrier_active {
+                        self.units[recipient].enemy_state.barrier_active = true;
+                        self.emit(
+                            EventKind::StatusApplied(StatusKind::Barrier),
+                            Some(actor),
+                            Some(recipient),
+                        );
+                    }
+                }
+                self.finish_enemy_action();
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::AventurineBounce {
+                element,
+                multiplier_bp,
+                phase1_hits,
+                phase2_hits,
+                sp_hit_milli,
+            } => {
+                let total_hits = if self.units[actor].enemy_state.boss_phase >= 2 {
+                    phase2_hits
+                } else {
+                    phase1_hits
+                };
+                if let Some(primary) = self.select_official_enemy_target(actor) {
+                    self.resolve_official_enemy_bounce(
+                        actor,
+                        primary,
+                        element,
+                        multiplier_bp,
+                        sp_hit_milli,
+                        total_hits.saturating_sub(1),
+                        multiplier_bp,
+                        sp_hit_milli,
+                        None,
+                    );
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::AventurinePointsFountain {
+                element,
+                multiplier_bp,
+                energy_drain_milli,
+            } => {
+                let targets: Vec<_> = self
+                    .party_units()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .map(|unit| (unit, multiplier_bp, 0))
+                    .collect();
+                if let Some(&(primary, _, _)) = targets.first() {
+                    self.resolve_official_enemy_multi_hit(actor, primary, &targets, element, None);
+                    for &(unit, _, _) in &targets {
+                        if self.units[unit].hp > 0 {
+                            let before = self.units[unit].energy_milli;
+                            let after = before.saturating_sub(energy_drain_milli);
+                            self.set_energy(actor, unit, after);
+                        }
+                    }
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::AventurineGambleSingle => {
+                self.notify_active_ability(actor);
+                let gambler = self
+                    .select_official_enemy_target(actor)
+                    .filter(|&unit| unit < self.plan.ally_count)
+                    .or_else(|| self.allies().find(|&unit| self.units[unit].hp > 0));
+                if let Some(gambler) = gambler {
+                    for _ in 0..2 {
+                        self.summon_specific_enemy(actor, "8032030", None);
+                    }
+                    let boss_score = (self.rng.below(6) as u8) + 1;
+                    let non_gamblers: Vec<_> = self
+                        .party_units()
+                        .filter(|&unit| unit != gambler && self.units[unit].hp > 0)
+                        .collect();
+                    for &other in &non_gamblers {
+                        self.apply_permanent_debuff(
+                            actor,
+                            other,
+                            DebuffKind::StrongReverberation,
+                            0,
+                        );
+                    }
+                    let state = &mut self.units[actor].enemy_state;
+                    state.aventurine_gamble_active = true;
+                    state.aventurine_gamble_phase2 = false;
+                    state.action_suspended = true;
+                    state.aventurine_boss_score = boss_score;
+                    state.aventurine_gamble_scores = vec![(gambler, 0)];
+                    state.aventurine_no_gambling_allies = non_gamblers;
+                    state.aventurine_gamble_losers.clear();
+                    self.emit(
+                        EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                        Some(actor),
+                        Some(actor),
+                    );
+                }
+                self.finish_enemy_action();
+                EnemyTurnFlow::EndTurn
+            }
+            EnemySkillAction::AventurineGambleAll {
+                next_turn_delay_ratio_bp,
+            } => {
+                self.notify_active_ability(actor);
+                let living_allies: Vec<_> = self
+                    .allies()
+                    .filter(|&unit| self.units[unit].hp > 0)
+                    .collect();
+                if !living_allies.is_empty() {
+                    for _ in 0..4 {
+                        self.summon_specific_enemy(actor, "8032030", None);
+                    }
+                    let boss_score = (self.rng.below(8) as u8) + 2;
+                    let state = &mut self.units[actor].enemy_state;
+                    state.aventurine_gamble_active = true;
+                    state.aventurine_gamble_phase2 = true;
+                    state.aventurine_boss_score = boss_score;
+                    state.aventurine_gamble_scores =
+                        living_allies.into_iter().map(|u| (u, 0)).collect();
+                    state.aventurine_no_gambling_allies.clear();
+                    state.aventurine_gamble_losers.clear();
+                    state.next_turn_delay_ratio_bp = Some(next_turn_delay_ratio_bp);
+                    self.emit(
+                        EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                        Some(actor),
+                        Some(actor),
+                    );
+                }
+                self.finish_enemy_action();
+                EnemyTurnFlow::EndTurn
+            }
+            EnemySkillAction::AventurineWinnerTakesAll {
+                element,
+                multiplier_bp,
+                sp_hit_milli,
+                imprison_chance_bp,
+                imprison_delay_bp,
+            } => {
+                let losers: Vec<_> =
+                    std::mem::take(&mut self.units[actor].enemy_state.aventurine_gamble_losers)
+                        .into_iter()
+                        .filter(|&unit| self.can_enemy_target(unit))
+                        .map(|unit| (unit, multiplier_bp, sp_hit_milli))
+                        .collect();
+                if let Some(&(primary, _, _)) = losers.first() {
+                    self.resolve_official_enemy_multi_hit(
+                        actor,
+                        primary,
+                        &losers,
+                        element,
+                        Some(EnemyOnHit::Imprisonment {
+                            base_chance_bp: imprison_chance_bp,
+                            delay_bp: imprison_delay_bp,
+                            slow_bp: 1_000,
+                        }),
+                    );
+                }
+                EnemyTurnFlow::Continue
+            }
             EnemySkillAction::SingleSplitAttack {
                 element,
                 multiplier_bp,
@@ -9148,6 +9449,11 @@ impl Battle<'_> {
             EnemyActionSelector::Elite(EliteAiKind::Scholar)
         ) {
             self.clear_scholar_preach_from(actor);
+        }
+        if matches!(kit.passive, EnemyPassiveKind::AventurineBoss { .. })
+            && self.units[actor].enemy_state.aventurine_gamble_active
+        {
+            self.resolve_aventurine_gamble(actor);
         }
         if matches!(kit.passive, EnemyPassiveKind::StarcrusherCarapace { .. })
             && self.units[actor].enemy_state.enhanced_state
@@ -13249,6 +13555,38 @@ impl Battle<'_> {
                 }
             }
         }
+        // Argenti final defeat: ForceKill all living statues without triggering deathrattles.
+        if matches!(
+            &self.plan.units[dead_enemy].kit,
+            Kit::OfficialEnemy(kit) if kit.passive == EnemyPassiveKind::ArgentiBoss
+        ) {
+            let statues: Vec<_> = self
+                .enemies()
+                .filter(|&unit| {
+                    unit != dead_enemy
+                        && self.units[unit].hp > 0
+                        && matches!(
+                            &self.plan.units[unit].kit,
+                            Kit::OfficialEnemy(other)
+                                if matches!(
+                                    other.enemy_id.as_str(),
+                                    "3021020" | "3021030" | "3021040"
+                                )
+                        )
+                })
+                .collect();
+            for statue in statues {
+                self.units[statue].enemy_state.deathrattle_triggered = true;
+                self.confirm_defeat(dead_enemy, statue);
+            }
+        }
+        // Aventurine final defeat: dismiss any active dice and clear NoGambling debuffs.
+        if matches!(
+            &self.plan.units[dead_enemy].kit,
+            Kit::OfficialEnemy(kit) if matches!(kit.passive, EnemyPassiveKind::AventurineBoss { .. })
+        ) {
+            self.cleanup_aventurine_gamble_artifacts(dead_enemy);
+        }
         // Hoolay final defeat: ForceKill all living Borisin wolves (MMonster_W2_LycanKing_00_RageListener OnBeforeDying).
         if matches!(
             &self.plan.units[dead_enemy].kit,
@@ -13476,6 +13814,81 @@ impl Battle<'_> {
                             deathrattle_vuln_per_stack_bp,
                             deathrattle_vuln_max_stacks,
                             deathrattle_vuln_turns,
+                        );
+                    }
+                }
+            }
+            EnemyPassiveKind::ArgentiHonoredStatue {
+                deathrattle_dmg_bp,
+                normal_stacks,
+                soulfreed_stacks,
+            } => {
+                self.units[dead_enemy].enemy_state.deathrattle_triggered = true;
+                if self.is_party_unit(killer) && self.units[killer].hp > 0 {
+                    let stacks = if self.units[dead_enemy].enemy_state.enhanced_state {
+                        soulfreed_stacks
+                    } else {
+                        normal_stacks
+                    };
+                    let bonus = u32::from(stacks).saturating_mul(deathrattle_dmg_bp);
+                    let state = &mut self.units[killer].enemy_state;
+                    state.enhanced_damage_bonus_bp =
+                        state.enhanced_damage_bonus_bp.saturating_add(bonus);
+                }
+            }
+            EnemyPassiveKind::ArgentiSpeartipStatue {
+                normal_max_hp_ratio_bp,
+                normal_toughness,
+                soulfreed_max_hp_ratio_bp,
+                soulfreed_toughness,
+            } => {
+                self.units[dead_enemy].enemy_state.deathrattle_triggered = true;
+                let (ratio_bp, toughness) = if self.units[dead_enemy].enemy_state.enhanced_state {
+                    (soulfreed_max_hp_ratio_bp, soulfreed_toughness)
+                } else {
+                    (normal_max_hp_ratio_bp, normal_toughness)
+                };
+                let teammates: Vec<_> = self
+                    .enemies()
+                    .filter(|&unit| unit != dead_enemy && self.is_targetable(unit))
+                    .collect();
+                for mate in teammates {
+                    if self.units[mate].hp == 0 {
+                        continue;
+                    }
+                    self.strike(
+                        dead_enemy,
+                        mate,
+                        DamageKind::Direct,
+                        Hit {
+                            element: Element::Physical,
+                            multiplier_bp: ratio_bp,
+                            toughness,
+                            origin: None,
+                            scale: DamageScale::MaxHp,
+                        },
+                    );
+                }
+            }
+            EnemyPassiveKind::ArgentiShieldStatue => {
+                self.units[dead_enemy].enemy_state.deathrattle_triggered = true;
+                let soulfreed = self.units[dead_enemy].enemy_state.enhanced_state;
+                let recipients: Vec<_> = if soulfreed {
+                    self.party_units()
+                        .filter(|&unit| self.units[unit].hp > 0)
+                        .collect()
+                } else if self.is_party_unit(killer) && self.units[killer].hp > 0 {
+                    vec![killer]
+                } else {
+                    Vec::new()
+                };
+                for recipient in recipients {
+                    if !self.units[recipient].enemy_state.barrier_active {
+                        self.units[recipient].enemy_state.barrier_active = true;
+                        self.emit(
+                            EventKind::StatusApplied(StatusKind::Barrier),
+                            Some(dead_enemy),
+                            Some(recipient),
                         );
                     }
                 }
@@ -16184,6 +16597,50 @@ impl Battle<'_> {
         }
         let is_attack = matches!(kind, DamageKind::Direct | DamageKind::FollowUp)
             || (kind == DamageKind::Elation && assisted_by.is_none());
+        if self.enemies().contains(&target) {
+            if matches!(
+                &self.plan.units[target].kit,
+                Kit::OfficialEnemy(kit) if kit.passive == EnemyPassiveKind::AventurineDice
+            ) {
+                self.emit(
+                    EventKind::Damage {
+                        kind,
+                        amount: 0,
+                        hp_loss: 0,
+                        absorbed: 0,
+                        critical: false,
+                    },
+                    Some(actor),
+                    Some(target),
+                );
+                if is_attack
+                    && self.is_party_unit(actor)
+                    && self.units[target].enemy_state.last_hit_attack_index != self.attack_index
+                {
+                    self.units[target].enemy_state.last_hit_attack_index = self.attack_index;
+                    let credit = self.memosprite_owner(actor).unwrap_or(actor);
+                    if let Some(owner) = self.units[target].enemy_state.summon_owner
+                        && self.units[owner].hp > 0
+                        && self.units[owner].enemy_state.aventurine_gamble_active
+                    {
+                        let roll = (self.rng.below(6) as u8) + 1;
+                        if let Some(entry) = self.units[owner]
+                            .enemy_state
+                            .aventurine_gamble_scores
+                            .iter_mut()
+                            .find(|(ally, _)| *ally == credit)
+                        {
+                            entry.1 = entry.1.saturating_add(roll);
+                        }
+                    }
+                }
+                return false;
+            }
+            if self.units[target].enemy_state.aventurine_gamble_active && self.is_party_unit(actor)
+            {
+                return false;
+            }
+        }
         let mut trigger_wave_berth_advance = false;
         if self.enemies().contains(&target)
             && let Kit::OfficialEnemy(kit) = &self.plan.units[target].kit
@@ -18284,7 +18741,168 @@ impl Battle<'_> {
                     self.set_toughness(target, target, p3_layer_toughness);
                 }
             }
+            EnemyPassiveKind::ArgentiBoss => {
+                let statues: Vec<_> = self
+                    .enemies()
+                    .filter(|&unit| {
+                        unit != target
+                            && self.units[unit].hp > 0
+                            && matches!(
+                                &self.plan.units[unit].kit,
+                                Kit::OfficialEnemy(other)
+                                    if matches!(
+                                        other.enemy_id.as_str(),
+                                        "3021020" | "3021030" | "3021040"
+                                    )
+                            )
+                    })
+                    .collect();
+                for statue in statues {
+                    self.units[statue].enemy_state.deathrattle_triggered = true;
+                    self.confirm_defeat(target, statue);
+                }
+            }
+            EnemyPassiveKind::AventurineBoss { .. } => {
+                self.cleanup_aventurine_gamble_artifacts(target);
+            }
             _ => {}
+        }
+    }
+
+    fn cleanup_aventurine_gamble_artifacts(&mut self, aventurine: usize) {
+        let dice: Vec<_> = self
+            .enemies()
+            .filter(|&unit| {
+                self.units[unit].hp > 0
+                    && self.units[unit].enemy_state.summon_owner == Some(aventurine)
+                    && matches!(
+                        &self.plan.units[unit].kit,
+                        Kit::OfficialEnemy(other) if other.passive == EnemyPassiveKind::AventurineDice
+                    )
+            })
+            .collect();
+        for die in dice {
+            self.units[die].hp = 0;
+            self.units[die].departed = true;
+        }
+        let no_gamblers = std::mem::take(
+            &mut self.units[aventurine]
+                .enemy_state
+                .aventurine_no_gambling_allies,
+        );
+        for ally in no_gamblers {
+            self.remove_debuff(aventurine, ally, DebuffKind::StrongReverberation);
+        }
+        let state = &mut self.units[aventurine].enemy_state;
+        let was_active = state.aventurine_gamble_active;
+        state.aventurine_gamble_active = false;
+        state.aventurine_gamble_phase2 = false;
+        state.action_suspended = false;
+        state.aventurine_boss_score = 0;
+        state.aventurine_gamble_scores.clear();
+        state.aventurine_gamble_losers.clear();
+        if was_active && self.units[aventurine].hp > 0 {
+            self.emit(
+                EventKind::StatusExpired(StatusKind::EnemyEnhanced),
+                Some(aventurine),
+                Some(aventurine),
+            );
+        }
+    }
+
+    fn resolve_aventurine_gamble(&mut self, aventurine: usize) {
+        let spec = match &self.plan.units[aventurine].kit {
+            Kit::OfficialEnemy(kit) => match kit.passive {
+                EnemyPassiveKind::AventurineBoss {
+                    win_dmg_up_bp,
+                    win_turns,
+                    lose_vuln_bp,
+                    lose_turns,
+                    skill06_multiplier_bp,
+                    skill06_sp_milli,
+                    skill06_imprison_chance_bp,
+                    skill06_imprison_delay_bp,
+                } => Some((
+                    win_dmg_up_bp,
+                    win_turns,
+                    lose_vuln_bp,
+                    lose_turns,
+                    skill06_multiplier_bp,
+                    skill06_sp_milli,
+                    skill06_imprison_chance_bp,
+                    skill06_imprison_delay_bp,
+                )),
+                _ => None,
+            },
+            _ => None,
+        };
+        let Some((
+            win_dmg_up_bp,
+            win_turns,
+            lose_vuln_bp,
+            lose_turns,
+            skill06_multiplier_bp,
+            skill06_sp_milli,
+            skill06_imprison_chance_bp,
+            skill06_imprison_delay_bp,
+        )) = spec
+        else {
+            return;
+        };
+        let is_phase2 = self.units[aventurine].enemy_state.aventurine_gamble_phase2;
+        let boss_score = self.units[aventurine].enemy_state.aventurine_boss_score;
+        let scores =
+            std::mem::take(&mut self.units[aventurine].enemy_state.aventurine_gamble_scores);
+        self.cleanup_aventurine_gamble_artifacts(aventurine);
+
+        let mut losers = Vec::new();
+        for (ally, score) in scores {
+            if self.units[ally].hp == 0 {
+                continue;
+            }
+            if score > boss_score {
+                // Win: activate Ultimate (fill Energy to 100%) + 【鸿运当头】 (+50% DMG dealt, 2t).
+                let cap = self.plan.units[ally].kit.max_energy_milli();
+                if cap > 0 {
+                    self.set_energy(aventurine, ally, cap);
+                }
+                let expires = self.units[ally].normal_turns.saturating_add(win_turns);
+                let ally_state = &mut self.units[ally].enemy_state;
+                ally_state.temp_damage_stacks = 1;
+                ally_state.temp_damage_per_stack_bp = win_dmg_up_bp;
+                ally_state.temp_damage_expires_after_turn = expires;
+            } else if score < boss_score {
+                // Lose: 【时运不济】 (+20% DMG taken, 2t) + punishment attack.
+                self.apply_debuff(
+                    aventurine,
+                    ally,
+                    DebuffKind::Vulnerability,
+                    lose_vuln_bp,
+                    lose_turns,
+                );
+                losers.push(ally);
+            }
+        }
+        if is_phase2 {
+            self.units[aventurine].enemy_state.aventurine_gamble_losers = losers;
+        } else {
+            // Phase 1: immediate insert Skill06 败者退席 against the losing ally.
+            for loser in losers {
+                if self.can_enemy_target(loser) && self.units[aventurine].hp > 0 {
+                    self.resolve_official_enemy_single_hit(
+                        aventurine,
+                        loser,
+                        Element::Imaginary,
+                        skill06_multiplier_bp,
+                        skill06_sp_milli,
+                        Some(EnemyOnHit::Imprisonment {
+                            base_chance_bp: skill06_imprison_chance_bp,
+                            delay_bp: skill06_imprison_delay_bp,
+                            slow_bp: 1_000,
+                        }),
+                    );
+                }
+            }
         }
     }
 
@@ -19101,6 +19719,13 @@ impl Battle<'_> {
             state.deadlock_win_bonus_bp = 0;
             state.deadlock_win_expires_after_turn = 0;
         }
+        if state.enemy_state.temp_damage_stacks > 0
+            && state.enemy_state.temp_damage_expires_after_turn <= state.normal_turns
+        {
+            state.enemy_state.temp_damage_stacks = 0;
+            state.enemy_state.temp_damage_per_stack_bp = 0;
+            state.enemy_state.temp_damage_expires_after_turn = 0;
+        }
         if state
             .attack_bonus
             .is_some_and(|(_, expires)| expires <= state.normal_turns)
@@ -19122,6 +19747,21 @@ impl Battle<'_> {
         }
         self.notify_ordinary_turn_finished(actor);
         self.notify_battle_turn_finished(actor, false);
+        if self.is_party_unit(actor) {
+            let aventurine = self.enemies().find(|&unit| {
+                self.units[unit].hp > 0
+                    && self.units[unit].enemy_state.aventurine_gamble_active
+                    && !self.units[unit].enemy_state.aventurine_gamble_phase2
+                    && self.units[unit]
+                        .enemy_state
+                        .aventurine_gamble_scores
+                        .iter()
+                        .any(|&(ally, _)| ally == actor)
+            });
+            if let Some(boss) = aventurine {
+                self.resolve_aventurine_gamble(boss);
+            }
+        }
     }
 
     pub(super) fn gain_energy(&mut self, actor: usize, target: usize, amount_milli: u32) {
