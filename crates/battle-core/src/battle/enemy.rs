@@ -211,6 +211,21 @@ pub(super) struct EnemyRuntimeState {
     pub death_tomb_attack_index_hit: u32,
     pub sam_molten_energy: u8,
     pub sam_exit_vuln_bp: u32,
+    pub aquila_temperature: u32,
+    pub aquila_helium_flash: u8,
+    pub aquila_thunder_dark: u8,
+    pub aquila_thunder_light: u8,
+    pub aquila_ionized: bool,
+    pub aquila_black_tide_sync: u32,
+    pub aquila_part_disabled: bool,
+    pub aquila_last_hit_attack_index: u32,
+    pub flame_reaver_skill_flag: u8,
+    pub flame_reaver_dr_stacks: u8,
+    pub flame_reaver_calamity_stacks: u8,
+    pub flame_reaver_agony_pool: u32,
+    pub flame_reaver_vessel_skill: u8,
+    pub flame_reaver_vessel_hp_cost: u32,
+    pub flame_reaver_co_sacrifice: bool,
 }
 
 impl EnemyRuntimeState {
@@ -785,6 +800,30 @@ pub(super) enum EnemyPassiveKind {
         burning_sp_bonus_fire_bp: u32,
         burning_sp_hp_cost_atk_bp: u32,
         heal_reduction_bp: u32,
+    },
+    AquilaBoss {
+        part_break_toughness: u16,
+        temp_dmg_bonus_per_deg_bp: u32,
+        temp_dot_atk_bp: u32,
+        thunder_self_dmg_bp: u32,
+        thunder_kill_shift: u8,
+    },
+    AquilaPart {
+        is_right: bool,
+    },
+    AquilaSunThunderCrow {
+        temp_shift: u32,
+        thunder_shift: u8,
+    },
+    FlameReaverBoss {
+        max_calamity: u8,
+        dr_per_stack_bp: u32,
+        initial_dr_stacks: u8,
+        hp_cost_bp: u32,
+    },
+    FlameReaverVessel {
+        p1_death_dmg_bp: u32,
+        p2_death_dmg_bp: u32,
     },
 }
 
@@ -1981,6 +2020,98 @@ pub(super) enum EnemySkillAction {
         burn_turns: u32,
         burn_chance_bp: u32,
     },
+    AquilaP1SweepAttack {
+        base_bp: u32,
+        temp_scale_bp: u32,
+        temp_add: u32,
+        sp_hit_milli: u32,
+    },
+    AquilaP1AoeAttack {
+        base_bp: u32,
+        temp_scale_bp: u32,
+        temp_add: u32,
+        delay_bp: u16,
+        repair_both: bool,
+        sp_hit_milli: u32,
+    },
+    AquilaP1ChargeHelium {
+        initial_helium: u8,
+    },
+    AquilaP1UnleashHelium {
+        base_bp: u32,
+        sp_hit_milli: u32,
+    },
+    AquilaP2SweepAttack {
+        base_bp: u32,
+        thunder_add: u8,
+        sp_hit_milli: u32,
+    },
+    AquilaP2AoeAttack {
+        base_bp: u32,
+        thunder_add: u8,
+        repair_both: bool,
+        sp_hit_milli: u32,
+    },
+    AquilaP2ChargeIonized {
+        thunder_add: u8,
+    },
+    AquilaP2UnleashThunder {
+        base_bp: u32,
+        max_consume: u8,
+        sp_hit_milli: u32,
+    },
+    AquilaP3SingleCorrupt {
+        base_bp: u32,
+        corruption: u32,
+        sp_hit_milli: u32,
+    },
+    AquilaP3SharedAoe {
+        base_bp: u32,
+        sp_hit_milli: u32,
+    },
+    AquilaP3ChargeDarkTide,
+    AquilaP3UnleashDarkTide {
+        base_bp: u32,
+        corruption: u32,
+        sp_hit_milli: u32,
+    },
+    AquilaPartIdle,
+    AquilaCrowAction {
+        single_bp: u32,
+        sp_hit_milli: u32,
+        temp_add: u32,
+        thunder_add: u8,
+    },
+    FlameReaverSummonBlast {
+        main_bp: u32,
+        adj_bp: u32,
+        hp_cost_bp: u32,
+        sp_hit_milli: u32,
+    },
+    FlameReaverSummonAoe {
+        multiplier_bp: u32,
+        hp_cost_bp: u32,
+        sp_hit_milli: u32,
+    },
+    FlameReaverPrepareCoSacrifice,
+    FlameReaverCoSacrificeAbsorb {
+        sp_hit_milli: u32,
+    },
+    FlameReaverP1Finisher {
+        final_bp: u32,
+        per_stack_bp: u32,
+        sp_hit_milli: u32,
+    },
+    FlameReaverP2Charge {
+        calamity_gain: u8,
+        hp_cost_bp: u32,
+    },
+    FlameReaverP2Finisher {
+        base_bp: u32,
+        per_stack_bp: u32,
+        sp_hit_milli: u32,
+    },
+    FlameReaverVesselIdle,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -2070,6 +2201,11 @@ pub(super) enum EliteAiKind {
     DeathMemeBoss,
     DeathTomb,
     SamBoss,
+    AquilaBoss,
+    AquilaPart,
+    AquilaCrow,
+    FlameReaverBoss,
+    FlameReaverVessel,
 }
 
 #[derive(Clone, Debug)]
@@ -2117,7 +2253,8 @@ pub(super) struct OfficialEnemyKit {
 impl OfficialEnemyKit {
     pub fn max_boss_phases(&self) -> u8 {
         match self.selector {
-            EnemyActionSelector::Elite(EliteAiKind::SundayBoss) => 3,
+            EnemyActionSelector::Elite(EliteAiKind::SundayBoss)
+            | EnemyActionSelector::Elite(EliteAiKind::AquilaBoss) => 3,
             EnemyActionSelector::Elite(EliteAiKind::SamSwarmBoss) => 1,
             _ if self.enemy_id == "3024020" => 1,
             _ if self.rank_tier >= 3 => 2,
@@ -2179,6 +2316,15 @@ impl OfficialEnemyKit {
                     ..
                 } => (true, damage_bonus_bp, damage_reduction_bp),
                 EnemyPassiveKind::WarArmor { dr_bp, .. } => (false, 0, dr_bp),
+                EnemyPassiveKind::FlameReaverBoss {
+                    dr_per_stack_bp,
+                    initial_dr_stacks,
+                    ..
+                } => (
+                    false,
+                    0,
+                    dr_per_stack_bp.saturating_mul(u32::from(initial_dr_stacks)),
+                ),
                 _ => (false, 0, 0),
             };
         let (war_armor_layers, war_armor_base_max) = match self.passive {
@@ -2263,7 +2409,12 @@ impl OfficialEnemyKit {
             limao_killer: None,
             stealth: false,
             stealth_break_vuln_pending_clear: false,
-            action_suspended: matches!(self.passive, EnemyPassiveKind::AventurineDice),
+            action_suspended: matches!(
+                self.passive,
+                EnemyPassiveKind::AventurineDice
+                    | EnemyPassiveKind::AquilaPart { .. }
+                    | EnemyPassiveKind::FlameReaverVessel { .. }
+            ),
             command_mark_cd: 0,
             war_armor_layers,
             war_armor_base_max,
@@ -2289,7 +2440,12 @@ impl OfficialEnemyKit {
             dynamic_weaknesses: [false; Element::COUNT],
             dynamic_res_delta_bp: [0; Element::COUNT],
             min_toughness_one: initial_min_toughness_one,
-            control_immune: false,
+            control_immune: matches!(
+                self.passive,
+                EnemyPassiveKind::AquilaBoss { .. }
+                    | EnemyPassiveKind::AquilaPart { .. }
+                    | EnemyPassiveKind::FlameReaverVessel { .. }
+            ),
             peacock_colorful: false,
             peacock_pigments: Vec::new(),
             peacock_hit_by_elation: false,
@@ -2358,6 +2514,26 @@ impl OfficialEnemyKit {
             death_tomb_attack_index_hit: 0,
             sam_molten_energy: 0,
             sam_exit_vuln_bp: 0,
+            aquila_temperature: 0,
+            aquila_helium_flash: 0,
+            aquila_thunder_dark: 0,
+            aquila_thunder_light: 0,
+            aquila_ionized: false,
+            aquila_black_tide_sync: 0,
+            aquila_part_disabled: false,
+            aquila_last_hit_attack_index: 0,
+            flame_reaver_skill_flag: 1,
+            flame_reaver_dr_stacks: match self.passive {
+                EnemyPassiveKind::FlameReaverBoss {
+                    initial_dr_stacks, ..
+                } => initial_dr_stacks,
+                _ => 0,
+            },
+            flame_reaver_calamity_stacks: 0,
+            flame_reaver_agony_pool: 0,
+            flame_reaver_vessel_skill: 0,
+            flame_reaver_vessel_hp_cost: 0,
+            flame_reaver_co_sacrifice: false,
         }
     }
 
@@ -4953,6 +5129,191 @@ fn select_elite_skill(
                 }
             }
         }
+        // 4015011 至高，至阳，天空的化身 (Aquila): 3-phase BigBoss, Monster_W4_DawnsEye_00_AI.
+        // Skills:
+        //   P1: [0]=Skill01P1 击三千里之火, [1]=Skill02P1 抟九万里之炎, [2]=Skill03P1 止长昼月之息,
+        //       [3]=Skill04P1 烜，若垂天之云, [4]=Skill05P1 怒，焚晨昏日星
+        //   P2: [5]=Skill01P2 鸣三千里之雷, [6]=Skill02P2 策九万里之电, [7]=Skill03P2 落机缘月之光,
+        //       [8]=Skill04P2 霆，如山摇海倾, [9]=Skill05P2 愤，破昼夜长空
+        //   P3: [10]=Skill01P3 自灰烬彼岸, [11]=Skill02P3 落灭死残星, [12]=Skill03P3 张怖寂魔眼,
+        //       [13]=Skill04P3 烬灰死寂•诸神屠灭
+        EliteAiKind::AquilaBoss => {
+            if state.boss_phase <= 1 {
+                match state.ai_flag {
+                    1 => {
+                        state.ai_flag = 2;
+                        Some(0) // Skill01P1
+                    }
+                    2 => {
+                        state.ai_flag = if ctx.has_more_actions { 7 } else { 3 };
+                        Some(1) // Skill02P1
+                    }
+                    7 => {
+                        state.ai_flag = 3;
+                        Some(0) // Skill01P1
+                    }
+                    3 => {
+                        state.ai_flag = 4;
+                        Some(2) // Skill03P1
+                    }
+                    4 => {
+                        if ctx.has_more_actions {
+                            state.ai_flag = 8;
+                            Some(2) // Skill03P1
+                        } else {
+                            state.ai_flag = 5;
+                            Some(3) // Skill04P1
+                        }
+                    }
+                    8 => {
+                        state.ai_flag = 5;
+                        Some(3) // Skill04P1
+                    }
+                    _ => {
+                        state.ai_flag = 1;
+                        Some(4) // Skill05P1
+                    }
+                }
+            } else if state.boss_phase == 2 {
+                match state.ai_flag {
+                    1 => {
+                        state.ai_flag = 2;
+                        Some(5) // Skill01P2
+                    }
+                    2 => {
+                        state.ai_flag = if ctx.has_more_actions { 7 } else { 3 };
+                        Some(6) // Skill02P2
+                    }
+                    7 => {
+                        state.ai_flag = 3;
+                        Some(5) // Skill01P2
+                    }
+                    3 => {
+                        state.ai_flag = 4;
+                        Some(7) // Skill03P2
+                    }
+                    4 => {
+                        if ctx.has_more_actions {
+                            state.ai_flag = 8;
+                            Some(7) // Skill03P2
+                        } else {
+                            state.ai_flag = 5;
+                            Some(8) // Skill04P2
+                        }
+                    }
+                    8 => {
+                        state.ai_flag = 5;
+                        Some(8) // Skill04P2
+                    }
+                    _ => {
+                        state.ai_flag = 1;
+                        Some(9) // Skill05P2
+                    }
+                }
+            } else {
+                match state.ai_flag {
+                    1 => {
+                        if ctx.has_more_actions {
+                            state.ai_flag = 2;
+                            Some(11) // Skill02P3
+                        } else {
+                            state.ai_flag = 1;
+                            Some(10) // Skill01P3
+                        }
+                    }
+                    2 => {
+                        state.ai_flag = 3;
+                        Some(10) // Skill01P3
+                    }
+                    3 => {
+                        state.ai_flag = 4;
+                        Some(11) // Skill02P3
+                    }
+                    4 => {
+                        state.ai_flag = 5;
+                        Some(12) // Skill03P3
+                    }
+                    _ => {
+                        state.ai_flag = 1;
+                        Some(13) // Skill04P3
+                    }
+                }
+            }
+        }
+        EliteAiKind::AquilaPart => Some(0),
+        EliteAiKind::AquilaCrow => Some(0),
+        // 4034010 至黑之剑，盗火行者 (Flame Reaver): 2-phase LittleBoss, Monster_W4_FireProwler_00_AI.
+        // Skills: [0]=Skill01 亡死的黑云, [1]=Skill02 将尽的命数, [2]=Skill03 相混的道途,
+        //         [3]=Skill06 幽冥的悼念, [4]=Skill05 却是必要的苦难, [5]=Skill04 沉默的悲叹,
+        //         [6]=Skill07 莫因舍弃而哭泣.
+        EliteAiKind::FlameReaverBoss => {
+            let pick_alt = |st: &mut EnemyRuntimeState| -> usize {
+                if st.flame_reaver_skill_flag == 1 {
+                    st.flame_reaver_skill_flag = 2;
+                    0 // Skill01 亡死的黑云
+                } else {
+                    st.flame_reaver_skill_flag = 1;
+                    1 // Skill02 将尽的命数
+                }
+            };
+            if state.boss_phase <= 1 {
+                match state.ai_flag {
+                    1 => {
+                        state.ai_flag = 2;
+                        Some(pick_alt(state))
+                    }
+                    2 => {
+                        state.ai_flag = 3;
+                        Some(pick_alt(state))
+                    }
+                    3 => {
+                        if ctx.living_own_summons > 0 {
+                            state.ai_flag = 4;
+                            Some(2) // Skill03 相混的道途
+                        } else {
+                            state.ai_flag = 2;
+                            Some(pick_alt(state))
+                        }
+                    }
+                    4 => {
+                        state.ai_flag = 5;
+                        Some(3) // Skill06 幽冥的悼念
+                    }
+                    5 => {
+                        state.ai_flag = 6;
+                        Some(3) // Skill06 幽冥的悼念
+                    }
+                    _ => {
+                        state.ai_flag = 1;
+                        Some(4) // Skill05 却是必要的苦难
+                    }
+                }
+            } else {
+                match state.ai_flag {
+                    1 => {
+                        state.ai_flag = 2;
+                        Some(pick_alt(state))
+                    }
+                    2 => {
+                        state.ai_flag = 3;
+                        Some(2) // Skill03 相混的道途
+                    }
+                    3 => {
+                        state.ai_flag = 4;
+                        Some(3) // Skill06 幽冥的悼念
+                    }
+                    4 => {
+                        state.ai_flag = 5;
+                        Some(5) // Skill04 沉默的悲叹
+                    }
+                    _ => {
+                        state.ai_flag = 1;
+                        Some(6) // Skill07 莫因舍弃而哭泣
+                    }
+                }
+            }
+        }
+        EliteAiKind::FlameReaverVessel => Some(0),
     }
 }
 
@@ -5067,7 +5428,7 @@ fn catalog() -> Result<&'static EnemyCatalog, BattleError> {
 /// Xianzhou regular units + Batch 10 of 5 Jarilo-VI / Xianzhou Elites & IPC Performance Point team)
 /// whose AI state machines, skill multipliers, hit splits, passive hooks, and secondary effects
 /// have been verified against `ConfigAI`, `ConfigCharacter`, and `ConfigAbility`.
-const VERIFIED_OFFICIAL_ENEMIES: [&str; 127] = [
+const VERIFIED_OFFICIAL_ENEMIES: [&str; 129] = [
     "8001010", // 炎华造物
     "8001020", // 霜晶造物
     "1002040", // 银鬃近卫
@@ -5208,6 +5569,9 @@ const VERIFIED_OFFICIAL_ENEMIES: [&str; 127] = [
     // Batch 22: Penacony Dual Bosses (Something Unto Death & Sam)
     "3014020", // 忆域迷因「何物朝向死亡」
     "3024020", // 「星核猎手」萨姆
+    // Batch 26: Amphoreus Dual Bosses (Aquila & Flame Reaver)
+    "4015011", // 至高，至阳，天空的化身
+    "4034010", // 至黑之剑，盗火行者
 ];
 
 pub fn supports_official_enemy(enemy_id: &str) -> bool {
@@ -6331,6 +6695,167 @@ pub(super) fn build_official_enemy_summon(
                 id: "301203002".into(),
                 action: EnemySkillAction::DeathTombIdle,
             }],
+        };
+        let stats = Stats {
+            level: enemy.level,
+            hp,
+            base_hp: hp,
+            attack,
+            base_attack: attack,
+            defense,
+            base_defense: defense,
+            base_aggro: 100,
+            base_speed_micros: speed_micros,
+            flat_speed_micros: 0,
+            resist_bp,
+            crit_rate_bp: 0,
+            crit_damage_bp: 0,
+            element_damage_bp: [0; Element::COUNT],
+            break_effect_bp: 0,
+            effect_hit_rate_bp: ehr_bp,
+            effect_resistance_bp: eres_bp,
+            energy_regeneration_bp: 0,
+        };
+        return Ok((kit, stats));
+    }
+    if matches!(
+        enemy.enemy_id.as_str(),
+        "4012090" | "4012091" | "4012080" | "4032020"
+    ) {
+        // Batch 26 synthetic summons verified against 4.7.0 MonsterTemplateConfig / MonsterConfig / MonsterSkillConfig:
+        // - 4012090 百眼之梢 (Right Part): HPBase=1116, ATK=18, DEF=210, SPD=144, Stance=300 (100), Weak=[Physical, Ice, Quantum]
+        // - 4012091 百眼之末 (Left Part):  HPBase=1116, ATK=18, DEF=210, SPD=144, Stance=300 (100), Weak=[Physical, Ice, Quantum]
+        // - 4012080 阳雷之鸦 (Crow):       HPBase=697.5, ATK=18, DEF=210, SPD=120, Stance=180 (60), Weak=[Physical, Wind, Quantum]
+        // - 4032020 残破容器 (Vessel):     HPBase=465, ATK=18, DEF=210, SPD=100, Stance=180 (60), Weak=[Ice, Thunder, Quantum]
+        let catalog = catalog()?;
+        let curves = catalog.level_curves.get(&1).ok_or_else(|| {
+            BattleError::UnsupportedData(format!(
+                "enemy {} missing hardLevelGroup 1",
+                enemy.enemy_id
+            ))
+        })?;
+        let curve = curves
+            .get(usize::from(enemy.level - 1))
+            .filter(|row| row.level == enemy.level)
+            .ok_or_else(|| {
+                BattleError::InvalidInput(format!(
+                    "enemy {} missing level curve {}",
+                    enemy.enemy_id, enemy.level
+                ))
+            })?;
+        let (hp_base, spd_base, stance_base, weaknesses, passive, selector, skills) =
+            match enemy.enemy_id.as_str() {
+                "4012090" | "4012091" => {
+                    let mut w = [false; Element::COUNT];
+                    w[Element::Physical.index()] = true;
+                    w[Element::Ice.index()] = true;
+                    w[Element::Quantum.index()] = true;
+                    (
+                        1116.0_f64,
+                        144.0_f64,
+                        300.0_f64,
+                        w,
+                        EnemyPassiveKind::AquilaPart {
+                            is_right: enemy.enemy_id == "4012090",
+                        },
+                        EnemyActionSelector::Elite(EliteAiKind::AquilaPart),
+                        vec![EnemySkillPlan {
+                            id: format!("{}01", enemy.enemy_id),
+                            action: EnemySkillAction::AquilaPartIdle,
+                        }],
+                    )
+                }
+                "4012080" => {
+                    let mut w = [false; Element::COUNT];
+                    w[Element::Physical.index()] = true;
+                    w[Element::Wind.index()] = true;
+                    w[Element::Quantum.index()] = true;
+                    (
+                        697.5_f64,
+                        120.0_f64,
+                        180.0_f64,
+                        w,
+                        EnemyPassiveKind::AquilaSunThunderCrow {
+                            temp_shift: 10,    // 401208002 param[0]=10
+                            thunder_shift: 10, // 401208003
+                        },
+                        EnemyActionSelector::Elite(EliteAiKind::AquilaCrow),
+                        vec![EnemySkillPlan {
+                            id: "401208001".into(),
+                            action: EnemySkillAction::AquilaCrowAction {
+                                single_bp: 25_000,    // 401208001 param[0]=2.5
+                                sp_hit_milli: 10_000, // spHitBase=10
+                                temp_add: 10,         // 401208002 param[0]=10
+                                thunder_add: 10,      // 401208003
+                            },
+                        }],
+                    )
+                }
+                _ => {
+                    // 4032020 残破容器
+                    let mut w = [false; Element::COUNT];
+                    w[Element::Ice.index()] = true;
+                    w[Element::Thunder.index()] = true;
+                    w[Element::Quantum.index()] = true;
+                    (
+                        465.0_f64,
+                        100.0_f64,
+                        180.0_f64,
+                        w,
+                        EnemyPassiveKind::FlameReaverVessel {
+                            p1_death_dmg_bp: 600, // 403202003 param[1]=0.06
+                            p2_death_dmg_bp: 200, // 403202004 param[1]=0.02
+                        },
+                        EnemyActionSelector::Elite(EliteAiKind::FlameReaverVessel),
+                        vec![EnemySkillPlan {
+                            id: "403202001".into(),
+                            action: EnemySkillAction::FlameReaverVesselIdle,
+                        }],
+                    )
+                }
+            };
+        let hp = scaled_u32(hp_base * curve.hp_ratio, "hp", &enemy.enemy_id)?;
+        let attack = scaled_u32(18.0 * curve.attack_ratio, "attack", &enemy.enemy_id)?;
+        let defense = scaled_u32(210.0 * curve.defense_ratio, "defense", &enemy.enemy_id)?;
+        let speed_micros = u64::from(scaled_u32(
+            spd_base * curve.speed_ratio * 1_000_000.0,
+            "speed",
+            &enemy.enemy_id,
+        )?);
+        let toughness = u16::try_from(scaled_u32(
+            stance_base * curve.stance_ratio / 3.0,
+            "toughness",
+            &enemy.enemy_id,
+        )?)
+        .map_err(|_| {
+            BattleError::InvalidInput(format!("enemy {} toughness overflow", enemy.enemy_id))
+        })?;
+        let ehr_bp = ratio_to_bp(curve.status_probability, "ehr", &enemy.enemy_id)?;
+        let eres_bp = ratio_to_bp(0.1 + curve.status_resistance, "eres", &enemy.enemy_id)?;
+        let mut resist_bp = [2_000_i16; Element::COUNT];
+        for (idx, is_weak) in weaknesses.iter().enumerate() {
+            if *is_weak {
+                resist_bp[idx] = 0;
+            }
+        }
+        let kit = OfficialEnemyKit {
+            enemy_id: enemy.enemy_id.clone(),
+            rank_tier: 1,
+            max_toughness: toughness,
+            weakness: weaknesses,
+            initial_delay_ratio_bp: 10_000,
+            actions_per_turn: 1,
+            starts_dormant: true,
+            prefers_team_target_lock: false,
+            summon_specs: Vec::new(),
+            passive,
+            debuff_resist_bp: if enemy.enemy_id == "4032020" {
+                vec![("STAT_CTRL".into(), 10_000)]
+            } else {
+                Vec::new()
+            },
+            selector,
+            skills,
         };
         let stats = Stats {
             level: enemy.level,
@@ -12612,6 +13137,276 @@ fn build_verified_elite_kit(raw: &RawEnemy) -> Result<Option<EliteKitSpec>, Batt
                     burning_sp_bonus_fire_bp: param_bp(sp, 2)?,
                     burning_sp_hp_cost_atk_bp: param_bp(sp, 3)?,
                     heal_reduction_bp: param_bp(sp, 4)?,
+                },
+                skills,
+            }))
+        }
+        // 4015011 至高，至阳，天空的化身 (Aquila, Monster_W4_DawnsEye_03): 3-phase BigBoss, 2 actions/turn.
+        // Verified against MonsterTemplateConfig/MonsterConfig/MonsterSkillConfig/Monster_W4_DawnsEye_00_AI:
+        // - Phase 1 (晴天): 温度 +1/turn, +1% ally DMG/deg, non-lethal 太阳风暴 Fire DoT, 氦闪 charge + 阳雷之鸦 (4012080)
+        // - Phase 2 (雷云天): 雷云 stacks, 电离 charge + contesting stacks (all contested => Weakness Break + self Lightning DMG)
+        // - Phase 3 (绝灭者): 黑潮同步率, 腐化 (heal cap reduction), 黑蚀 (lethal protection until all allies afflicted)
+        // - Shared HP parts: 4012090 百眼之梢 & 4012091 百眼之末 (lethal hit => 40 toughness dmg to Aquila & part disabled until repaired)
+        "4015011" => {
+            let s1p1 = find_skill("401501101")?;
+            let s2p1 = find_skill("401501102")?;
+            let s3p1 = find_skill("401501103")?;
+            let s4p1 = find_skill("401501104")?;
+            let s5p1 = find_skill("401501105")?;
+            let s1p2 = find_skill("401501106")?;
+            let s2p2 = find_skill("401501107")?;
+            let s3p2 = find_skill("401501108")?;
+            let s4p2 = find_skill("401501109")?;
+            let s5p2 = find_skill("401501110")?;
+            let sp01 = find_skill("401501111")?;
+            let sp02 = find_skill("401501112")?;
+            let sp04 = find_skill("401501114")?;
+            let s1p3 = find_skill("401501116")?;
+            let s2p3 = find_skill("401501117")?;
+            let s3p3 = find_skill("401501118")?;
+            let s4p3 = find_skill("401501119")?;
+            let part_break_toughness = u16::try_from(scaled_u32(
+                sp01.params.get(5).copied().unwrap_or(120.0) / 3.0,
+                "part_break_toughness",
+                "4015011",
+            )?)
+            .unwrap_or(40);
+            let skills = vec![
+                // [0] Skill01P1 击三千里之火
+                EnemySkillPlan {
+                    id: s1p1.id.clone(),
+                    action: EnemySkillAction::AquilaP1SweepAttack {
+                        base_bp: param_bp(s1p1, 0)?,
+                        temp_scale_bp: param_bp(s1p1, 1)?,
+                        temp_add: param_turns(s1p1, 2)?,
+                        sp_hit_milli: sp_milli(s1p1)?,
+                    },
+                },
+                // [1] Skill02P1 抟九万里之炎
+                EnemySkillPlan {
+                    id: s2p1.id.clone(),
+                    action: EnemySkillAction::AquilaP1AoeAttack {
+                        base_bp: param_bp(s2p1, 0)?,
+                        temp_scale_bp: param_bp(s2p1, 1)?,
+                        temp_add: param_turns(s2p1, 2)?,
+                        delay_bp: 0,
+                        repair_both: false,
+                        sp_hit_milli: sp_milli(s2p1)?,
+                    },
+                },
+                // [2] Skill03P1 止长昼月之息
+                EnemySkillPlan {
+                    id: s3p1.id.clone(),
+                    action: EnemySkillAction::AquilaP1AoeAttack {
+                        base_bp: param_bp(s3p1, 0)?,
+                        temp_scale_bp: param_bp(s3p1, 1)?,
+                        temp_add: param_turns(s3p1, 3)?,
+                        delay_bp: u16::try_from(param_bp(s3p1, 2)?).unwrap_or(500),
+                        repair_both: true,
+                        sp_hit_milli: sp_milli(s3p1)?,
+                    },
+                },
+                // [3] Skill04P1 烜，若垂天之云
+                EnemySkillPlan {
+                    id: s4p1.id.clone(),
+                    action: EnemySkillAction::AquilaP1ChargeHelium {
+                        initial_helium: u8::try_from(param_turns(s4p1, 0)?).unwrap_or(40),
+                    },
+                },
+                // [4] Skill05P1 怒，焚晨昏日星
+                EnemySkillPlan {
+                    id: s5p1.id.clone(),
+                    action: EnemySkillAction::AquilaP1UnleashHelium {
+                        base_bp: param_bp(s5p1, 0)?,
+                        sp_hit_milli: sp_milli(s5p1)?,
+                    },
+                },
+                // [5] Skill01P2 鸣三千里之雷
+                EnemySkillPlan {
+                    id: s1p2.id.clone(),
+                    action: EnemySkillAction::AquilaP2SweepAttack {
+                        base_bp: param_bp(s1p2, 0)?,
+                        thunder_add: u8::try_from(param_turns(s1p2, 1)?).unwrap_or(5),
+                        sp_hit_milli: sp_milli(s1p2)?,
+                    },
+                },
+                // [6] Skill02P2 策九万里之电
+                EnemySkillPlan {
+                    id: s2p2.id.clone(),
+                    action: EnemySkillAction::AquilaP2AoeAttack {
+                        base_bp: param_bp(s2p2, 0)?,
+                        thunder_add: u8::try_from(param_turns(s2p2, 1)?).unwrap_or(5),
+                        repair_both: false,
+                        sp_hit_milli: sp_milli(s2p2)?,
+                    },
+                },
+                // [7] Skill03P2 落机缘月之光
+                EnemySkillPlan {
+                    id: s3p2.id.clone(),
+                    action: EnemySkillAction::AquilaP2AoeAttack {
+                        base_bp: param_bp(s3p2, 0)?,
+                        thunder_add: u8::try_from(param_turns(s3p2, 1)?).unwrap_or(5),
+                        repair_both: true,
+                        sp_hit_milli: sp_milli(s3p2)?,
+                    },
+                },
+                // [8] Skill04P2 霆，如山摇海倾
+                EnemySkillPlan {
+                    id: s4p2.id.clone(),
+                    action: EnemySkillAction::AquilaP2ChargeIonized {
+                        thunder_add: u8::try_from(param_turns(s4p2, 0)?).unwrap_or(20),
+                    },
+                },
+                // [9] Skill05P2 愤，破昼夜长空
+                EnemySkillPlan {
+                    id: s5p2.id.clone(),
+                    action: EnemySkillAction::AquilaP2UnleashThunder {
+                        base_bp: param_bp(s5p2, 0)?,
+                        max_consume: u8::try_from(param_turns(s5p2, 1)?).unwrap_or(20),
+                        sp_hit_milli: sp_milli(s5p2)?,
+                    },
+                },
+                // [10] Skill01P3 自灰烬彼岸
+                EnemySkillPlan {
+                    id: s1p3.id.clone(),
+                    action: EnemySkillAction::AquilaP3SingleCorrupt {
+                        base_bp: param_bp(s1p3, 0)?,
+                        corruption: param_turns(s1p3, 2)?,
+                        sp_hit_milli: sp_milli(s1p3)?,
+                    },
+                },
+                // [11] Skill02P3 落灭死残星
+                EnemySkillPlan {
+                    id: s2p3.id.clone(),
+                    action: EnemySkillAction::AquilaP3SharedAoe {
+                        base_bp: param_bp(s2p3, 0)?,
+                        sp_hit_milli: sp_milli(s2p3)?,
+                    },
+                },
+                // [12] Skill03P3 张怖寂魔眼
+                EnemySkillPlan {
+                    id: s3p3.id.clone(),
+                    action: EnemySkillAction::AquilaP3ChargeDarkTide,
+                },
+                // [13] Skill04P3 烬灰死寂•诸神屠灭
+                EnemySkillPlan {
+                    id: s4p3.id.clone(),
+                    action: EnemySkillAction::AquilaP3UnleashDarkTide {
+                        base_bp: param_bp(s4p3, 0)?,
+                        corruption: param_turns(s1p3, 1)?,
+                        sp_hit_milli: sp_milli(s4p3)?,
+                    },
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::AquilaBoss),
+                actions_per_turn: 2,
+                summon_specs: vec![
+                    "4012090".into(),
+                    "4012091".into(),
+                    "4012080".into(),
+                    "4012080".into(),
+                ],
+                passive: EnemyPassiveKind::AquilaBoss {
+                    part_break_toughness,
+                    temp_dmg_bonus_per_deg_bp: param_bp(sp04, 2)?,
+                    temp_dot_atk_bp: param_bp(sp04, 0)?,
+                    thunder_self_dmg_bp: param_bp(sp02, 1)?,
+                    thunder_kill_shift: u8::try_from(param_turns(sp02, 4)?).unwrap_or(5),
+                },
+                skills,
+            }))
+        }
+        // 4034010 至黑之剑，盗火行者 (Flame Reaver, Monster_W4_FireProwler_00): 2-phase LittleBoss, 2 actions/turn.
+        // Verified against MonsterTemplateConfig/MonsterConfig/MonsterSkillConfig/Monster_W4_FireProwler_00_AI:
+        // - Summons 4032020 残破容器 by sacrificing own HP into 苦痛缠绕 pool
+        // - 永别的决绝: 4 stacks of 10% DR, loses 1 stack per defeated vessel
+        // - 分离的哀痛 / 迷失的共祭: vessel death cancels its heal pool, deals Physical backlash to boss (6% P1 / 2% P2),
+        //   and in P2 consumes 1 灾难之力 + 5% HP to re-summon vessel; 幽冥的悼念 co-attacks & absorbs vessels for heal + 灾难之力
+        "4034010" => {
+            let s1 = find_skill("403401001")?;
+            let s2 = find_skill("403401002")?;
+            let s3 = find_skill("403401003")?;
+            let s6 = find_skill("403401004")?;
+            let s4 = find_skill("403401005")?;
+            let s5 = find_skill("403401006")?;
+            let s7 = find_skill("403401007")?;
+            let sp1 = find_skill("403401008")?;
+            let hp_cost_bp = param_bp(s1, 2)?; // 0.05 = 500 bp
+            let max_calamity = u8::try_from(param_turns(sp1, 1)?).unwrap_or(16);
+            let skills = vec![
+                // [0] Skill01 亡死的黑云
+                EnemySkillPlan {
+                    id: s1.id.clone(),
+                    action: EnemySkillAction::FlameReaverSummonBlast {
+                        main_bp: param_bp(s1, 0)?,
+                        adj_bp: param_bp(s1, 1)?,
+                        hp_cost_bp,
+                        sp_hit_milli: sp_milli(s1)?,
+                    },
+                },
+                // [1] Skill02 将尽的命数
+                EnemySkillPlan {
+                    id: s2.id.clone(),
+                    action: EnemySkillAction::FlameReaverSummonAoe {
+                        multiplier_bp: param_bp(s2, 0)?,
+                        hp_cost_bp,
+                        sp_hit_milli: sp_milli(s2)?,
+                    },
+                },
+                // [2] Skill03 相混的道途
+                EnemySkillPlan {
+                    id: s3.id.clone(),
+                    action: EnemySkillAction::FlameReaverPrepareCoSacrifice,
+                },
+                // [3] Skill06 幽冥的悼念
+                EnemySkillPlan {
+                    id: s6.id.clone(),
+                    action: EnemySkillAction::FlameReaverCoSacrificeAbsorb {
+                        sp_hit_milli: sp_milli(s6)?,
+                    },
+                },
+                // [4] Skill05 却是必要的苦难
+                EnemySkillPlan {
+                    id: s5.id.clone(),
+                    action: EnemySkillAction::FlameReaverP1Finisher {
+                        final_bp: param_bp(s5, 0)?,
+                        per_stack_bp: param_bp(s5, 1)?,
+                        sp_hit_milli: sp_milli(s5)?,
+                    },
+                },
+                // [5] Skill04 沉默的悲叹
+                EnemySkillPlan {
+                    id: s4.id.clone(),
+                    action: EnemySkillAction::FlameReaverP2Charge {
+                        calamity_gain: u8::try_from(param_turns(s4, 0)?).unwrap_or(8),
+                        hp_cost_bp: param_bp(s4, 1)?,
+                    },
+                },
+                // [6] Skill07 莫因舍弃而哭泣
+                EnemySkillPlan {
+                    id: s7.id.clone(),
+                    action: EnemySkillAction::FlameReaverP2Finisher {
+                        base_bp: param_bp(s7, 1)?,
+                        per_stack_bp: param_bp(s7, 0)?,
+                        sp_hit_milli: sp_milli(s7)?,
+                    },
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::FlameReaverBoss),
+                actions_per_turn: 2,
+                summon_specs: vec![
+                    "4032020".into(),
+                    "4032020".into(),
+                    "4032020".into(),
+                    "4032020".into(),
+                ],
+                passive: EnemyPassiveKind::FlameReaverBoss {
+                    max_calamity,
+                    dr_per_stack_bp: 1_000,
+                    initial_dr_stacks: 4,
+                    hp_cost_bp,
                 },
                 skills,
             }))
