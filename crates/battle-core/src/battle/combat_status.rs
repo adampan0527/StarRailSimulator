@@ -684,7 +684,11 @@ impl Battle<'_> {
                 | super::enemy::EnemyBuffKind::Rebirth
                 | super::enemy::EnemyBuffKind::ValkyrieWrath
                 | super::enemy::EnemyBuffKind::ScholarPreach { .. }
-                | super::enemy::EnemyBuffKind::FastAction => StatusKind::EnemyEnhanced,
+                | super::enemy::EnemyBuffKind::FastAction
+                | super::enemy::EnemyBuffKind::ZandarPotentialRealized { .. }
+                | super::enemy::EnemyBuffKind::ZandarPermanentFastAction => {
+                    StatusKind::EnemyEnhanced
+                }
             };
             self.emit(
                 EventKind::StatusExpired(expired_kind),

@@ -239,7 +239,13 @@ impl PreparedBattle {
             {
                 let is_typed_pool_summon = matches!(
                     summon_enemy_id.as_str(),
-                    "5023011" | "5023012" | "3021020" | "3021030" | "3021040"
+                    "5023011"
+                        | "5023012"
+                        | "3021020"
+                        | "3021030"
+                        | "3021040"
+                        | "4032010"
+                        | "4032030"
                 );
                 if !is_typed_pool_summon {
                     if normal_slots_used >= remaining_slots {
