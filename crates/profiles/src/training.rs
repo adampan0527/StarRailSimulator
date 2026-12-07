@@ -18,6 +18,7 @@ fn training_name(id: &str) -> &str {
 }
 
 /// Builds the profile catalog for the shared M02 training fixture.
+#[expect(clippy::too_many_lines)]
 pub fn training_catalog(session: &Session) -> Catalog {
     let growth = BTreeMap::from([
         (

@@ -360,6 +360,7 @@ fn black_tide_devourer_skill06_self_def_down_when_no_corrosion() {
 }
 
 #[test]
+#[expect(clippy::too_many_lines)]
 fn black_tide_claymore_duel_taunt_dr_and_break_victory() {
     let team = vec![
         arlan("duelist", 120_000_000, 25_000, 8_000),

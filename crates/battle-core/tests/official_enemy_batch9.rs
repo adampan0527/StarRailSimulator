@@ -507,6 +507,7 @@ fn domescreen_break_forces_fright_channel_and_blocks_flip_while_broken() {
 }
 
 #[test]
+#[expect(clippy::too_many_lines)]
 fn fortune_seller_attack_and_lucky_draw_deathrattle_tiers() {
     // 1. Verify Fortune Seller active attack 摇奖热身 (300% Physical Single, +15 Energy on hit).
     {
@@ -725,6 +726,7 @@ fn fortune_seller_attack_and_lucky_draw_deathrattle_tiers() {
 }
 
 #[test]
+#[expect(clippy::too_many_lines)]
 fn winder_goon_charge_alarm_advances_teammates_and_breaks_cleanly() {
     // Part 1: Pair Winder Goon (Lv80, 105.6 SPD -> Turn 1 at 94.7 AV, Turn 2 at 189.4 AV)
     // with a slower enemy (8001010 Lv1, 83 SPD -> Turn 1 at 120.5 AV, Turn 2 normally at 241.0 AV).
@@ -879,6 +881,7 @@ fn winder_goon_charge_alarm_advances_teammates_and_breaks_cleanly() {
 }
 
 #[test]
+#[expect(clippy::too_many_lines)]
 fn insatiable_vanity_possesses_highest_rank_heals_adds_weaknesses_break_vuln_and_self_destructs() {
     // Part 1: Rank priority (Elite > Regular), Physical/Fire weakness implant, 35% post-attack heal.
     let nat = natasha("ally.nat", 150_000_000, 30_000, 2_000, 100);
@@ -1112,6 +1115,7 @@ fn insatiable_vanity_possesses_highest_rank_heals_adds_weaknesses_break_vuln_and
 }
 
 #[test]
+#[expect(clippy::too_many_lines)]
 fn wooden_lupus_summons_shadow_jackhyena_with_inherited_hp_delay_and_no_resummon() {
     // Part 1: Fast ally damages Wooden Lupus (2022050) before its Turn 1.
     let ally = natasha("ally.nat", 150_000_000, 50_000, 2_000, 100);

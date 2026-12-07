@@ -1,3 +1,6 @@
 [workspace]
 members = ["crates/battle-core", "crates/profiles", "src-tauri"]
 resolver = "3"
+
+[workspace.lints.clippy]
+too_many_lines = "warn"

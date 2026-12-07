@@ -380,6 +380,7 @@ fn vagrant_inspires_teammate_with_atk_buff_and_advance_and_falls_back_when_alone
 }
 
 #[test]
+#[expect(clippy::too_many_lines)]
 fn silvermane_cannoneer_supporting_fire_triggers_blast_and_clears_on_break_or_death() {
     // Part 1: On wave start, Cannoneer (1002030) links Flamespawn (8001010).
     // When Flamespawn attacks the center ally (slot 1), Cannoneer immediately fires SkillP01 Blast
@@ -797,6 +798,7 @@ fn mask_of_no_thought_buffs_all_enemies_falls_back_alone_and_deathrattle_grants_
 }
 
 #[test]
+#[expect(clippy::too_many_lines)]
 fn mara_struck_soldier_wind_shear_rebirth_once_and_dispel_prevents_revival() {
     // Part 1: 3-hit Wind attack (25%/25%/50% of 200%, SP 15_000) + 2-stack Wind Shear (50% ATK each, 3t).
     let attack_plan = PreparedBattle::official_encounter(
@@ -1007,6 +1009,7 @@ fn mara_struck_soldier_wind_shear_rebirth_once_and_dispel_prevents_revival() {
 }
 
 #[test]
+#[expect(clippy::too_many_lines)]
 fn internal_alchemist_marks_up_to_two_detonates_on_death_and_cleanse_avoids_blast() {
     // Part 1: Alchemist (2022020) marks 2 distinct allies over Turn 1 & Turn 2, then uses Skill02 (役雷) on Turn 3.
     // Killing it detonates 丹毁 (Thunder 450% ATK, SP 15) ONLY on the 2 marked allies!

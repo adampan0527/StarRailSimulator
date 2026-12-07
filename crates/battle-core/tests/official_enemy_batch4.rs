@@ -629,6 +629,7 @@ fn eclipse_wolftrooper_shares_bloodlust_and_heals_40_percent_in_moon_rage() {
 }
 
 #[test]
+#[expect(clippy::too_many_lines)]
 fn bubble_hound_stacks_soulglad_revelry_scales_damage_and_deathrattle_buffs_and_bleeds_adjacent() {
     // Part 1: SoulGlad Revelry stacks on hit (up to 4) and scales Skill01 (250% + 30%/stack).
     let unstacked_plan = PreparedBattle::official_encounter(
@@ -800,6 +801,7 @@ fn bubble_hound_stacks_soulglad_revelry_scales_damage_and_deathrattle_buffs_and_
 }
 
 #[test]
+#[expect(clippy::too_many_lines)]
 fn heartbreaker_safeguard_reduces_damage_then_break_delays_and_vulnerabilizes_until_recovery() {
     // Heartbreaker (3012020): weak to Ice/Thunder/Imaginary, 20 toughness (60 raw).
     // Safeguard: -60% DMG taken while unbroken; on Break: +75% extra action delay (+25% base = +100% total)

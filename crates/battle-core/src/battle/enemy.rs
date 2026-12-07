@@ -3214,6 +3214,7 @@ impl OfficialEnemyKit {
         }
     }
 
+    #[expect(clippy::too_many_lines)]
     pub fn init_runtime_state(&self) -> EnemyRuntimeState {
         let skill_cooldowns = match &self.selector {
             EnemyActionSelector::Sequence(_) => Vec::new(),
@@ -3716,6 +3717,7 @@ fn choose_guardian_edict(
     }
 }
 
+#[expect(clippy::too_many_lines)]
 fn select_elite_skill(
     kind: EliteAiKind,
     state: &mut EnemyRuntimeState,
@@ -8193,6 +8195,7 @@ pub fn official_enemy_stats(enemy_id: &str, level: u16) -> Result<OfficialEnemyS
     resolve_enemy_stats(catalog, raw, level)
 }
 
+#[expect(clippy::too_many_lines)]
 pub(super) fn build_official_enemy_summon(
     enemy: &OfficialEnemy,
 ) -> Result<(OfficialEnemyKit, Stats), BattleError> {
@@ -11394,6 +11397,7 @@ struct EliteKitSpec {
     skills: Vec<EnemySkillPlan>,
 }
 
+#[expect(clippy::too_many_lines)]
 fn build_verified_elite_kit(raw: &RawEnemy) -> Result<Option<EliteKitSpec>, BattleError> {
     let find_skill = |skill_id: &str| -> Result<&RawSkill, BattleError> {
         raw.skills
@@ -19740,6 +19744,7 @@ fn build_verified_elite_kit(raw: &RawEnemy) -> Result<Option<EliteKitSpec>, Batt
     }
 }
 
+#[expect(clippy::too_many_lines)]
 fn resolve_verified_skill(
     enemy_id: &str,
     skill: &RawSkill,

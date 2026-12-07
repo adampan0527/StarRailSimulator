@@ -314,6 +314,7 @@ fn batch10_enemies_supported_prepare_and_match_log_off_deterministically() {
 }
 
 #[test]
+#[expect(clippy::too_many_lines)]
 fn automaton_grizzly_cycle_summons_spiders_taunts_allies_and_overloads_annihilation() {
     // Grizzly (1013010, 120 base SPD -> 158.4 SPD at Lv80) acts at 63.1 AV, 126.3 AV, 189.4 AV.
     // Allies at 100 SPD act at 100 AV (between Grizzly T1 & T2), 200 AV (after T3), etc.
@@ -636,6 +637,7 @@ fn automaton_grizzly_break_during_overload_clears_buff_and_resets_to_recharge() 
 }
 
 #[test]
+#[expect(clippy::too_many_lines)]
 fn disciples_shape_shifter_draining_hit_heals_per_hit_and_clears_when_rebirth_dispelled() {
     // Shape Shifter (2023010, 158.4 SPD at Lv80 -> T1 at 63.1 AV, T2 at 126.3 AV)
     // Pela & Natasha at 100 SPD act at 100 AV (right between Shape Shifter T1 and T2!).
@@ -812,6 +814,7 @@ fn disciples_shape_shifter_draining_hit_heals_per_hit_and_clears_when_rebirth_di
 }
 
 #[test]
+#[expect(clippy::too_many_lines)]
 fn ipc_grunts_gain_consume_and_transfer_performance_points_on_break_and_defeat() {
     // Part 1: 8032010 Field Personnel (Single 280% Phys) & 8032020 Security Personnel (Blast 200%/160% Phys)
     // alternate unboosted attack (+1 PP) -> boosted +50% attack (consumes PP) -> unboosted attack!
@@ -1038,6 +1041,7 @@ fn ipc_grunts_gain_consume_and_transfer_performance_points_on_break_and_defeat()
 }
 
 #[test]
+#[expect(clippy::too_many_lines)]
 fn senior_staff_team_leader_summons_absorbs_performance_points_and_transfers_3_stacks_on_break() {
     // Part 1: Verify Team Leader (8033010) full 3-turn cycle:
     // Turn 1: Skill01 (处分 320% Phys Single -> gains 1 PP) + Skill05 (团建: summons 3 grunts + grants 1 PP to each grunt).

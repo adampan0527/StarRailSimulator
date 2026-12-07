@@ -390,6 +390,7 @@ impl Battle<'_> {
         }
     }
 
+    #[expect(clippy::too_many_lines)]
     fn apply_effect(&mut self, actor: usize, target: usize, effect: Effect) {
         if self.units[target].hp == 0
             && !matches!(
@@ -1403,6 +1404,7 @@ impl Battle<'_> {
             .filter(|&owner| owner != actor)
     }
 
+    #[expect(clippy::too_many_lines)]
     pub(super) fn resolve_follow_ups(&mut self) {
         while let Some(attack) = self.pending_follow_ups.pop_front() {
             let follow_up = match attack {
@@ -1891,6 +1893,7 @@ impl Battle<'_> {
         }
     }
 
+    #[expect(clippy::too_many_lines)]
     pub(super) fn resolve_official_enemy(
         &mut self,
         actor: usize,
@@ -12593,6 +12596,7 @@ impl Battle<'_> {
         }
     }
 
+    #[expect(clippy::too_many_lines)]
     pub(super) fn expire_official_enemy_buffs(&mut self, actor: usize) {
         let turns = self.units[actor].normal_turns;
         let is_grizzly = matches!(
@@ -13249,6 +13253,7 @@ impl Battle<'_> {
         }
     }
 
+    #[expect(clippy::too_many_lines)]
     pub(super) fn on_official_enemy_allow_action(&mut self, actor: usize, kit: &OfficialEnemyKit) {
         if self.units[actor]
             .enemy_state
@@ -15234,6 +15239,7 @@ impl Battle<'_> {
         self.notify_enemies_enemy_attacked();
     }
 
+    #[expect(clippy::too_many_lines)]
     fn on_enemies_attacked_by_ally(&mut self, attacker: usize, attacked_enemies: &[usize]) {
         self.cleanse_terrified_on_attack(attacker, attacked_enemies);
         for &enemy in attacked_enemies {
@@ -15877,6 +15883,7 @@ impl Battle<'_> {
         }
     }
 
+    #[expect(clippy::too_many_lines)]
     pub(super) fn on_enemy_break_recovered(&mut self, actor: usize) {
         let elite_kind = match &self.plan.units[actor].kit {
             Kit::OfficialEnemy(kit) => match kit.selector {
@@ -16456,6 +16463,7 @@ impl Battle<'_> {
         }
     }
 
+    #[expect(clippy::too_many_lines)]
     fn on_enemy_weakness_broken(&mut self, actor: usize, target: usize) {
         let (elite_kind, passive) = match &self.plan.units[target].kit {
             Kit::OfficialEnemy(kit) => (
@@ -17951,6 +17959,7 @@ impl Battle<'_> {
         }
     }
 
+    #[expect(clippy::too_many_lines)]
     fn on_official_enemy_defeated(&mut self, dead_enemy: usize, killer: usize) {
         self.units[dead_enemy].enemy_state.supported_by.clear();
         self.units[dead_enemy].enemy_state.vanity_crown = None;
@@ -19908,6 +19917,7 @@ impl Battle<'_> {
         self.apply_enemy_on_hit_effect(actor, target, effect, upgraded_reverberation);
     }
 
+    #[expect(clippy::too_many_lines)]
     fn apply_enemy_on_hit_effect(
         &mut self,
         actor: usize,
@@ -20765,6 +20775,7 @@ impl Battle<'_> {
         )
     }
 
+    #[expect(clippy::too_many_lines)]
     fn damage_target(
         &self,
         actor: usize,
@@ -21320,6 +21331,7 @@ impl Battle<'_> {
         );
     }
 
+    #[expect(clippy::too_many_lines)]
     fn strike_scaled(
         &mut self,
         actor: usize,
@@ -22507,6 +22519,7 @@ impl Battle<'_> {
         });
     }
 
+    #[expect(clippy::too_many_lines)]
     fn resolve_damage(
         &mut self,
         actor: usize,
@@ -23003,6 +23016,7 @@ impl Battle<'_> {
             })
     }
 
+    #[expect(clippy::too_many_lines)]
     fn deal_damage(
         &mut self,
         actor: usize,
@@ -23582,6 +23596,7 @@ impl Battle<'_> {
         }
     }
 
+    #[expect(clippy::too_many_lines)]
     fn on_boss_phase_changed(&mut self, target: usize, new_phase: u8) {
         let elite_kind = match &self.plan.units[target].kit {
             Kit::OfficialEnemy(kit) => match kit.selector {
@@ -25560,6 +25575,7 @@ impl Battle<'_> {
         }
     }
 
+    #[expect(clippy::too_many_lines)]
     pub(super) fn confirm_defeat(&mut self, actor: usize, target: usize) {
         self.units[target].hp = 0;
         self.emit(EventKind::UnitDefeated, Some(actor), Some(target));
@@ -27496,6 +27512,7 @@ impl Battle<'_> {
         }
     }
 
+    #[expect(clippy::too_many_lines)]
     fn sparkle_con_finish_pk(&mut self, boss: usize, victory: bool) {
         if !self.units[boss].enemy_state.sparkle_con_pk_active {
             return;

@@ -100,6 +100,7 @@ struct Blade {
     follow_up_heal_bp: u32,
 }
 
+#[expect(clippy::too_many_lines)]
 pub(super) fn build(input: &OfficialCharacter) -> Result<OfficialKit, BattleError> {
     if input.energy_capacity != MAX_ENERGY || input.eidolon > 6 {
         return Err(BattleError::InvalidInput(format!(

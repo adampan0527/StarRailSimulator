@@ -208,6 +208,7 @@ fn verifies_batch23_support_stats_and_weaknesses() {
 }
 
 #[test]
+#[expect(clippy::too_many_lines)]
 fn argenti_summons_statues_soulfrees_them_and_triggers_deathrattles() {
     // Argenti (Lv80 SPD 144 * 1.32 = 190.08) acts before slow ally (SPD 90).
     // Turn 1: Skill03 (summon 2 statues) + Skill01 (Single Physical, +15 energy).
@@ -456,6 +457,7 @@ fn argenti_phase2_transition_clears_statues_summons_four_and_reaches_victory() {
 }
 
 #[test]
+#[expect(clippy::too_many_lines)]
 fn aventurine_phase1_points_fountain_bounce_and_single_gamble_win_and_lose() {
     // Turn 1 (Aventurine SPD 120 * 1.32 = 158.4 > allies SPD 95):
     // Action 1: Skill01 (Single Imaginary, +10 energy)

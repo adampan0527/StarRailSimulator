@@ -548,6 +548,7 @@ fn frigid_prowler_failed_devour_applies_self_def_down_until_next_action() {
 }
 
 #[test]
+#[expect(clippy::too_many_lines)]
 fn aurumaton_gatekeeper_sanction_mode_advances_summons_locks_toughness_and_exits_after_two_turns() {
     // Ally 1: March 7th (200 SPD, Ice — non-attacking Skill shields, must NOT increment Sanction Rate!)
     // Ally 2: Serval (190 SPD, Thunder — attacking Skill & Ult increment Sanction Rate!)
@@ -722,6 +723,7 @@ fn aurumaton_gatekeeper_sanction_mode_advances_summons_locks_toughness_and_exits
 }
 
 #[test]
+#[expect(clippy::too_many_lines)]
 fn sweet_gorilla_shield_bounce_deals_max_hp_damage_def_down_summons_and_locks_toughness_on_charge()
 {
     // Compare shielded vs unshielded Sweet Gorilla (3003020, Lv80, Physical/Fire/Imaginary weak, 140 toughness).

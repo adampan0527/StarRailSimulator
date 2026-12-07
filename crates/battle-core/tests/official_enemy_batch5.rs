@@ -457,6 +457,7 @@ fn batch5_penacony_elites_are_supported_and_match_4_7_0_stats() {
 }
 
 #[test]
+#[expect(clippy::too_many_lines)]
 fn beyond_overcooked_stove_heating_ignites_and_branches_to_aoe_or_kitchen_mishap() {
     // Branch A: 6 non-weakness attacks in Calm ignite Stove Heating -> enters Fury (1 action/turn);
     // failing to reach 6 more stacks before its next turn unleashes 烈焰爆炒 (620% Fire AoE, +20 SP, Slow).
@@ -735,6 +736,7 @@ fn beyond_overcooked_stove_heating_ignites_and_branches_to_aoe_or_kitchen_mishap
 }
 
 #[test]
+#[expect(clippy::too_many_lines)]
 fn past_confined_and_caged_splits_evangelism_across_locked_targets_and_break_interrupts() {
     // Compare two identical branches from the moment Skill04 (使者带锁链) locks 1 random ally:
     // - b1: no other ally attacks during charge -> Skill05 hits 1 locked ally for 1500% Physical.
@@ -947,6 +949,7 @@ fn past_confined_and_caged_splits_evangelism_across_locked_targets_and_break_int
 }
 
 #[test]
+#[expect(clippy::too_many_lines)]
 fn present_inebriated_in_revelry_inflicts_dots_detonates_at_125_percent_and_cancels_on_cleanse_or_break()
  {
     // Branch A: Slow ally lets 3003050 act Turn 1 (Skill02 + Skill04 -> Wind Shear + Shock + Charge)
@@ -1110,6 +1113,7 @@ fn present_inebriated_in_revelry_inflicts_dots_detonates_at_125_percent_and_canc
 }
 
 #[test]
+#[expect(clippy::too_many_lines)]
 fn shell_of_faded_rage_safeguard_and_unmingled_flame_bounce_scaling_and_break_reset() {
     // Branch A: Safeguard (-60% unbroken DMG taken, +75% extra break delay, +50% broken vulnerability).
     let plan = PreparedBattle::official_encounter(

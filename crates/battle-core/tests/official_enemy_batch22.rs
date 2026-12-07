@@ -497,6 +497,7 @@ fn death_meme_all_allies_in_morbid_dream_triggers_defeat() {
 }
 
 #[test]
+#[expect(clippy::too_many_lines)]
 fn sam_starts_weakness_locked_and_secondary_combustion_burns_sp_reduces_heal_and_exits_at_5_sp() {
     let plan = PreparedBattle::official_encounter(
         &[

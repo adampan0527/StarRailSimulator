@@ -153,6 +153,7 @@ impl PreparedBattle {
     }
 
     /// Creates an encounter pairing official 4.7.0 characters with verified official enemies.
+    #[expect(clippy::too_many_lines)]
     pub fn official_encounter(
         team: &[OfficialCharacter],
         waves: &[Vec<OfficialEnemy>],

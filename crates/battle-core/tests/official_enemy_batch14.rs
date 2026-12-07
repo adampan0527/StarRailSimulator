@@ -536,6 +536,7 @@ fn civilian_mech_cycles_charge_punch_and_elation_hit_forces_friendly_fire() {
 }
 
 #[test]
+#[expect(clippy::too_many_lines)]
 fn magical_troupe_seven_hit_split_rain_deathrattle_and_sun_weather_switch() {
     // Part A: Exact 7-hit split (6x10% + 1x40%) + Rain Deathrattle (5 bounces Thunder + Shock)
     let prepared = PreparedBattle::official_encounter(

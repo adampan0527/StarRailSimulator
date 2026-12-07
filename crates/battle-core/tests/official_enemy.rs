@@ -533,6 +533,7 @@ fn ballistarius_bounce_deals_six_hits_and_grants_exact_30_energy_total() {
 }
 
 #[test]
+#[expect(clippy::too_many_lines)]
 fn enemy_debuffs_dots_delays_weaken_and_reverberation_work_on_allies() {
     // 1. Silvermane Marksman (1002050) inflicts Bleed that ticks at ally turn start.
     let bleed_plan = PreparedBattle::official_encounter(
@@ -1214,6 +1215,7 @@ fn malefic_ape_transfers_lock_to_last_ally_using_skill_and_buffs_then_slams() {
 }
 
 #[test]
+#[expect(clippy::too_many_lines)]
 fn decaying_shadow_charges_nine_layers_loses_layers_on_hit_fires_remaining_and_breaks_cleanly() {
     // Decaying Shadow (8003040, Lv80 SPD 206.4 -> Turn 1 ~48.4 AV, Turn 2 ~96.9 AV, Turn 3 ~145.4 AV charge, Turn 4 ~193.8 AV Liberation).
     // 1. Uninterrupted charge: slow Arlan (SPD 35, ~285.7 AV) lets Decaying Shadow take Turns 1-4 untouched.
@@ -1378,6 +1380,7 @@ fn decaying_shadow_charges_nine_layers_loses_layers_on_hit_fires_remaining_and_b
 }
 
 #[test]
+#[expect(clippy::too_many_lines)]
 fn guardian_shadow_enforces_edicts_with_immediate_punishment_and_clears_on_break() {
     // 1. Solo Guardian Shadow (8003030, Lv80 SPD 158.4, 2 actions/turn) with SP=2 forces Skill05 (缄默禁令 = BanSkill)
     // on Turn 1 Action 2 (~63.1 AV).
@@ -1597,6 +1600,7 @@ fn the_ascended_applies_wind_shear_and_prana_siphon_reduces_max_hp_until_cleanse
 }
 
 #[test]
+#[expect(clippy::too_many_lines)]
 fn howling_casket_enters_moon_rage_applies_terrified_to_fear_counterplay_and_breaks_out() {
     // Howling Casket (2033010, Lv80 base SPD 144.0, 2 actions/turn normal) + Flamespawn (Lv80 SPD 109.56):
     // Together they reach 4 enemy attacks before Arlan (SPD 48, ~208.3 AV), triggering Moon Rage (+30% SPD = 187.2,

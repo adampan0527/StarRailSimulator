@@ -286,6 +286,7 @@ fn batch6_space_station_enemies_are_supported_match_4_7_0_stats_and_log_off_dete
 }
 
 #[test]
+#[expect(clippy::too_many_lines)]
 fn imaginary_weaver_blast_grants_hou_shou_boosts_3hit_burst_and_break_or_dispel_forces_fallback() {
     // Part 1: Normal 2-turn cycle vs 3 slow allies:
     // Turn 1: Skill03 颂歌震荡 (Imaginary Blast 250%/250%, SP 10/10) + 后手 (+100% DMG).
@@ -880,6 +881,7 @@ fn voidranger_distorter_locks_with_teammates_clears_on_skill02_or_death_and_skip
 }
 
 #[test]
+#[expect(clippy::too_many_lines)]
 fn voidranger_eliminator_3hit_cannon_applies_detonate_mark_overheats_and_detonates_on_subsequent_hits()
  {
     // Part 1: Solo 8012030 vs slow ally:
@@ -1085,6 +1087,7 @@ fn voidranger_eliminator_3hit_cannon_applies_detonate_mark_overheats_and_detonat
 }
 
 #[test]
+#[expect(clippy::too_many_lines)]
 fn juvenile_sting_prefers_entangled_adds_extra_stack_and_deathrattle_explodes_with_stacking_vulnerability()
  {
     // Part 1: Active Skill01 角击 deals 2 equal Quantum hits (160% + 160% = 320%, SP 10).

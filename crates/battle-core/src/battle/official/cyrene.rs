@@ -117,6 +117,7 @@ struct Cyrene {
     directed_ultimate: OfficialAbility,
 }
 
+#[expect(clippy::too_many_lines)]
 pub(super) fn build(input: &OfficialCharacter) -> Result<OfficialKit, BattleError> {
     if input.energy_capacity != 0
         || input.combat_type.path != CombatPath::Remembrance

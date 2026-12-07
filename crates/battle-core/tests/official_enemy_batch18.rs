@@ -339,6 +339,7 @@ fn xp_elite02_03_ai_cycle_bounce_elation_control_and_spiral_punish() {
 }
 
 #[test]
+#[expect(clippy::too_many_lines)]
 fn xp_elite02_03_deathrattle_lv1_and_lv2_split_and_punchline() {
     // High-ATK Fire + Elation team so we can observe LV1 -> 2x LV2 (+5 Punchline) -> 2x LV3 (+5 Punchline) -> no further split.
     let team = vec![

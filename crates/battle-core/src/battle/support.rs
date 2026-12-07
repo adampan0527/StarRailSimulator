@@ -392,6 +392,7 @@ impl Battle<'_> {
         self.ally_buff_total(actor, AllyBuffKind::EffectResistance)
     }
 
+    #[expect(clippy::too_many_lines)]
     pub(super) fn offense_buffs_from(
         &self,
         source: usize,

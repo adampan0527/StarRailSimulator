@@ -394,6 +394,7 @@ pub struct Battle<'a> {
 
 impl<'a> Battle<'a> {
     /// Advance automatic play to the first player decision or a terminal outcome.
+    #[expect(clippy::too_many_lines)]
     pub fn start(plan: &'a PreparedBattle, mode: LogMode) -> Self {
         let mut battle = Self {
             plan,
@@ -759,6 +760,7 @@ impl<'a> Battle<'a> {
         Ok(())
     }
 
+    #[expect(clippy::too_many_lines)]
     fn resolve_command(&mut self, command: &Command) -> Result<(), BattleError> {
         if self.outcome != Outcome::Ongoing {
             return Err(BattleError::BattleEnded);
@@ -1665,6 +1667,7 @@ impl<'a> Battle<'a> {
             .map_or(summon.speed_micros, |sprite| self.speed_micros(sprite))
     }
 
+    #[expect(clippy::too_many_lines)]
     fn scheduled_turns(&self) -> impl Iterator<Item = (u64, bool, TurnSlot)> {
         let units = self
             .turn_candidates()
@@ -1796,6 +1799,7 @@ impl<'a> Battle<'a> {
             .chain(aha)
     }
 
+    #[expect(clippy::too_many_lines)]
     fn advance_to_decision(&mut self) {
         while self.outcome == Outcome::Ongoing {
             self.start_extra_turn();
@@ -2263,6 +2267,7 @@ impl<'a> Battle<'a> {
         }
     }
 
+    #[expect(clippy::too_many_lines)]
     fn notify_wave_start(&mut self) {
         let enemies: Vec<_> = self.enemies().collect();
         for enemy in &enemies {

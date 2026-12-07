@@ -1994,6 +1994,7 @@ fn remove_archiver_schema(db: &rusqlite::Connection) {
 }
 
 #[test]
+#[expect(clippy::too_many_lines)]
 fn imports_archiver_account_over_an_existing_relic_archive() {
     let dir = TestData::new();
     let template = Session::from_json(EXAMPLE).unwrap();
@@ -2209,6 +2210,7 @@ fn imports_snapshot_relics_into_a_migrated_inventory_once() {
 }
 
 #[test]
+#[expect(clippy::too_many_lines)]
 fn backfills_v4_relic_details_and_preserves_local_equipment() {
     let dir = TestData::new();
     let template = Session::from_json(EXAMPLE).unwrap();
