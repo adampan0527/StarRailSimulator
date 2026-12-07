@@ -2,7 +2,10 @@
 //! Generic catalog, runtime state, and kit builders live in submodules.
 
 mod catalog;
+pub(super) mod herta_station;
+mod hooks;
 mod kit;
+mod on_hit;
 mod runtime;
 
 use crate::{
@@ -28,7 +31,7 @@ use catalog::{
     RawEnemy, RawSkill, catalog, rank_tier_for, ratio_to_bp, resolve_enemy_stats, scaled_u32,
     scaled_u64,
 };
-use kit::{CooldownDecision, EliteKitSpec};
+use kit::EliteKitSpec;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum EnemyPassiveKind {
@@ -2455,9 +2458,7 @@ pub(super) enum EnemySkillAction {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum EliteAiKind {
-    IceOutOfSpace,
-    BlazeOutOfSpace,
-    VoidrangerTrampler,
+    HertaStation(herta_station::Ai),
     SilvermaneLieutenant,
     AutomatonDirewolf,
     AutomatonGrizzly,
@@ -2481,9 +2482,7 @@ pub(super) enum EliteAiKind {
     MaraStruckSoldier,
     InternalAlchemist,
     MaraStruckWarden,
-    ImaginaryWeaver,
-    VoidrangerDistorter,
-    VoidrangerEliminator,
+
     FrigidProwler,
     AurumatonGatekeeper,
     SweetGorilla,
@@ -3040,72 +3039,7 @@ fn select_elite_skill(
     rng: &mut Rng,
 ) -> Option<usize> {
     match kind {
-        EliteAiKind::IceOutOfSpace => match (state.ai_phase, state.ai_flag) {
-            (1, 1) => {
-                state.ai_flag = 2;
-                Some(0) // Skill01 叹息之寒
-            }
-            (1, _) => {
-                state.ai_flag = 3;
-                Some(1) // Skill02 汲取霜晶 (sets phase=2)
-            }
-            (_, 3) => {
-                state.ai_flag = 1;
-                Some(2) // Skill03 永冬之雨
-            }
-            _ => {
-                state.ai_flag = 3;
-                Some(0) // Skill01 叹息之寒 (enhanced, prefers frozen)
-            }
-        },
-        EliteAiKind::BlazeOutOfSpace => match (state.ai_phase, state.ai_flag) {
-            (1, 1) => {
-                state.ai_flag = 2;
-                Some(0) // Skill01 咆哮之火
-            }
-            (1, _) => {
-                state.ai_flag = 1;
-                Some(1) // Skill03 汲取炎华 (sets phase=2)
-            }
-            (_, 1) => {
-                state.ai_flag = 2;
-                Some(2) // Skill05 净炎之雨
-            }
-            _ => {
-                state.ai_flag = 1;
-                Some(3) // Skill07 熔聚
-            }
-        },
-        EliteAiKind::VoidrangerTrampler => match state.ai_flag {
-            1 => {
-                state.ai_flag = 2;
-                Some(1) // Skill02 侵略的铁蹄
-            }
-            2 => {
-                state.ai_flag = 3;
-                Some(3) // Skill04 螺旋的弓矢 (lock)
-            }
-            3 => {
-                state.ai_flag = 4;
-                if state.locked_target.is_some() {
-                    Some(4) // Skill05 强弩的终结
-                } else {
-                    Some(1) // Skill02 fallback if broken before firing
-                }
-            }
-            4 => {
-                state.ai_flag = 5;
-                Some(2) // Skill03 战争的践踏 (blast)
-            }
-            5 => {
-                state.ai_flag = 6;
-                Some(0) // Skill01 虚实的投影
-            }
-            _ => {
-                state.ai_flag = 1;
-                Some(2) // Skill03 战争的践踏 (blast)
-            }
-        },
+        EliteAiKind::HertaStation(ai) => herta_station::select_skill(ai, state, ctx),
         EliteAiKind::SilvermaneLieutenant => match state.ai_flag {
             1 => {
                 state.ai_flag = 2;
@@ -3747,37 +3681,6 @@ fn select_elite_skill(
                 Some(1) // Skill02 锯恶•斩
             } else {
                 Some(0) // Skill01 锯恶•斫
-            }
-        }
-        // 8002010 虚数织叶者: AIFlag 1 -> Skill03 (set 2); AIFlag 2 -> set 1, if 后手 -> Skill02 else Skill01
-        EliteAiKind::ImaginaryWeaver => match state.ai_flag {
-            1 => {
-                state.ai_flag = 2;
-                Some(2) // Skill03 颂歌震荡 (Blast + 后手 +100% DMG)
-            }
-            _ => {
-                state.ai_flag = 1;
-                if state.enhanced_state {
-                    Some(1) // Skill02 颂歌爆发 (3-hit boosted Single, clears 后手)
-                } else {
-                    Some(0) // Skill01 颂歌光束 (unboosted fallback)
-                }
-            }
-        },
-        // 8012020 虚卒•篡改者: Lock team target iff teammates>=1 && living_allies>1 && no ally locked; else Skill02
-        EliteAiKind::VoidrangerDistorter => {
-            if ctx.living_teammates >= 1 && ctx.living_allies > 1 && !ctx.any_ally_team_locked {
-                Some(0) // Skill01 虚无命意 (team TargetLock + 10% Vulnerability)
-            } else {
-                Some(1) // Skill02 无影虚击 (500% Quantum Single, clears own lock)
-            }
-        }
-        // 8012030 虚卒•抹消者: Overheated (aux_flag) -> Skill02 (clear Overheat); else Skill01 (sets Overheat)
-        EliteAiKind::VoidrangerEliminator => {
-            if state.aux_flag {
-                Some(1) // Skill02 热障阻塞 (clears Overheat)
-            } else {
-                Some(0) // Skill01 虚灼炮攻 (3-hit 400% Imaginary + DetonateMark + Overheat)
             }
         }
         // 1023020 深寒徘徊者: AICounter 1:(<=4 enemies & 0 summons? Skill05 : Skill01)->2 -> 2:Skill06->3
@@ -10173,6 +10076,9 @@ pub(super) fn build_official_enemy_summon(
 
 #[expect(clippy::too_many_lines)]
 fn build_verified_elite_kit(raw: &RawEnemy) -> Result<Option<EliteKitSpec>, BattleError> {
+    if let Some(spec) = herta_station::build_kit(raw)? {
+        return Ok(Some(spec));
+    }
     let find_skill = |skill_id: &str| -> Result<&RawSkill, BattleError> {
         raw.skills
             .iter()
@@ -10227,185 +10133,6 @@ fn build_verified_elite_kit(raw: &RawEnemy) -> Result<Option<EliteKitSpec>, Batt
     };
 
     match raw.id.as_str() {
-        // 8003010 外宇宙之冰: 2 actions/turn, Freezing Point stance, AoE Freeze, bonus DMG vs Frozen
-        "8003010" => {
-            let s1 = find_skill("800301001")?;
-            let s2 = find_skill("800301002")?;
-            let s3 = find_skill("800301003")?;
-            let skills = vec![
-                EnemySkillPlan {
-                    id: s1.id.clone(),
-                    action: EnemySkillAction::SingleAttackPreferFrozen {
-                        element: Element::Ice,
-                        multiplier_bp: param_bp(s1, 0)?,
-                        frozen_bonus_bp: param_bp(s1, 4)?,
-                        sp_hit_milli: sp_milli(s1)?,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s2.id.clone(),
-                    action: EnemySkillAction::EnterEnhancedState {
-                        target_phase: 2,
-                        next_flag: 3,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s3.id.clone(),
-                    action: EnemySkillAction::AllAttack {
-                        element: Element::Ice,
-                        multiplier_bp: param_bp(s3, 0)?,
-                        sp_hit_milli: sp_milli(s3)?,
-                        on_hit: Some(EnemyOnHit::Freeze {
-                            base_chance_bp: param_bp(s3, 2)?,
-                            damage_multiplier_bp: param_u16_bp(s3, 3)?,
-                            turns: param_turns(s3, 4)?,
-                        }),
-                    },
-                },
-            ];
-            Ok(Some(EliteKitSpec {
-                selector: EnemyActionSelector::Elite(EliteAiKind::IceOutOfSpace),
-                actions_per_turn: 2,
-                summon_specs: Vec::new(),
-                passive: EnemyPassiveKind::None,
-                skills,
-            }))
-        }
-        // 8003020 外宇宙之炎: 2 actions/turn, Deep Burn stance, 5-hit Fire bounce + Burn, +30% ATK buff
-        "8003020" => {
-            let s1 = find_skill("800302001")?;
-            let s3 = find_skill("800302002")?;
-            let s5 = find_skill("800302003")?;
-            let s7 = find_skill("800302004")?;
-            let total_hits = scaled_u32(
-                s5.params.get(4).copied().unwrap_or(5.0),
-                "bounceHits",
-                &raw.id,
-            )?;
-            let bounce_count = u8::try_from(total_hits.saturating_sub(1)).map_err(|_| {
-                BattleError::InvalidInput(format!("enemy {} invalid bounce count", raw.id))
-            })?;
-            let skills = vec![
-                EnemySkillPlan {
-                    id: s1.id.clone(),
-                    action: EnemySkillAction::SingleAttack {
-                        element: Element::Fire,
-                        multiplier_bp: param_bp(s1, 0)?,
-                        sp_hit_milli: sp_milli(s1)?,
-                        on_hit: Some(EnemyOnHit::Dot {
-                            element: Element::Fire,
-                            scale: EnemyDotScale::Attack(param_u16_bp(s1, 3)?),
-                            base_chance_bp: param_bp(s1, 1)?,
-                            turns: param_turns(s1, 2)?,
-                        }),
-                    },
-                },
-                EnemySkillPlan {
-                    id: s3.id.clone(),
-                    action: EnemySkillAction::EnterEnhancedState {
-                        target_phase: 2,
-                        next_flag: 1,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s5.id.clone(),
-                    action: EnemySkillAction::BounceAttack {
-                        element: Element::Fire,
-                        primary_multiplier_bp: param_bp(s5, 0)?,
-                        primary_sp_hit_milli: sp_milli(s5)?,
-                        bounce_count,
-                        bounce_multiplier_bp: param_bp(s5, 0)?,
-                        bounce_sp_hit_milli: sp_milli(s5)?,
-                        on_hit: Some(EnemyOnHit::Dot {
-                            element: Element::Fire,
-                            scale: EnemyDotScale::Attack(param_u16_bp(s5, 3)?),
-                            base_chance_bp: param_bp(s5, 1)?,
-                            turns: param_turns(s5, 2)?,
-                        }),
-                    },
-                },
-                EnemySkillPlan {
-                    id: s7.id.clone(),
-                    action: EnemySkillAction::SelfAttackBuff {
-                        attack_bonus_bp: param_bp(s7, 0)?,
-                    },
-                },
-            ];
-            Ok(Some(EliteKitSpec {
-                selector: EnemyActionSelector::Elite(EliteAiKind::BlazeOutOfSpace),
-                actions_per_turn: 2,
-                summon_specs: Vec::new(),
-                passive: EnemyPassiveKind::None,
-                skills,
-            }))
-        }
-        // 8013010 虚卒•践踏者: 2 actions/turn, Target Lock -> 600% Quantum + Entanglement, Blast
-        "8013010" => {
-            let s1 = find_skill("801301001")?;
-            let s2 = find_skill("801301002")?;
-            let s3 = find_skill("801301003")?;
-            let s4 = find_skill("801301004")?;
-            let s5 = find_skill("801301005")?;
-            let skills = vec![
-                EnemySkillPlan {
-                    id: s1.id.clone(),
-                    action: EnemySkillAction::SingleAttack {
-                        element: Element::Quantum,
-                        multiplier_bp: param_bp(s1, 0)?,
-                        sp_hit_milli: sp_milli(s1)?,
-                        on_hit: None,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s2.id.clone(),
-                    action: EnemySkillAction::SingleAttack {
-                        element: Element::Quantum,
-                        multiplier_bp: param_bp(s2, 0)?,
-                        sp_hit_milli: sp_milli(s2)?,
-                        on_hit: None,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s3.id.clone(),
-                    action: EnemySkillAction::BlastAttack {
-                        element: Element::Quantum,
-                        main_multiplier_bp: param_bp(s3, 0)?,
-                        adjacent_multiplier_bp: param_bp(s3, 0)?,
-                        sp_hit_milli: sp_milli(s3)?,
-                        adjacent_sp_hit_milli: sp_milli(s3)?,
-                        on_hit: None,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s4.id.clone(),
-                    action: EnemySkillAction::LockSingleTarget {
-                        disable_extra_action: false,
-                        gusto_charges: 0,
-                        end_turn: false,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s5.id.clone(),
-                    action: EnemySkillAction::ClearLockAndSingleAttack {
-                        element: Element::Quantum,
-                        multiplier_bp: param_bp(s5, 0)?,
-                        sp_hit_milli: sp_milli(s5)?,
-                        on_hit: Some(EnemyOnHit::Entanglement {
-                            base_chance_bp: 10_000,
-                            delay_bp: param_u16_bp(s5, 1)?,
-                            damage_multiplier_bp: param_u16_bp(s5, 2)?,
-                        }),
-                    },
-                },
-            ];
-            Ok(Some(EliteKitSpec {
-                selector: EnemyActionSelector::Elite(EliteAiKind::VoidrangerTrampler),
-                actions_per_turn: 2,
-                summon_specs: Vec::new(),
-                passive: EnemyPassiveKind::None,
-                skills,
-            }))
-        }
         // 1003010 银鬃尉官: 2 actions/turn, Summon 2 Silvermane Guards (+1 extra action), Counter Stance (650% Physical)
         "1003010" => {
             let s1 = find_skill("100301001")?;
@@ -11821,178 +11548,6 @@ fn build_verified_elite_kit(raw: &RawEnemy) -> Result<Option<EliteKitSpec>, Batt
                 actions_per_turn: 1,
                 summon_specs: Vec::new(),
                 passive: EnemyPassiveKind::MaraWrath,
-                skills,
-            }))
-        }
-        // 8002010 虚数织叶者: Turn 1 Skill03 Imaginary Blast 250%/250% (SP 10/10) + 后手 (+100% DMG, dispellable, removed on break);
-        // Turn 2 Skill02 3-hit (30%/30%/40% of 250%, SP 15) if 后手 active (consumes 后手) else Skill01 250% (SP 15).
-        // Passive 800201004 虚数护甲 has params=[0] and only attaches visual effect in 4.7.0 ConfigAbility.
-        "8002010" => {
-            let s1 = find_skill("800201001")?; // 颂歌光束 params=[2.5], spHit=15
-            let s2 = find_skill("800201002")?; // 颂歌爆发 params=[2.5], spHit=15 (3 hits: 0.3/0.3/0.4)
-            let s3 = find_skill("800201003")?; // 颂歌震荡 params=[2.5, 1], spHit=10
-            let _sp = find_skill("800201004")?; // 虚数护甲 params=[0]
-            let s3_mult = param_bp(s3, 0)?;
-            let s3_sp = sp_milli(s3)?;
-            let skills = vec![
-                EnemySkillPlan {
-                    id: s1.id.clone(),
-                    action: EnemySkillAction::SingleAttack {
-                        element: Element::Imaginary,
-                        multiplier_bp: param_bp(s1, 0)?,
-                        sp_hit_milli: sp_milli(s1)?,
-                        on_hit: None,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s2.id.clone(),
-                    action: EnemySkillAction::SplitSingleAttack {
-                        element: Element::Imaginary,
-                        splits_bp: [3_000, 3_000, 4_000],
-                        multiplier_bp: param_bp(s2, 0)?,
-                        sp_hit_milli: sp_milli(s2)?,
-                        clear_enhanced_after: true,
-                        set_overheat_after: false,
-                        on_final_hit: None,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s3.id.clone(),
-                    action: EnemySkillAction::BlastAttackGainEnhancedDamage {
-                        element: Element::Imaginary,
-                        main_multiplier_bp: s3_mult,
-                        adjacent_multiplier_bp: s3_mult,
-                        sp_hit_milli: s3_sp,
-                        adjacent_sp_hit_milli: s3_sp,
-                        damage_bonus_bp: param_bp(s3, 1)?,
-                    },
-                },
-            ];
-            Ok(Some(EliteKitSpec {
-                selector: EnemyActionSelector::Elite(EliteAiKind::ImaginaryWeaver),
-                actions_per_turn: 1,
-                summon_specs: Vec::new(),
-                passive: EnemyPassiveKind::None,
-                skills,
-            }))
-        }
-        // 8012010 虚卒•掠夺者: Alternates Skill01 (3-hit 25%/25%/50% of 250% Imaginary, SP 10, ICD 1/CD 1, w=0.1)
-        // and Skill02 (4-hit 20%/20%/20%/40% of 150% Imaginary Blast, SP 5, ICD 2/CD 2, w=0.2); prefers Distorter lock.
-        // Passive 801201003 only attaches visual EffectController in 4.7.0 ConfigAbility (PassiveSpeedUp is never added).
-        "8012010" => {
-            let s1 = find_skill("801201001")?; // 狩猎之刃 params=[2.5], spHit=10 (0.25/0.25/0.50)
-            let s2 = find_skill("801201002")?; // 涡旋跃袭 params=[1.5], spHit=5 (0.2/0.2/0.2/0.4 Blast)
-            let _sp = find_skill("801201003")?; // PassiveSkill01 (visual only in 4.7.0)
-            let s2_mult = param_bp(s2, 0)?;
-            let s2_sp = sp_milli(s2)?;
-            let skills = vec![
-                EnemySkillPlan {
-                    id: s1.id.clone(),
-                    action: EnemySkillAction::SplitSingleAttack {
-                        element: Element::Imaginary,
-                        splits_bp: [2_500, 2_500, 5_000],
-                        multiplier_bp: param_bp(s1, 0)?,
-                        sp_hit_milli: sp_milli(s1)?,
-                        clear_enhanced_after: false,
-                        set_overheat_after: false,
-                        on_final_hit: None,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s2.id.clone(),
-                    action: EnemySkillAction::SplitBlastAttack {
-                        element: Element::Imaginary,
-                        splits_bp: [2_000, 2_000, 2_000, 4_000],
-                        main_multiplier_bp: s2_mult,
-                        adjacent_multiplier_bp: s2_mult,
-                        sp_hit_milli: s2_sp,
-                        adjacent_sp_hit_milli: s2_sp,
-                    },
-                },
-            ];
-            Ok(Some(EliteKitSpec {
-                selector: EnemyActionSelector::CooldownWeighted(vec![
-                    CooldownDecision {
-                        skill_index: 0,
-                        weight_bp: 1_000,
-                        initial_cd: 0,
-                        cd: 0,
-                    },
-                    CooldownDecision {
-                        skill_index: 1,
-                        weight_bp: 2_000,
-                        initial_cd: 1,
-                        cd: 1,
-                    },
-                ]),
-                actions_per_turn: 1,
-                summon_specs: Vec::new(),
-                passive: EnemyPassiveKind::None,
-                skills,
-            }))
-        }
-        // 8012020 虚卒•篡改者: Skill01 locks ally for enemy team + +10% Vulnerability (when teammates>=1, living_allies>1, none locked);
-        // Skill02 deals 500% Quantum Single (SP 15) and clears caster's TargetLock (also removed when caster dies).
-        "8012020" => {
-            let s1 = find_skill("801202001")?; // 虚无命意 params=[1, 0.1]
-            let s2 = find_skill("801202002")?; // 无影虚击 params=[5], spHit=15
-            let skills = vec![
-                EnemySkillPlan {
-                    id: s1.id.clone(),
-                    action: EnemySkillAction::LockTeamTarget {
-                        vulnerability_bp: param_bp(s1, 1)?,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s2.id.clone(),
-                    action: EnemySkillAction::ClearTeamLockAndSingleAttack {
-                        element: Element::Quantum,
-                        multiplier_bp: param_bp(s2, 0)?,
-                        sp_hit_milli: sp_milli(s2)?,
-                    },
-                },
-            ];
-            Ok(Some(EliteKitSpec {
-                selector: EnemyActionSelector::Elite(EliteAiKind::VoidrangerDistorter),
-                actions_per_turn: 1,
-                summon_specs: Vec::new(),
-                passive: EnemyPassiveKind::None,
-                skills,
-            }))
-        }
-        // 8012030 虚卒•抹消者: Skill01 3-hit (33%/33%/34% of 400% Imaginary, SP 15) applies 起爆 (75% ATK Imaginary Additional DMG,
-        // 2t, 4 charges, dispellable) and enters 超负荷 (Overheat); Skill02 clears 超负荷. Prefers Distorter lock.
-        "8012030" => {
-            let s1 = find_skill("801203001")?; // 虚灼炮攻 params=[4, 0.75, 0.4], spHit=15
-            let s2 = find_skill("801203002")?; // 热障阻塞 params=[]
-            let skills = vec![
-                EnemySkillPlan {
-                    id: s1.id.clone(),
-                    action: EnemySkillAction::SplitSingleAttack {
-                        element: Element::Imaginary,
-                        splits_bp: [3_300, 3_300, 3_400],
-                        multiplier_bp: param_bp(s1, 0)?,
-                        sp_hit_milli: sp_milli(s1)?,
-                        clear_enhanced_after: false,
-                        set_overheat_after: true,
-                        on_final_hit: Some(EnemyOnHit::DetonateMark {
-                            base_chance_bp: 10_000,
-                            multiplier_bp: param_bp(s1, 1)?,
-                            charges: 4,
-                            turns: 2,
-                        }),
-                    },
-                },
-                EnemySkillPlan {
-                    id: s2.id.clone(),
-                    action: EnemySkillAction::ClearOverheat,
-                },
-            ];
-            Ok(Some(EliteKitSpec {
-                selector: EnemyActionSelector::Elite(EliteAiKind::VoidrangerEliminator),
-                actions_per_turn: 1,
-                summon_specs: Vec::new(),
-                passive: EnemyPassiveKind::None,
                 skills,
             }))
         }

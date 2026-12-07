@@ -604,5 +604,75 @@ pub(super) fn resolve_verified_skill(
     }
 }
 
+pub(super) fn find_skill<'a>(
+    raw: &'a RawEnemy,
+    skill_id: &str,
+) -> Result<&'a RawSkill, BattleError> {
+    raw.skills
+        .iter()
+        .find(|skill| skill.id == skill_id)
+        .ok_or_else(|| {
+            BattleError::InvalidInput(format!("enemy {} missing skill {skill_id}", raw.id))
+        })
+}
+
+pub(super) fn param_bp(raw: &RawEnemy, skill: &RawSkill, idx: usize) -> Result<u32, BattleError> {
+    let value = skill.params.get(idx).copied().ok_or_else(|| {
+        BattleError::InvalidInput(format!(
+            "enemy {} skill {} missing param[{idx}]",
+            raw.id, skill.id
+        ))
+    })?;
+    ratio_to_bp(value, "skillParam", &raw.id)
+}
+
+#[allow(dead_code)]
+pub(super) fn param_u32(raw: &RawEnemy, skill: &RawSkill, idx: usize) -> Result<u32, BattleError> {
+    let value = skill.params.get(idx).copied().ok_or_else(|| {
+        BattleError::InvalidInput(format!(
+            "enemy {} skill {} missing param[{idx}]",
+            raw.id, skill.id
+        ))
+    })?;
+    scaled_u32(value, "skillParam", &raw.id)
+}
+
+pub(super) fn param_u16_bp(
+    raw: &RawEnemy,
+    skill: &RawSkill,
+    idx: usize,
+) -> Result<u16, BattleError> {
+    u16::try_from(param_bp(raw, skill, idx)?).map_err(|_| {
+        BattleError::InvalidInput(format!(
+            "enemy {} skill {} param[{idx}] overflow",
+            raw.id, skill.id
+        ))
+    })
+}
+
+pub(super) fn param_turns(
+    raw: &RawEnemy,
+    skill: &RawSkill,
+    idx: usize,
+) -> Result<u32, BattleError> {
+    let value = skill.params.get(idx).copied().ok_or_else(|| {
+        BattleError::InvalidInput(format!(
+            "enemy {} skill {} missing param[{idx}]",
+            raw.id, skill.id
+        ))
+    })?;
+    scaled_u32(value, "turns", &raw.id)
+}
+
+pub(super) fn sp_milli(raw: &RawEnemy, skill: &RawSkill) -> Result<u32, BattleError> {
+    let base = skill.sp_hit_base.ok_or_else(|| {
+        BattleError::InvalidInput(format!(
+            "enemy {} skill {} missing spHitBase",
+            raw.id, skill.id
+        ))
+    })?;
+    scaled_u32(base * 1_000.0, "spHitBase", &raw.id)
+}
+
 #[cfg(test)]
 mod tests;

@@ -12598,6 +12598,7 @@ impl Battle<'_> {
 
     #[expect(clippy::too_many_lines)]
     pub(super) fn expire_official_enemy_buffs(&mut self, actor: usize) {
+        self.dispatch_enemy_expire_buffs(actor);
         let turns = self.units[actor].normal_turns;
         let is_grizzly = matches!(
             &self.plan.units[actor].kit,
@@ -13255,6 +13256,9 @@ impl Battle<'_> {
 
     #[expect(clippy::too_many_lines)]
     pub(super) fn on_official_enemy_allow_action(&mut self, actor: usize, kit: &OfficialEnemyKit) {
+        if self.dispatch_enemy_allow_action(actor, kit) {
+            return;
+        }
         if self.units[actor]
             .enemy_state
             .stealth_break_vuln_pending_clear
@@ -15241,6 +15245,7 @@ impl Battle<'_> {
 
     #[expect(clippy::too_many_lines)]
     fn on_enemies_attacked_by_ally(&mut self, attacker: usize, attacked_enemies: &[usize]) {
+        self.dispatch_enemies_attacked_by_ally(attacker, attacked_enemies);
         self.cleanse_terrified_on_attack(attacker, attacked_enemies);
         for &enemy in attacked_enemies {
             if std::mem::take(&mut self.units[enemy].enemy_state.guard_triggered_in_attack)
@@ -15885,6 +15890,9 @@ impl Battle<'_> {
 
     #[expect(clippy::too_many_lines)]
     pub(super) fn on_enemy_break_recovered(&mut self, actor: usize) {
+        if self.dispatch_enemy_break_recovered(actor) {
+            return;
+        }
         let elite_kind = match &self.plan.units[actor].kit {
             Kit::OfficialEnemy(kit) => match kit.selector {
                 EnemyActionSelector::Elite(kind) => Some(kind),
@@ -16465,6 +16473,9 @@ impl Battle<'_> {
 
     #[expect(clippy::too_many_lines)]
     fn on_enemy_weakness_broken(&mut self, actor: usize, target: usize) {
+        if self.dispatch_enemy_weakness_broken(actor, target) {
+            return;
+        }
         let (elite_kind, passive) = match &self.plan.units[target].kit {
             Kit::OfficialEnemy(kit) => (
                 match kit.selector {
@@ -16640,11 +16651,11 @@ impl Battle<'_> {
             _ if matches!(passive, EnemyPassiveKind::DeathrattleExplodeAdjacent { .. }) => {
                 // Automaton Spider preserves Charge state through Weakness Break.
             }
-            Some(EliteAiKind::ImaginaryWeaver) => {
-                // XP_Minion02_00_Attack (后手) has OnBeingBreak -> RemoveSelfModifier; AIFlag persists.
-                had_enhanced = state.enhanced_state || state.enhanced_damage_bonus_bp > 0;
-                state.enhanced_state = false;
-                state.enhanced_damage_bonus_bp = 0;
+            Some(EliteAiKind::HertaStation(ai))
+                if let Some(cleared) =
+                    super::enemy::herta_station::on_weakness_broken(ai, state) =>
+            {
+                had_enhanced = cleared;
             }
             Some(EliteAiKind::AutomatonGrizzly) => {
                 // Monster_Mecha03_00_BreakResetCharge: if Overloaded (W1_Mecha02_AttackBuff), clear buff and reset AIFlag=4.
@@ -16664,9 +16675,6 @@ impl Battle<'_> {
                 had_enhanced = state.enhanced_state;
                 state.enhanced_state = false;
                 state.ai_flag = if state.ai_flag <= 5 { 9 } else { 10 };
-            }
-            Some(EliteAiKind::VoidrangerDistorter | EliteAiKind::VoidrangerEliminator) => {
-                // Neither MMonster_AML_Minion03_00_Target nor MMonster_AML_Minion04_00_Overheat clears on Break.
             }
             Some(EliteAiKind::FrigidProwler) => {
                 had_enhanced = state.attack_bonus_bp > 0;
@@ -17961,6 +17969,9 @@ impl Battle<'_> {
 
     #[expect(clippy::too_many_lines)]
     fn on_official_enemy_defeated(&mut self, dead_enemy: usize, killer: usize) {
+        if self.dispatch_enemy_defeated(dead_enemy, killer) {
+            return;
+        }
         self.units[dead_enemy].enemy_state.supported_by.clear();
         self.units[dead_enemy].enemy_state.vanity_crown = None;
         self.units[dead_enemy].enemy_state.vanity_attack_damage = 0;
@@ -19138,39 +19149,7 @@ impl Battle<'_> {
         }
     }
 
-    fn apply_enemy_dot_spec(&mut self, actor: usize, target: usize, spec: EnemyDotSpec) {
-        if self.units[target].hp == 0 {
-            return;
-        }
-        let damage = match spec.scale {
-            EnemyDotScale::Attack(bp) => DotScale::Attack(bp),
-            EnemyDotScale::TargetMaxHp(hp_bp) => DotScale::TargetHp {
-                hp_bp,
-                attack_cap_bp: u16::MAX,
-            },
-            EnemyDotScale::TargetMaxHpCapped {
-                hp_bp,
-                attack_cap_bp,
-            } => DotScale::TargetHp {
-                hp_bp,
-                attack_cap_bp,
-            },
-        };
-        self.apply_skill_dot(
-            actor,
-            target,
-            spec.base_chance_bp,
-            SkillDot {
-                element: spec.element,
-                damage,
-                origin: Action::Basic,
-                turns: spec.turns,
-                max_stacks: spec.max_stacks,
-            },
-        );
-    }
-
-    fn resolve_official_enemy_non_repeating_bounce(
+    pub(super) fn resolve_official_enemy_non_repeating_bounce(
         &mut self,
         actor: usize,
         primary: usize,
@@ -19279,7 +19258,7 @@ impl Battle<'_> {
         self.trigger_supporting_fire(actor, primary);
     }
 
-    fn select_official_enemy_target(&mut self, actor: usize) -> Option<usize> {
+    pub(super) fn select_official_enemy_target(&mut self, actor: usize) -> Option<usize> {
         let taunt = self.allies().find(|&owner| {
             self.is_targetable(owner)
                 && self
@@ -19305,7 +19284,7 @@ impl Battle<'_> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn resolve_official_enemy_repeated_single_hit(
+    pub(super) fn resolve_official_enemy_repeated_single_hit(
         &mut self,
         actor: usize,
         target: usize,
@@ -19378,7 +19357,7 @@ impl Battle<'_> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn resolve_official_enemy_split_single_hit(
+    pub(super) fn resolve_official_enemy_split_single_hit(
         &mut self,
         actor: usize,
         target: usize,
@@ -19480,7 +19459,7 @@ impl Battle<'_> {
         }
     }
 
-    fn resolve_official_enemy_single_hit(
+    pub(super) fn resolve_official_enemy_single_hit(
         &mut self,
         actor: usize,
         target: usize,
@@ -19544,7 +19523,7 @@ impl Battle<'_> {
         }
     }
 
-    fn resolve_official_enemy_multi_hit(
+    pub(super) fn resolve_official_enemy_multi_hit(
         &mut self,
         actor: usize,
         primary: usize,
@@ -19558,7 +19537,7 @@ impl Battle<'_> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn resolve_official_enemy_multi_hit_with_random_debuff(
+    pub(super) fn resolve_official_enemy_multi_hit_with_random_debuff(
         &mut self,
         actor: usize,
         primary: usize,
@@ -19670,7 +19649,7 @@ impl Battle<'_> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn resolve_official_enemy_bounce(
+    pub(super) fn resolve_official_enemy_bounce(
         &mut self,
         actor: usize,
         primary: usize,
@@ -19775,7 +19754,7 @@ impl Battle<'_> {
         self.trigger_supporting_fire(actor, primary);
     }
 
-    fn resolve_official_enemy_liberation_bounce(
+    pub(super) fn resolve_official_enemy_liberation_bounce(
         &mut self,
         actor: usize,
         element: Element,
@@ -19864,281 +19843,6 @@ impl Battle<'_> {
         self.trigger_supporting_fire(actor, first_target);
     }
 
-    fn apply_enemy_post_hit_effects(
-        &mut self,
-        actor: usize,
-        target: usize,
-        on_hit: Option<EnemyOnHit>,
-    ) {
-        if self.units[target].hp == 0 {
-            return;
-        }
-        let upgraded_reverberation = self.trigger_reverberation_on_hit(actor, target);
-        self.wake_alien_dream(target);
-        if self.units[actor]
-            .enemy_state
-            .nikador_titan_imprison_this_action
-        {
-            let delay_bp = match &self.plan.units[actor].kit {
-                Kit::OfficialEnemy(kit) => match kit.passive {
-                    EnemyPassiveKind::NikadorBoss {
-                        titan_break_delay_bp,
-                        ..
-                    } => titan_break_delay_bp,
-                    _ => 3_000,
-                },
-                _ => 3_000,
-            };
-            self.apply_enemy_on_hit_effect(
-                actor,
-                target,
-                EnemyOnHit::Imprisonment {
-                    base_chance_bp: 10_000,
-                    delay_bp,
-                    slow_bp: 1_000,
-                },
-                upgraded_reverberation,
-            );
-        }
-        if matches!(
-            &self.plan.units[actor].kit,
-            Kit::OfficialEnemy(kit)
-                if matches!(
-                    kit.passive,
-                    EnemyPassiveKind::PolluxBoss { .. } | EnemyPassiveKind::PolluxArmSharedHp { .. }
-                )
-        ) && self.is_party_unit(target)
-        {
-            self.units[target].pollux_thirst_blood = true;
-        }
-        let Some(effect) = on_hit else {
-            return;
-        };
-        self.apply_enemy_on_hit_effect(actor, target, effect, upgraded_reverberation);
-    }
-
-    #[expect(clippy::too_many_lines)]
-    fn apply_enemy_on_hit_effect(
-        &mut self,
-        actor: usize,
-        target: usize,
-        effect: EnemyOnHit,
-        upgraded_reverberation: bool,
-    ) {
-        if self.units[target].hp == 0 {
-            return;
-        }
-        match effect {
-            EnemyOnHit::Debuff {
-                kind,
-                base_chance_bp,
-                magnitude_bp,
-                turns,
-            } => {
-                if self.roll_status(actor, target, base_chance_bp, false) {
-                    let debuff_kind = match kind {
-                        EnemyDebuffKind::DefenseDown => DebuffKind::DefenseDown,
-                        EnemyDebuffKind::Slow => DebuffKind::Slow,
-                        EnemyDebuffKind::Weaken => DebuffKind::Weaken,
-                        EnemyDebuffKind::EffectResistanceDown => DebuffKind::EffectResistanceDown,
-                        EnemyDebuffKind::Vulnerability => DebuffKind::Vulnerability,
-                    };
-                    self.apply_debuff(actor, target, debuff_kind, magnitude_bp, turns);
-                }
-            }
-            EnemyOnHit::ActionDelay {
-                base_chance_bp,
-                delay_bp,
-            } => {
-                if self.roll_status(actor, target, base_chance_bp, false) {
-                    self.delay_action(actor, target, delay_bp);
-                }
-            }
-            EnemyOnHit::Dot {
-                element,
-                scale,
-                base_chance_bp,
-                turns,
-            } => {
-                let (damage, max_stacks) = match scale {
-                    EnemyDotScale::Attack(bp) => (DotScale::Attack(bp), 5),
-                    EnemyDotScale::TargetMaxHp(hp_bp) => (
-                        DotScale::TargetHp {
-                            hp_bp,
-                            attack_cap_bp: u16::MAX,
-                        },
-                        5,
-                    ),
-                    EnemyDotScale::TargetMaxHpCapped {
-                        hp_bp,
-                        attack_cap_bp,
-                    } => (
-                        DotScale::TargetHp {
-                            hp_bp,
-                            attack_cap_bp,
-                        },
-                        1,
-                    ),
-                };
-                self.apply_skill_dot(
-                    actor,
-                    target,
-                    base_chance_bp,
-                    SkillDot {
-                        element,
-                        damage,
-                        origin: Action::Basic,
-                        turns,
-                        max_stacks,
-                    },
-                );
-            }
-            EnemyOnHit::WindShearStacks {
-                stacks,
-                scale,
-                base_chance_bp,
-                turns,
-                max_stacks,
-            } => {
-                let damage = match scale {
-                    EnemyDotScale::Attack(bp) => DotScale::Attack(bp),
-                    EnemyDotScale::TargetMaxHp(hp_bp) => DotScale::TargetHp {
-                        hp_bp,
-                        attack_cap_bp: u16::MAX,
-                    },
-                    EnemyDotScale::TargetMaxHpCapped {
-                        hp_bp,
-                        attack_cap_bp,
-                    } => DotScale::TargetHp {
-                        hp_bp,
-                        attack_cap_bp,
-                    },
-                };
-                for _ in 0..stacks {
-                    self.apply_skill_dot(
-                        actor,
-                        target,
-                        base_chance_bp,
-                        SkillDot {
-                            element: Element::Wind,
-                            damage,
-                            origin: Action::Basic,
-                            turns,
-                            max_stacks,
-                        },
-                    );
-                }
-            }
-            EnemyOnHit::Reverberation {
-                base_chance_bp,
-                turns,
-                shake_delay_bp,
-            } => {
-                if !upgraded_reverberation
-                    && !self.has_reverberation_or_strong(target)
-                    && self.roll_status(actor, target, base_chance_bp, false)
-                {
-                    self.apply_debuff(
-                        actor,
-                        target,
-                        DebuffKind::Reverberation,
-                        u32::from(shake_delay_bp),
-                        turns,
-                    );
-                }
-            }
-            EnemyOnHit::Freeze {
-                base_chance_bp,
-                damage_multiplier_bp,
-                turns,
-            } => {
-                self.apply_skill_freeze(
-                    actor,
-                    target,
-                    base_chance_bp,
-                    turns,
-                    damage_multiplier_bp,
-                    Action::Basic,
-                );
-            }
-            EnemyOnHit::Entanglement {
-                base_chance_bp,
-                delay_bp,
-                damage_multiplier_bp,
-            } => {
-                if self.roll_status(actor, target, base_chance_bp, true) {
-                    self.apply_enemy_entanglement(actor, target, delay_bp, damage_multiplier_bp);
-                }
-            }
-            EnemyOnHit::Imprisonment {
-                base_chance_bp,
-                delay_bp,
-                slow_bp,
-            } => {
-                if !self.has_skill_imprisonment_from(actor, target)
-                    && self.roll_status(actor, target, base_chance_bp, true)
-                {
-                    self.apply_skill_imprisonment(actor, target, slow_bp, delay_bp);
-                }
-            }
-            EnemyOnHit::Terrified { base_chance_bp } => {
-                if !self.has_terrified_or_fear(target)
-                    && self.roll_status(actor, target, base_chance_bp, false)
-                {
-                    self.apply_terrified(actor, target);
-                }
-            }
-            EnemyOnHit::Outrage {
-                base_chance_bp,
-                turns,
-            } => {
-                if self.roll_status(actor, target, base_chance_bp, true) {
-                    self.apply_debuff(actor, target, DebuffKind::Outrage, 0, turns);
-                }
-            }
-            EnemyOnHit::DetonateMark {
-                base_chance_bp,
-                multiplier_bp,
-                charges,
-                turns,
-            } => {
-                if self.roll_status(actor, target, base_chance_bp, false) {
-                    self.apply_detonate_mark(actor, target, multiplier_bp, charges, turns);
-                }
-            }
-            EnemyOnHit::DeepFreeze {
-                base_chance_bp,
-                slow_per_stack_bp,
-                ice_res_down_per_stack_bp,
-                max_stacks,
-            } => {
-                if self.roll_status(actor, target, base_chance_bp, false) {
-                    self.apply_deep_freeze(
-                        actor,
-                        target,
-                        slow_per_stack_bp,
-                        ice_res_down_per_stack_bp,
-                        max_stacks,
-                    );
-                }
-            }
-            EnemyOnHit::StrongReverberation {
-                base_chance_bp,
-                delay_bp,
-                turns,
-            } => {
-                if self.roll_status(actor, target, base_chance_bp, true)
-                    && self.apply_debuff(actor, target, DebuffKind::StrongReverberation, 0, turns)
-                {
-                    if delay_bp > 0 {
-                        self.delay_action(actor, target, delay_bp);
-                    }
-                    self.notify_enemies_strong_reverberation(target);
-                }
-            }
-        }
-    }
-
     fn on_ally_attacked_by_enemy(&mut self, target: usize) {
         if self.units[target].hp == 0 || !self.is_party_unit(target) {
             return;
@@ -20187,7 +19891,7 @@ impl Battle<'_> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn resolve_official_enemy_split_single(
+    pub(super) fn resolve_official_enemy_split_single(
         &mut self,
         actor: usize,
         target: usize,
@@ -20278,7 +19982,7 @@ impl Battle<'_> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn resolve_official_enemy_split_all(
+    pub(super) fn resolve_official_enemy_split_all(
         &mut self,
         actor: usize,
         primary: usize,
@@ -20383,7 +20087,7 @@ impl Battle<'_> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn resolve_official_enemy_split_single_tail(
+    pub(super) fn resolve_official_enemy_split_single_tail(
         &mut self,
         actor: usize,
         target: usize,
@@ -23598,6 +23302,9 @@ impl Battle<'_> {
 
     #[expect(clippy::too_many_lines)]
     fn on_boss_phase_changed(&mut self, target: usize, new_phase: u8) {
+        if self.dispatch_boss_phase_changed(target, new_phase) {
+            return;
+        }
         let elite_kind = match &self.plan.units[target].kit {
             Kit::OfficialEnemy(kit) => match kit.selector {
                 EnemyActionSelector::Elite(kind) => Some(kind),
