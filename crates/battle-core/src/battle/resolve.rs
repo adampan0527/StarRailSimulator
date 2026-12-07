@@ -2176,6 +2176,7 @@ impl Battle<'_> {
             }
         }
         let flow = match skill.action {
+            EnemySkillAction::HertaStation(skill) => self.resolve_herta_station_skill(actor, skill),
             EnemySkillAction::SingleAttack {
                 element,
                 multiplier_bp,
@@ -3666,36 +3667,6 @@ impl Battle<'_> {
                 self.finish_enemy_action();
                 EnemyTurnFlow::Continue
             }
-            EnemySkillAction::StingHornAttack {
-                element,
-                hit_count,
-                total_multiplier_bp,
-                total_sp_hit_milli,
-            } => {
-                let taunt = self.allies().find(|&owner| {
-                    self.is_targetable(owner)
-                        && self
-                            .mechanics(owner)
-                            .is_some_and(|rules| rules.taunts_enemy(self, owner, actor))
-                });
-                let entangled = self
-                    .party_units()
-                    .find(|&unit| self.can_enemy_target(unit) && self.has_entanglement(unit));
-                if let Some(target) = taunt
-                    .or(entangled)
-                    .or_else(|| self.select_official_enemy_target(actor))
-                {
-                    self.resolve_official_enemy_sting_horn(
-                        actor,
-                        target,
-                        element,
-                        hit_count,
-                        total_multiplier_bp,
-                        total_sp_hit_milli,
-                    );
-                }
-                EnemyTurnFlow::Continue
-            }
             EnemySkillAction::FrigidStorm {
                 element,
                 hit_ratios_bp,
@@ -4784,41 +4755,6 @@ impl Battle<'_> {
                 self.finish_enemy_action();
                 self.resolve_follow_ups();
                 EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::BlastSelfDestructOutrage {
-                element,
-                main_multiplier_bp,
-                adjacent_multiplier_bp,
-                sp_hit_milli,
-                adjacent_sp_hit_milli,
-                outrage_chance_bp,
-                outrage_turns,
-            } => {
-                // Remove Deathrattle before ForceKill so 引爆扩散 does not trigger 蛰亡语.
-                self.units[actor].enemy_state.deathrattle_triggered = true;
-                self.units[actor].enemy_state.enhanced_state = false;
-                if let Some(primary) = self.select_official_enemy_target(actor) {
-                    let targets = self.blast_enemy_targets(
-                        primary,
-                        main_multiplier_bp,
-                        adjacent_multiplier_bp,
-                        sp_hit_milli,
-                        adjacent_sp_hit_milli,
-                    );
-                    self.resolve_official_enemy_multi_hit(actor, primary, &targets, element, None);
-                    for (target, _, _) in &targets {
-                        let target = *target;
-                        if self.units[target].hp > 0
-                            && self.roll_status(actor, target, outrage_chance_bp, true)
-                        {
-                            self.apply_debuff(actor, target, DebuffKind::Outrage, 0, outrage_turns);
-                        }
-                    }
-                }
-                if self.units[actor].hp > 0 {
-                    self.confirm_defeat(actor, actor);
-                }
-                EnemyTurnFlow::EndTurn
             }
             EnemySkillAction::StrongmanCharge {
                 element,
@@ -7835,187 +7771,6 @@ impl Battle<'_> {
                     }
                 }
                 EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::TrueStingDetonateWindShear {
-                element,
-                multiplier_bp,
-                sp_hit_milli,
-            } => {
-                // 8024011 Skill02 战争兵器: prefers ally with highest Wind Shear stacks, deals Wind damage,
-                // and immediately triggers 1x Wind Shear DoT if target has Wind Shear.
-                let target = self
-                    .random_party_target_matching(|battle, unit| {
-                        battle.has_elemental_dot(unit, Element::Wind)
-                    })
-                    .or_else(|| self.select_official_enemy_target(actor));
-                if let Some(target) = target {
-                    self.resolve_official_enemy_single_hit(
-                        actor,
-                        target,
-                        element,
-                        multiplier_bp,
-                        sp_hit_milli,
-                        None,
-                    );
-                    if self.units[target].hp > 0 && self.has_elemental_dot(target, Element::Wind) {
-                        self.detonate_dots(actor, target, Element::Wind, 10_000, Action::Skill);
-                    }
-                }
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::TrueStingBreed => {
-                self.notify_active_ability(actor);
-                let phase = self.units[actor].enemy_state.boss_phase;
-                if phase <= 1 {
-                    self.summon_specific_enemy(actor, "8022010", None);
-                } else {
-                    self.summon_specific_enemy(actor, "8022020", None);
-                    self.summon_specific_enemy(actor, "8022010", None);
-                }
-                self.finish_enemy_action();
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::TrueStingSwarmOnslaught {
-                main_multiplier_bp,
-                sp_hit_milli,
-                wind_shear_bp,
-                wind_shear_turns,
-                wind_shear_max_stacks,
-                minion_multiplier_bp,
-                minion_sp_hit_milli,
-                rally_minions,
-            } => {
-                if self.units[actor].enemy_state.enhanced_state {
-                    self.units[actor].enemy_state.enhanced_state = false;
-                    self.emit(
-                        EventKind::StatusExpired(StatusKind::EnemyEnhanced),
-                        Some(actor),
-                        Some(actor),
-                    );
-                }
-                if rally_minions {
-                    // Cleanse control debuffs & Weakness Break on all living Swarm teammates,
-                    // then each Swarm teammate performs its Skill03 follow-up on a random ally.
-                    let teammates: Vec<_> = self
-                        .enemies()
-                        .filter(|&unit| {
-                            unit != actor
-                                && self.units[unit].hp > 0
-                                && matches!(
-                                    &self.plan.units[unit].kit,
-                                    Kit::OfficialEnemy(other)
-                                        if matches!(
-                                            other.enemy_id.as_str(),
-                                            "8022010" | "8022020" | "8024011"
-                                        )
-                                )
-                        })
-                        .collect();
-                    for mate in teammates {
-                        self.units[mate].frozen = None;
-                        self.units[mate].entanglement = None;
-                        self.units[mate]
-                            .debuffs
-                            .retain(|status| !status.kind.is_control());
-                        let mate_max_toughness = self.plan.units[mate].kit.max_toughness();
-                        if self.units[mate].toughness == 0 && mate_max_toughness > 0 {
-                            self.set_toughness(actor, mate, mate_max_toughness);
-                        }
-                        if let Some(target) = self.random_party_target_matching(|_, _| true) {
-                            self.resolve_official_enemy_single_hit(
-                                mate,
-                                target,
-                                Element::Wind,
-                                minion_multiplier_bp,
-                                minion_sp_hit_milli,
-                                Some(EnemyOnHit::WindShearStacks {
-                                    stacks: 1,
-                                    scale: EnemyDotScale::Attack(wind_shear_bp),
-                                    base_chance_bp: 10_000,
-                                    turns: wind_shear_turns,
-                                    max_stacks: wind_shear_max_stacks,
-                                }),
-                            );
-                        }
-                    }
-                }
-                let targets: Vec<_> = self
-                    .party_units()
-                    .filter(|&unit| self.can_enemy_target(unit))
-                    .collect();
-                if let Some(&primary) = targets.first() {
-                    self.resolve_official_enemy_split_aoe(
-                        actor,
-                        primary,
-                        &targets,
-                        Element::Wind,
-                        &[10_000],
-                        main_multiplier_bp,
-                        sp_hit_milli,
-                        Some(EnemyOnHit::WindShearStacks {
-                            stacks: 1,
-                            scale: EnemyDotScale::Attack(wind_shear_bp),
-                            base_chance_bp: 10_000,
-                            turns: wind_shear_turns,
-                            max_stacks: wind_shear_max_stacks,
-                        }),
-                    );
-                }
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::StarcrusherRadiantVenom {
-                element,
-                multiplier_bp,
-                sp_hit_milli,
-                entangle_chance_bp,
-                entangle_delay_bp,
-                entangle_dot_bp,
-            } => {
-                // 8025010 Skill02 辐裂蛰毒: prefers ally NOT currently Entangled, deals Quantum Single,
-                // inflicts Entanglement, and summons 1x 8022030 蚀蛰虫.
-                let target = self
-                    .random_party_target_matching(|battle, unit| {
-                        battle.units[unit].entanglement.is_none()
-                    })
-                    .or_else(|| self.select_official_enemy_target(actor));
-                if let Some(target) = target {
-                    self.resolve_official_enemy_single_hit(
-                        actor,
-                        target,
-                        element,
-                        multiplier_bp,
-                        sp_hit_milli,
-                        Some(EnemyOnHit::Entanglement {
-                            base_chance_bp: entangle_chance_bp,
-                            delay_bp: entangle_delay_bp,
-                            damage_multiplier_bp: entangle_dot_bp,
-                        }),
-                    );
-                }
-                self.summon_specific_enemy(actor, "8022030", None);
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::StarcrusherCarapace {
-                is_phase2,
-                dr_bp,
-                next_turn_delay_ratio_bp,
-            } => {
-                self.notify_active_ability(actor);
-                let state = &mut self.units[actor].enemy_state;
-                let was_enhanced = state.enhanced_state;
-                state.enhanced_state = true;
-                state.aux_flag = is_phase2;
-                state.damage_reduction_bp = dr_bp;
-                state.next_turn_delay_ratio_bp = Some(next_turn_delay_ratio_bp);
-                if !was_enhanced {
-                    self.emit(
-                        EventKind::StatusApplied(StatusKind::EnemyEnhanced),
-                        Some(actor),
-                        Some(actor),
-                    );
-                }
-                self.finish_enemy_action();
-                EnemyTurnFlow::EndTurn
             }
             EnemySkillAction::SamSingleAttack {
                 element,
@@ -12433,7 +12188,7 @@ impl Battle<'_> {
         flow
     }
 
-    fn blast_enemy_targets(
+    pub(super) fn blast_enemy_targets(
         &self,
         primary: usize,
         main_multiplier_bp: u32,
@@ -13518,7 +13273,7 @@ impl Battle<'_> {
         }
     }
 
-    fn random_party_target_matching<F>(&mut self, mut predicate: F) -> Option<usize>
+    pub(super) fn random_party_target_matching<F>(&mut self, mut predicate: F) -> Option<usize>
     where
         F: FnMut(&Self, usize) -> bool,
     {
@@ -15164,7 +14919,7 @@ impl Battle<'_> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn resolve_official_enemy_split_aoe(
+    pub(super) fn resolve_official_enemy_split_aoe(
         &mut self,
         actor: usize,
         primary: usize,
@@ -16619,23 +16374,6 @@ impl Battle<'_> {
                 state.aux_counter = 0;
                 state.ai_flag = 1;
                 // Safeguard break delay & vulnerability are handled in the passive match below.
-            }
-            Some(EliteAiKind::LesserSting) => {
-                had_enhanced = state.enhanced_state;
-                state.enhanced_state = false;
-                state.ai_flag = 1;
-            }
-            Some(EliteAiKind::TrueStingBoss) => {
-                if state.enhanced_state {
-                    had_enhanced = true;
-                    state.enhanced_state = false;
-                    if state.ai_flag == 5 {
-                        state.ai_flag = 6;
-                    }
-                }
-            }
-            Some(EliteAiKind::StarcrusherSwarmKing) => {
-                // Carapace break splash, Vulnerability, and Phase 2 charge cancellation are handled in the passive match below.
             }
             Some(
                 EliteAiKind::Vagrant
@@ -20251,7 +19989,7 @@ impl Battle<'_> {
         self.notify_enemies_enemy_attacked();
     }
 
-    fn resolve_official_enemy_sting_horn(
+    pub(super) fn resolve_official_enemy_sting_horn(
         &mut self,
         actor: usize,
         target: usize,
@@ -24283,7 +24021,12 @@ impl Battle<'_> {
         }
     }
 
-    fn summon_specific_enemy(&mut self, actor: usize, enemy_id: &str, delay_ratio_bp: Option<u32>) {
+    pub(super) fn summon_specific_enemy(
+        &mut self,
+        actor: usize,
+        enemy_id: &str,
+        delay_ratio_bp: Option<u32>,
+    ) {
         let living_enemies = self
             .enemies()
             .filter(|&unit| self.units[unit].hp > 0)
