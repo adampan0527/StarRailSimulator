@@ -176,16 +176,24 @@ impl OfficialEnemyKit {
                 EliteAiKind::Penacony(super::penacony::Ai::BossesB(
                     super::penacony::bosses_b::Ai::Sunday,
                 ))
-                | EliteAiKind::AquilaBoss
-                | EliteAiKind::AntiCreatorCore
+                | EliteAiKind::Amphoreus(super::amphoreus::Ai::Aquila(
+                    super::amphoreus::aquila::Ai::Aquila,
+                ))
+                | EliteAiKind::Amphoreus(super::amphoreus::Ai::BlackTideBosses(
+                    super::amphoreus::black_tide_bosses::Ai::AntiCreatorCore,
+                ))
                 | EliteAiKind::GuijiBoss,
             ) => 3,
             EnemyActionSelector::Elite(
                 EliteAiKind::Penacony(super::penacony::Ai::BossesB(
                     super::penacony::bosses_b::Ai::SamSwarm,
                 ))
-                | EliteAiKind::IrontombPhantom
-                | EliteAiKind::ZandarBoss,
+                | EliteAiKind::Amphoreus(super::amphoreus::Ai::BlackTideBosses(
+                    super::amphoreus::black_tide_bosses::Ai::IrontombPhantom,
+                ))
+                | EliteAiKind::Amphoreus(super::amphoreus::Ai::BlackTideBosses(
+                    super::amphoreus::black_tide_bosses::Ai::Zandar,
+                )),
             ) => 1,
             _ if self.enemy_id == "3024020" => 1,
             _ if self.rank_tier >= 3 => 2,
