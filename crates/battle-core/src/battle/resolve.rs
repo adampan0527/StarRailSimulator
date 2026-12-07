@@ -2709,52 +2709,6 @@ impl Battle<'_> {
                 }
                 EnemyTurnFlow::Continue
             }
-            EnemySkillAction::EnvoySkyfall {
-                element,
-                base_multiplier_bp,
-                bonus_multiplier_bp,
-                base_sp_hit_milli,
-                bonus_sp_hit_milli,
-            } => {
-                let target = self.units[actor]
-                    .enemy_state
-                    .locked_target
-                    .take()
-                    .filter(|&unit| self.can_enemy_target(unit))
-                    .or_else(|| self.select_official_enemy_target(actor));
-                self.units[actor].enemy_state.aux_flag = false;
-                self.units[actor].enemy_state.extra_action_enabled = true;
-                if let Some(target) = target {
-                    self.emit(
-                        EventKind::StatusExpired(StatusKind::TargetLock),
-                        Some(actor),
-                        Some(target),
-                    );
-                    let had_strong = self.has_strong_reverberation(target);
-                    let multiplier_bp = if had_strong {
-                        base_multiplier_bp.saturating_add(bonus_multiplier_bp)
-                    } else {
-                        base_multiplier_bp
-                    };
-                    let sp_hit_milli = if had_strong {
-                        bonus_sp_hit_milli
-                    } else {
-                        base_sp_hit_milli
-                    };
-                    self.resolve_official_enemy_single_hit(
-                        actor,
-                        target,
-                        element,
-                        multiplier_bp,
-                        sp_hit_milli,
-                        None,
-                    );
-                    if had_strong && self.units[target].hp > 0 {
-                        self.clear_strong_reverberation(target);
-                    }
-                }
-                EnemyTurnFlow::Continue
-            }
             EnemySkillAction::SelfTempDamageBuff {
                 damage_bonus_bp,
                 max_stacks,
@@ -2774,42 +2728,6 @@ impl Battle<'_> {
                 );
                 self.finish_enemy_action();
                 EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::MaleficApeSlam {
-                element,
-                multiplier_bp,
-                sp_hit_milli,
-                enter_weak_after,
-            } => {
-                let target = self.select_official_enemy_target(actor);
-                if let Some(target) = target {
-                    self.resolve_official_enemy_single_hit(
-                        actor,
-                        target,
-                        element,
-                        multiplier_bp,
-                        sp_hit_milli,
-                        None,
-                    );
-                }
-                let state = &mut self.units[actor].enemy_state;
-                state.aux_counter = state.aux_counter.saturating_sub(1);
-                if enter_weak_after {
-                    state.aux_flag = true;
-                }
-                let cleared_lock = if state.aux_counter == 0 {
-                    state.locked_target.take()
-                } else {
-                    None
-                };
-                if let Some(locked) = cleared_lock {
-                    self.emit(
-                        EventKind::StatusExpired(StatusKind::TargetLock),
-                        Some(actor),
-                        Some(locked),
-                    );
-                }
-                EnemyTurnFlow::EndTurn
             }
             EnemySkillAction::ClearWeakState => {
                 self.notify_active_ability(actor);
@@ -2840,34 +2758,6 @@ impl Battle<'_> {
                         element,
                         None,
                         Some((debuff, max_targets_gt2, max_targets_le2)),
-                    );
-                    self.apply_enemy_after_attack_passive(actor, kit, dot_hits);
-                }
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::BlastAttackMoonRageDot {
-                element,
-                main_multiplier_bp,
-                adjacent_multiplier_bp,
-                sp_hit_milli,
-                moon_rage_on_hit,
-            } => {
-                if let Some(primary) = self.select_official_enemy_target(actor) {
-                    let targets = self.blast_enemy_targets(
-                        primary,
-                        main_multiplier_bp,
-                        adjacent_multiplier_bp,
-                        sp_hit_milli,
-                        sp_hit_milli,
-                    );
-                    let target_ids: Vec<_> = targets.iter().map(|&(unit, _, _)| unit).collect();
-                    let dot_hits = self.count_enemy_passive_dot_targets(kit, &target_ids);
-                    let on_hit = self.units[actor]
-                        .enemy_state
-                        .moon_rage
-                        .then_some(moon_rage_on_hit);
-                    self.resolve_official_enemy_multi_hit(
-                        actor, primary, &targets, element, on_hit,
                     );
                     self.apply_enemy_after_attack_passive(actor, kit, dot_hits);
                 }
@@ -2917,32 +2807,6 @@ impl Battle<'_> {
                         Some(actor),
                         Some(actor),
                     );
-                }
-                self.finish_enemy_action();
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::InflictPranaSiphon {
-                base_chance_bp,
-                max_hp_reduction_bp,
-                turns,
-            } => {
-                self.notify_active_ability(actor);
-                if self.units[actor].enemy_state.enhanced_state {
-                    self.units[actor].enemy_state.enhanced_state = false;
-                    self.emit(
-                        EventKind::StatusExpired(StatusKind::EnemyEnhanced),
-                        Some(actor),
-                        Some(actor),
-                    );
-                }
-                let targets: Vec<_> = self
-                    .party_units()
-                    .filter(|&unit| self.can_enemy_target(unit))
-                    .collect();
-                for target in targets {
-                    if self.roll_status(actor, target, base_chance_bp, false) {
-                        self.apply_prana_siphon(actor, target, max_hp_reduction_bp, turns);
-                    }
                 }
                 self.finish_enemy_action();
                 EnemyTurnFlow::Continue
@@ -3444,21 +3308,6 @@ impl Battle<'_> {
                 }
                 EnemyTurnFlow::Continue
             }
-            EnemySkillAction::InflictAlchemistMark => {
-                self.notify_active_ability(actor);
-                let candidates: Vec<_> = self
-                    .party_units()
-                    .filter(|&unit| self.can_enemy_target(unit) && !self.has_thunderwoe_mark(unit))
-                    .collect();
-                if let Some(&chosen) = candidates.get(self.random_index(candidates.len())) {
-                    self.apply_thunderwoe_mark(actor, chosen);
-                    let state = &mut self.units[actor].enemy_state;
-                    state.aux_counter = state.aux_counter.saturating_add(1).min(2);
-                }
-                self.finish_enemy_action();
-                self.resolve_follow_ups();
-                EnemyTurnFlow::Continue
-            }
             EnemySkillAction::BlastAttackGainEnhancedDamage {
                 element,
                 main_multiplier_bp,
@@ -3673,60 +3522,6 @@ impl Battle<'_> {
                         Some(actor),
                         Some(actor),
                     );
-                }
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::SanctionDread {
-                element,
-                multiplier_bp,
-                sp_hit_milli,
-                on_hit,
-            } => {
-                let targets: Vec<_> = self
-                    .party_units()
-                    .filter(|&unit| self.can_enemy_target(unit))
-                    .map(|unit| (unit, multiplier_bp, sp_hit_milli))
-                    .collect();
-                if let Some(&(primary, _, _)) = targets.first() {
-                    self.resolve_official_enemy_multi_hit(
-                        actor,
-                        primary,
-                        &targets,
-                        element,
-                        Some(on_hit),
-                    );
-                }
-                self.advance_sanction_rate(actor);
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::SanctionEnchainment {
-                element,
-                hit_ratios_bp,
-                total_multiplier_bp,
-                total_sp_hit_milli,
-                on_hit,
-            } => {
-                let preferred = self
-                    .party_units()
-                    .find(|&unit| self.can_enemy_target(unit) && !self.has_any_imprisonment(unit));
-                if let Some(target) = preferred.or_else(|| self.select_official_enemy_target(actor))
-                {
-                    self.resolve_official_enemy_ratio_split_single(
-                        actor,
-                        target,
-                        element,
-                        &hit_ratios_bp,
-                        total_multiplier_bp,
-                        total_sp_hit_milli,
-                        Some(on_hit),
-                    );
-                }
-                if self.units[actor].enemy_state.enhanced_state {
-                    let remaining_turns = self.units[actor].enemy_state.ai_phase.saturating_sub(1);
-                    self.units[actor].enemy_state.ai_phase = remaining_turns;
-                    if remaining_turns == 0 {
-                        self.exit_sanction_mode(actor);
-                    }
                 }
                 EnemyTurnFlow::Continue
             }
@@ -4128,46 +3923,6 @@ impl Battle<'_> {
                         sp_hit_milli,
                     );
                 }
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::ShapeShifterSummon {
-                self_hp_cost_bp,
-                count,
-            } => {
-                self.notify_active_ability(actor);
-                let teammates = self
-                    .enemies()
-                    .filter(|&unit| unit != actor && self.units[unit].hp > 0)
-                    .count();
-                if teammates <= 3 {
-                    let cost = percentage_of(self.effective_max_hp(actor), self_hp_cost_bp);
-                    let hp_before = self.units[actor].hp;
-                    let hp_after = hp_before.saturating_sub(cost).max(1);
-                    let loss = hp_before.saturating_sub(hp_after);
-                    if loss > 0 {
-                        self.units[actor].hp = hp_after;
-                        self.enemy_hp_lost = self.enemy_hp_lost.saturating_add(loss);
-                    }
-                    self.summon_official_enemies(actor, count, false, &[]);
-                }
-                let any_rebirth_teammate = self.enemies().any(|unit| {
-                    unit != actor
-                        && self.units[unit].hp > 0
-                        && self.units[unit].enemy_state.has_rebirth()
-                });
-                if any_rebirth_teammate {
-                    let was_enhanced =
-                        std::mem::replace(&mut self.units[actor].enemy_state.enhanced_state, true);
-                    if !was_enhanced {
-                        self.emit(
-                            EventKind::StatusApplied(StatusKind::EnemyEnhanced),
-                            Some(actor),
-                            Some(actor),
-                        );
-                    }
-                }
-                self.finish_enemy_action();
-                self.resolve_follow_ups();
                 EnemyTurnFlow::Continue
             }
             EnemySkillAction::LoyalGuard { punchline_gain } => {
@@ -6681,7 +6436,7 @@ impl Battle<'_> {
                 EnemyTurnFlow::Continue
             }
             EnemySkillAction::Jarilo(skill) => self.resolve_jarilo_skill(actor, skill),
-            EnemySkillAction::Luofu(skill) => self.resolve_luofu_skill(actor, skill),
+            EnemySkillAction::Luofu(skill) => self.resolve_luofu_skill(actor, kit, skill),
             EnemySkillAction::SvarogArmCapture {
                 max_hp_ratio_bp,
                 sp_hit_milli,
@@ -11300,7 +11055,11 @@ impl Battle<'_> {
         targets
     }
 
-    fn count_enemy_passive_dot_targets(&self, kit: &OfficialEnemyKit, targets: &[usize]) -> usize {
+    pub(super) fn count_enemy_passive_dot_targets(
+        &self,
+        kit: &OfficialEnemyKit,
+        targets: &[usize],
+    ) -> usize {
         match kit.passive {
             EnemyPassiveKind::SearingMelt { .. } => targets
                 .iter()
@@ -11314,7 +11073,7 @@ impl Battle<'_> {
         }
     }
 
-    fn apply_enemy_after_attack_passive(
+    pub(super) fn apply_enemy_after_attack_passive(
         &mut self,
         actor: usize,
         kit: &OfficialEnemyKit,
@@ -13741,7 +13500,7 @@ impl Battle<'_> {
         }
     }
 
-    fn advance_sanction_rate(&mut self, enemy: usize) {
+    pub(super) fn advance_sanction_rate(&mut self, enemy: usize) {
         if self.units[enemy].hp == 0 || self.units[enemy].enemy_state.enhanced_state {
             return;
         }
@@ -13786,7 +13545,7 @@ impl Battle<'_> {
         self.summon_official_enemies(enemy, 2, false, &[0, 0]);
     }
 
-    fn exit_sanction_mode(&mut self, enemy: usize) {
+    pub(super) fn exit_sanction_mode(&mut self, enemy: usize) {
         let state = &mut self.units[enemy].enemy_state;
         if !state.enhanced_state {
             return;
@@ -14756,7 +14515,7 @@ impl Battle<'_> {
             Some(EliteAiKind::Jarilo(super::enemy::jarilo::Ai::Fragmentum(super::enemy::jarilo::fragmentum::Ai::FrigidProwler))) => {
                 self.units[actor].enemy_state.ai_flag = 1;
             }
-            Some(EliteAiKind::AurumatonGatekeeper)
+            Some(EliteAiKind::Luofu(super::enemy::luofu::Ai::Aurumaton(super::enemy::luofu::aurumaton::Ai::AurumatonGatekeeper)))
                 if self.units[actor].enemy_state.aux_flag
                     && !self.units[actor].enemy_state.enhanced_state
                     && !self.is_crowd_controlled(actor) =>
@@ -15379,7 +15138,9 @@ impl Battle<'_> {
                 multi_locked = std::mem::take(&mut state.multi_locked_targets);
                 extra_break_delay_bp = 5_000;
             }
-            Some(EliteAiKind::AurumatonSpectralEnvoy) => {
+            Some(EliteAiKind::Luofu(super::enemy::luofu::Ai::Aurumaton(
+                super::enemy::luofu::aurumaton::Ai::AurumatonSpectralEnvoy,
+            ))) => {
                 if matches!(state.ai_flag, 2 | 4) {
                     state.ai_flag -= 1;
                 }
@@ -15387,7 +15148,9 @@ impl Battle<'_> {
                 state.extra_action_enabled = true;
                 locked = state.locked_target.take();
             }
-            Some(EliteAiKind::MaleficApe) => {
+            Some(EliteAiKind::Luofu(super::enemy::luofu::Ai::Abundance(
+                super::enemy::luofu::abundance::Ai::MaleficApe,
+            ))) => {
                 if state.ai_flag == 8 {
                     state.ai_flag = 1;
                     state.aux_flag = false;
@@ -15413,14 +15176,18 @@ impl Battle<'_> {
             ))) => {
                 // Edicts are cleared below after releasing the mutable borrow on state.
             }
-            Some(EliteAiKind::TheAscended) => {
+            Some(EliteAiKind::Luofu(super::enemy::luofu::Ai::Abundance(
+                super::enemy::luofu::abundance::Ai::TheAscended,
+            ))) => {
                 had_enhanced = state.enhanced_state;
                 state.enhanced_state = false;
                 if state.ai_flag == 5 {
                     state.ai_flag = 4;
                 }
             }
-            Some(EliteAiKind::HowlingCasket) => {
+            Some(EliteAiKind::Luofu(super::enemy::luofu::Ai::Borisin(
+                super::enemy::luofu::borisin::Ai::HowlingCasket,
+            ))) => {
                 had_enhanced = state.enhanced_state;
                 if state.enhanced_state {
                     state.enhanced_state = false;
@@ -15488,9 +15255,15 @@ impl Battle<'_> {
                 | EliteAiKind::Jarilo(super::enemy::jarilo::Ai::Fragmentum(
                     super::enemy::jarilo::fragmentum::Ai::MaskOfNoThought,
                 ))
-                | EliteAiKind::MaraStruckSoldier
-                | EliteAiKind::InternalAlchemist
-                | EliteAiKind::MaraStruckWarden,
+                | EliteAiKind::Luofu(super::enemy::luofu::Ai::Abundance(
+                    super::enemy::luofu::abundance::Ai::MaraStruckSoldier,
+                ))
+                | EliteAiKind::Luofu(super::enemy::luofu::Ai::Abundance(
+                    super::enemy::luofu::abundance::Ai::InternalAlchemist,
+                ))
+                | EliteAiKind::Luofu(super::enemy::luofu::Ai::Abundance(
+                    super::enemy::luofu::abundance::Ai::MaraStruckWarden,
+                )),
             ) => {
                 // None of these units reset AI state or dispellable buffs on break;
                 // Silvermane Cannoneer's Supporting Fire link is cleared below.
@@ -15516,7 +15289,9 @@ impl Battle<'_> {
                     state.ai_flag = 4;
                 }
             }
-            Some(EliteAiKind::DisciplesShapeShifter) => {
+            Some(EliteAiKind::Luofu(super::enemy::luofu::Ai::Abundance(
+                super::enemy::luofu::abundance::Ai::DisciplesShapeShifter,
+            ))) => {
                 // Neither W2_Abomi04_00_AICounter nor Draining Hit clears on Weakness Break.
             }
             Some(EliteAiKind::Jarilo(super::enemy::jarilo::Ai::Silvermane(
@@ -15534,7 +15309,9 @@ impl Battle<'_> {
                 state.attack_bonus_bp = 0;
                 locked = state.locked_target.take();
             }
-            Some(EliteAiKind::AurumatonGatekeeper) => {
+            Some(EliteAiKind::Luofu(super::enemy::luofu::Ai::Aurumaton(
+                super::enemy::luofu::aurumaton::Ai::AurumatonGatekeeper,
+            ))) => {
                 // Sanction Rate accumulation persists across weakness break.
             }
             Some(EliteAiKind::SweetGorilla) => {
@@ -15563,7 +15340,12 @@ impl Battle<'_> {
                 state.extra_action_enabled = false;
                 state.ai_flag = 1;
             }
-            Some(EliteAiKind::InsatiableVanity | EliteAiKind::WoodenLupus) => {
+            Some(
+                EliteAiKind::InsatiableVanity
+                | EliteAiKind::Luofu(super::enemy::luofu::Ai::Abundance(
+                    super::enemy::luofu::abundance::Ai::WoodenLupus,
+                )),
+            ) => {
                 // Neither Insatiable Vanity nor Wooden Lupus resets AI state on Break.
             }
             Some(EliteAiKind::GoldenBloodPheasant) => {
@@ -16362,12 +16144,15 @@ impl Battle<'_> {
         ) {
             self.clear_edicts_from(target);
         }
-        if matches!(elite_kind, Some(EliteAiKind::HowlingCasket))
-            || matches!(
-                passive,
-                EnemyPassiveKind::MoonRage { .. } | EnemyPassiveKind::HoolayWarhead { .. }
-            )
-        {
+        if matches!(
+            elite_kind,
+            Some(EliteAiKind::Luofu(super::enemy::luofu::Ai::Borisin(
+                super::enemy::luofu::borisin::Ai::HowlingCasket
+            )))
+        ) || matches!(
+            passive,
+            EnemyPassiveKind::MoonRage { .. } | EnemyPassiveKind::HoolayWarhead { .. }
+        ) {
             self.refresh_moon_rage_countdown();
         }
         if matches!(passive, EnemyPassiveKind::YanqingFlyingSword) && self.units[target].hp > 0 {
