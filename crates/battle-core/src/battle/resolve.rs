@@ -7763,6 +7763,7 @@ impl Battle<'_> {
                         self.advance(deer, 10_000);
                     }
                 }
+                self.as_immortal_on_fruit_twig_acted();
                 self.finish_enemy_action();
                 EnemyTurnFlow::Continue
             }
@@ -8420,6 +8421,115 @@ impl Battle<'_> {
                         Some(boss),
                     );
                 }
+                self.finish_enemy_action();
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::AsKafkaWhisperOfDead {
+                element,
+                single_multiplier_bp,
+                shocked_aoe_multiplier_bp,
+                sp_hit_milli,
+                shock_chance_bp,
+                shock_turns,
+                shock_dot_bp,
+            } => {
+                if let Some(target) = self.select_official_enemy_target(actor) {
+                    let had_shock = self.unit_has_shock(target);
+                    self.resolve_official_enemy_ratio_split_single(
+                        actor,
+                        target,
+                        element,
+                        &[5_000, 5_000],
+                        single_multiplier_bp,
+                        sp_hit_milli,
+                        Some(EnemyOnHit::Dot {
+                            element: Element::Thunder,
+                            scale: EnemyDotScale::Attack(shock_dot_bp),
+                            base_chance_bp: shock_chance_bp,
+                            turns: shock_turns,
+                        }),
+                    );
+                    if had_shock && self.units[target].hp > 0 {
+                        self.detonate_dots(actor, target, element, 10_000, Action::Skill);
+                    }
+                    let shocked_allies: Vec<_> = self
+                        .allies()
+                        .filter(|&unit| self.can_enemy_target(unit) && self.unit_has_shock(unit))
+                        .collect();
+                    if let Some(&primary) = shocked_allies.first() {
+                        let hits: Vec<_> = shocked_allies
+                            .iter()
+                            .map(|&unit| (unit, shocked_aoe_multiplier_bp, 0))
+                            .collect();
+                        self.resolve_official_enemy_multi_hit(actor, primary, &hits, element, None);
+                        for ally in shocked_allies {
+                            if self.units[ally].hp > 0 && self.unit_has_shock(ally) {
+                                self.detonate_dots(actor, ally, element, 10_000, Action::Skill);
+                            }
+                        }
+                    }
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::AsKafkaPsychSuggestion {
+                turns,
+                damage_ratio_bp,
+                chance_bp,
+            } => {
+                self.notify_active_ability(actor);
+                let candidates: Vec<_> = self
+                    .allies()
+                    .filter(|&unit| {
+                        self.can_enemy_target(unit) && !self.units[unit].as_kafka_suggestion
+                    })
+                    .take(2)
+                    .collect();
+                let mut applied_any = false;
+                for ally in candidates {
+                    if self.roll_status(actor, ally, chance_bp, false) {
+                        self.units[ally].as_kafka_suggestion = true;
+                        applied_any = true;
+                        self.emit(
+                            EventKind::StatusApplied(StatusKind::Befog),
+                            Some(actor),
+                            Some(ally),
+                        );
+                    }
+                }
+                if applied_any && self.enemy_as_kafka_reveal_countdown.is_none() {
+                    self.enemy_as_kafka_reveal_countdown = Some(SummonTurn {
+                        name: "as_kafka_reveal",
+                        speed_micros: 100 * 1_000_000,
+                        gauge_quanta: GAUGE_FULL,
+                        can_advance: false,
+                        advanced_to_front: false,
+                    });
+                }
+                let _ = (turns, damage_ratio_bp);
+                self.finish_enemy_action();
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::AsImmortalRejuvenate {
+                heal_boss_max_hp_bp,
+            } => {
+                self.notify_active_ability(actor);
+                let heal_amount =
+                    percentage_of(self.effective_max_hp(actor), heal_boss_max_hp_bp).max(1);
+                let summons: Vec<_> = self
+                    .enemies()
+                    .filter(|&unit| unit != actor && self.units[unit].hp > 0)
+                    .collect();
+                for summon in summons {
+                    self.heal_unit(actor, summon, heal_amount);
+                }
+                self.finish_enemy_action();
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::AsHoolaySoloDuel {
+                element,
+                multiplier_bp,
+            } => {
+                self.as_hoolay_enter_solo_duel(actor, element, multiplier_bp);
                 self.finish_enemy_action();
                 EnemyTurnFlow::Continue
             }
@@ -12083,6 +12193,7 @@ impl Battle<'_> {
                     .saturating_sub(1);
             }
         }
+        self.as_immortal_on_enemy_turn_start(actor);
     }
 
     pub(super) fn on_official_enemy_turn_end(&mut self, actor: usize) {
@@ -12090,13 +12201,22 @@ impl Battle<'_> {
             self.units[actor].enemy_state.svarog_arm_summon_cd -= 1;
         }
         // Reset Kafka Pursuit follow-up trigger budget at the end of Kafka's turn.
-        if let Kit::OfficialEnemy(kit) = &self.plan.units[actor].kit
-            && let EnemyPassiveKind::KafkaPursuit {
-                max_triggers_per_turn,
-                ..
-            } = kit.passive
-        {
-            self.units[actor].enemy_state.kafka_pursuit_charges = max_triggers_per_turn;
+        if let Kit::OfficialEnemy(kit) = &self.plan.units[actor].kit {
+            match kit.passive {
+                EnemyPassiveKind::KafkaPursuit {
+                    max_triggers_per_turn,
+                    ..
+                } => {
+                    self.units[actor].enemy_state.kafka_pursuit_charges = max_triggers_per_turn;
+                }
+                EnemyPassiveKind::AsKafkaDominator { .. } => {
+                    self.units[actor].enemy_state.kafka_pursuit_charges = 1;
+                }
+                EnemyPassiveKind::AsHoolayAlpha { .. } => {
+                    self.as_hoolay_on_turn_end(actor);
+                }
+                _ => {}
+            }
         }
         let is_peacock = matches!(
             &self.plan.units[actor].kit,
@@ -15012,6 +15132,15 @@ impl Battle<'_> {
                     }
                 }
             }
+            Some(EliteAiKind::AsKafkaBoss) => {
+                self.as_kafka_on_recover_from_break(actor);
+            }
+            Some(EliteAiKind::AsImmortalBoss) => {
+                self.as_immortal_on_recover_from_break(actor);
+            }
+            Some(EliteAiKind::AsHoolayBoss) => {
+                self.as_hoolay_on_recover_from_break(actor);
+            }
             _ => {}
         }
     }
@@ -16033,6 +16162,22 @@ impl Battle<'_> {
                 }
             }
         }
+        match passive {
+            EnemyPassiveKind::AsKafkaDominator { .. } => {
+                self.as_kafka_on_steadfast_broken(actor, target);
+            }
+            EnemyPassiveKind::AsImmortalDeer { .. }
+                if self.units[target].enemy_state.toughness_layers_remaining <= 1 =>
+            {
+                self.as_immortal_on_steadfast_broken(actor, target);
+            }
+            EnemyPassiveKind::AsHoolayAlpha { .. } => {
+                self.as_hoolay_on_steadfast_broken(actor, target);
+            }
+            _ => {
+                self.as_kafka_on_summon_broken(actor, target);
+            }
+        }
         if let EnemyPassiveKind::SundayChoir {
             p3_break_delay_bp,
             echo_break_delay_bp,
@@ -16429,6 +16574,7 @@ impl Battle<'_> {
         if self.units[actor].hp > 0 && self.is_official_enemy_id(actor, "4033030") {
             self.trigger_griffin_shadow_followups(actor);
         }
+        self.as_hoolay_on_enemy_attack();
         if self.enemy_moon_rage_active {
             self.on_hoolay_enemy_attack_in_moon_rage();
             return;
@@ -20202,12 +20348,22 @@ impl Battle<'_> {
             .saturating_add(self.units[actor].deadlock_win_bonus_bp);
         let sparkle_con_reward_bonus_bp =
             u32::from(self.units[actor].sparkle_con_reward_stacks).saturating_mul(2_000);
+        let as_immortal_nourish_bp =
+            u32::from(self.units[actor].as_immortal_nourish_stacks).saturating_mul(1_000);
+        let as_hoolay_fervor_bp =
+            u32::from(self.units[actor].as_hoolay_battle_fervor_stacks).saturating_mul(500);
+        source.attack = source
+            .attack
+            .saturating_add(self.units[actor].as_hoolay_duel_atk_bonus);
+        source.break_effect_bp = source.break_effect_bp.saturating_add(as_hoolay_fervor_bp);
         source.element_damage_bp[element_index] = source.element_damage_bp[element_index]
             .saturating_add(self.units[actor].active_attack_bonus_bp)
             .saturating_add(ally_pp_bonus_bp)
             .saturating_add(corrosion_strongth_bp)
             .saturating_add(deadlock_bonus_bp)
             .saturating_add(sparkle_con_reward_bonus_bp)
+            .saturating_add(as_immortal_nourish_bp)
+            .saturating_add(as_hoolay_fervor_bp)
             .saturating_add(self.units[actor].scholar_fire_damage_bp)
             .saturating_add(self.units[actor].enemy_state.total_damage_bonus_bp());
         let mechanics = self.mechanics(actor);
@@ -21478,6 +21634,11 @@ impl Battle<'_> {
             if self.units[actual_actor].pollux_slumber_active {
                 remaining_bp = remaining_bp * 5_000 / 10_000;
             }
+            let as_immortal_outrage_dr = self.as_immortal_outrage_dr_bp(actual_actor, target);
+            if as_immortal_outrage_dr > 0 {
+                remaining_bp =
+                    remaining_bp * 10_000_u32.saturating_sub(as_immortal_outrage_dr) / 10_000;
+            }
         }
         if let Some(claymore) = self.units[target].deadlock_owner
             && actor != claymore
@@ -21690,6 +21851,20 @@ impl Battle<'_> {
                 self.confirm_defeat(actor, owner);
             }
         }
+        if hp_loss > 0
+            && self.is_party_unit(actor)
+            && let Some(owner) = self.units[target].enemy_state.summon_owner
+            && owner != target
+            && self.units[owner].hp > 0
+            && self.is_official_enemy_id(owner, "2004014")
+        {
+            let mirrored = hp_loss.min(self.units[owner].hp);
+            self.units[owner].hp -= mirrored;
+            self.enemy_hp_lost += mirrored;
+            if self.units[owner].hp == 0 && !self.try_boss_phase_transition(owner) {
+                self.confirm_defeat(actor, owner);
+            }
+        }
         if amount > 0
             && self.is_party_unit(actor)
             && self.enemies().contains(&target)
@@ -21698,6 +21873,8 @@ impl Battle<'_> {
             self.units[target].enemy_state.aquila_last_hit_attack_index = self.attack_index;
             self.aquila_on_enemy_hit_by_ally(actor);
             self.sparkle_con_on_enemy_hit_by_ally(target);
+            self.as_immortal_on_enemy_hit_by_ally(target);
+            self.as_hoolay_on_enemy_hit_by_ally(actor, target);
         }
         self.emit(
             EventKind::Damage {
@@ -22324,6 +22501,15 @@ impl Battle<'_> {
                     });
                 }
             }
+            EnemyPassiveKind::AsKafkaDominator { .. } => {
+                self.as_kafka_on_phase_changed(target, new_phase);
+            }
+            EnemyPassiveKind::AsImmortalDeer { .. } => {
+                self.as_immortal_on_phase_changed(target, new_phase);
+            }
+            EnemyPassiveKind::AsHoolayAlpha { .. } => {
+                self.as_hoolay_on_phase_changed(target, new_phase);
+            }
             EnemyPassiveKind::ArgentiBoss => {
                 let statues: Vec<_> = self
                     .enemies()
@@ -22924,6 +23110,11 @@ impl Battle<'_> {
                         sp_hit_milli,
                         ..
                     } => Some((enemy, multiplier_bp, sp_hit_milli)),
+                    EnemyPassiveKind::AsKafkaDominator {
+                        pursuit_multiplier_bp,
+                        pursuit_sp_hit_milli,
+                        ..
+                    } => Some((enemy, pursuit_multiplier_bp, pursuit_sp_hit_milli)),
                     _ => None,
                 }
             })
@@ -23963,6 +24154,9 @@ impl Battle<'_> {
                 mechanics.after_defeat(self, attack_owner, target);
             }
         }
+        if self.allies().contains(&target) {
+            self.as_hoolay_on_ally_defeated(target);
+        }
         if self.enemies().contains(&target) {
             let pp_transfer = if self.units[target].enemy_state.performance_points > 0
                 && !self.units[target].enemy_state.performance_point_transferred
@@ -24015,6 +24209,19 @@ impl Battle<'_> {
                     self.units[ally].guiji_punchline_bomb_stacks = 0;
                 }
             }
+            if self.is_official_enemy_id(target, "2004014") {
+                self.enemy_as_kafka_reveal_countdown = None;
+                let allies: Vec<_> = self.allies().collect();
+                for ally in allies {
+                    self.units[ally].as_kafka_suggestion = false;
+                }
+            }
+            if self.is_official_enemy_id(target, "2034014") {
+                self.as_hoolay_end_solo_duel(target);
+            }
+            self.as_kafka_on_summon_defeated(actor, target);
+            self.as_immortal_on_summon_defeated(actor, target);
+            self.as_hoolay_on_non_boss_enemy_defeated(actor, target);
             if self.is_official_enemy_id(target, "8012040")
                 && let Kit::OfficialEnemy(kit) = &self.plan.units[target].kit
                 && let EnemyPassiveKind::GuijiComedian {
@@ -24444,7 +24651,9 @@ impl Battle<'_> {
     pub(super) fn delay_action(&mut self, source: usize, target: usize, delay_bp: u16) {
         if self.enemies().contains(&target)
             && (self.units[target].enemy_state.sunday_time_pause_active
-                || self.units[target].enemy_state.pollux_delay_immune)
+                || self.units[target].enemy_state.pollux_delay_immune
+                || (self.is_official_enemy_id(target, "2034014")
+                    && self.units[target].enemy_state.moon_rage))
             && self.is_party_unit(source)
         {
             return;
@@ -26940,6 +27149,1211 @@ impl Battle<'_> {
                     }
                 }
             }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Batch 33: Apocalyptic Shadow Xianzhou Luofu First-Half Bosses
+    //   2004014 勾魂摄魄的支配者 (AsKafka*)
+    //   2024016 弗有垂暮的不老仙 (AsImmortal*)
+    //   2034014 雷奔云谲的恶狼主 (AsHoolay*)
+    // -------------------------------------------------------------------------
+
+    fn as_boss_trigger_team_break_reward(&mut self, source: usize) {
+        let allies: Vec<_> = self
+            .allies()
+            .filter(|&unit| self.units[unit].hp > 0)
+            .collect();
+        for ally in allies {
+            // Dispel control states (Freeze, Entanglement, Dominated, Outrage, Suggestion).
+            self.units[ally].frozen = None;
+            self.units[ally].entanglement = None;
+            self.units[ally].outrage_target = None;
+            self.units[ally].as_kafka_suggestion = false;
+            self.units[ally].debuffs.retain(|d| !d.kind.is_control());
+            // Recover 50% Max HP.
+            let heal = percentage_of(self.effective_max_hp(ally), 5_000).max(1);
+            self.heal_unit(source, ally, heal);
+            // Activate Ultimate (restore full Energy).
+            let cap = self.plan.units[ally].kit.max_energy_milli();
+            if cap > 0 && self.units[ally].energy_milli < cap {
+                self.set_energy(source, ally, cap);
+            }
+            // Immediate action (100% Action Advance).
+            self.advance(ally, 10_000);
+        }
+    }
+
+    fn as_boss_apply_direct_toughness_damage(
+        &mut self,
+        actor: usize,
+        boss: usize,
+        amount: u16,
+        bypass_lock: bool,
+    ) {
+        if self.units[boss].hp == 0 || amount == 0 {
+            return;
+        }
+        if self.units[boss].enemy_state.toughness_locked && !bypass_lock {
+            return;
+        }
+        let mut remaining = amount;
+        while remaining > 0 && self.units[boss].hp > 0 {
+            let current = self.units[boss].toughness;
+            if current == 0 {
+                break;
+            }
+            let cut = current.min(remaining);
+            let after = current - cut;
+            remaining -= cut;
+            self.set_toughness(actor, boss, after);
+            if after == 0 {
+                if self.units[boss].enemy_state.toughness_layers_remaining > 1 {
+                    self.units[boss].enemy_state.toughness_layers_remaining -= 1;
+                    let layer_max = self.units[boss]
+                        .enemy_state
+                        .layer_max_toughness
+                        .max(self.plan.units[boss].kit.max_toughness());
+                    self.set_toughness(actor, boss, layer_max);
+                } else {
+                    self.on_enemy_weakness_broken(actor, boss);
+                    break;
+                }
+            }
+        }
+    }
+
+    fn as_boss_apply_true_hp_damage(&mut self, actor: usize, boss: usize, hp_bp: u32) {
+        if self.units[boss].hp == 0 || hp_bp == 0 {
+            return;
+        }
+        let dmg = percentage_of(self.effective_max_hp(boss), hp_bp).max(1);
+        let before = self.units[boss].hp;
+        let after = before.saturating_sub(dmg);
+        let loss = before - after;
+        self.units[boss].hp = after;
+        self.enemy_hp_lost = self.enemy_hp_lost.saturating_add(loss);
+        self.emit(
+            EventKind::Damage {
+                kind: DamageKind::Additional,
+                amount: loss,
+                hp_loss: loss,
+                absorbed: 0,
+                critical: false,
+            },
+            Some(actor),
+            Some(boss),
+        );
+        if after == 0 && !self.try_boss_phase_transition(boss) {
+            self.confirm_defeat(actor, boss);
+        }
+    }
+
+    // ---- 2004014 勾魂摄魄的支配者 (AsKafka*) ----
+
+    pub(super) fn as_kafka_init_wave(&mut self, boss: usize) {
+        self.summon_specific_enemy(boss, "8003020", None);
+        self.summon_specific_enemy(boss, "8003010", None);
+        self.as_kafka_refresh_dr(boss);
+    }
+
+    fn as_kafka_refresh_dr(&mut self, boss: usize) {
+        if self.units[boss].hp == 0 {
+            return;
+        }
+        let (steadfast_dr_bp, per_summon_dr_bp) = match &self.plan.units[boss].kit {
+            Kit::OfficialEnemy(kit) => match kit.passive {
+                EnemyPassiveKind::AsKafkaDominator {
+                    steadfast_dr_bp,
+                    per_summon_dr_bp,
+                    ..
+                } => (steadfast_dr_bp, per_summon_dr_bp),
+                _ => return,
+            },
+            _ => return,
+        };
+        let living_summons = self
+            .enemies()
+            .filter(|&unit| {
+                unit != boss
+                    && self.units[unit].hp > 0
+                    && self.units[unit].enemy_state.summon_owner == Some(boss)
+            })
+            .count() as u32;
+        let base_dr = if self.units[boss].enemy_state.as_kafka_steadfast_broken {
+            0
+        } else {
+            steadfast_dr_bp
+        };
+        let total_dr = base_dr
+            .saturating_add(living_summons.saturating_mul(per_summon_dr_bp))
+            .min(9_500);
+        self.units[boss].enemy_state.damage_reduction_bp = total_dr;
+    }
+
+    fn as_kafka_on_steadfast_broken(&mut self, actor: usize, boss: usize) {
+        let (broken_vuln_bp, break_delay_bp) = match &self.plan.units[boss].kit {
+            Kit::OfficialEnemy(kit) => match kit.passive {
+                EnemyPassiveKind::AsKafkaDominator {
+                    steadfast_broken_vuln_bp,
+                    steadfast_break_delay_bp,
+                    ..
+                } => (steadfast_broken_vuln_bp, steadfast_break_delay_bp),
+                _ => return,
+            },
+            _ => return,
+        };
+        if !self.units[boss].enemy_state.as_kafka_steadfast_broken {
+            self.units[boss].enemy_state.as_kafka_steadfast_broken = true;
+            self.units[boss].enemy_state.incoming_vulnerability_bp = self.units[boss]
+                .enemy_state
+                .incoming_vulnerability_bp
+                .saturating_add(broken_vuln_bp);
+            self.emit(
+                EventKind::StatusApplied(StatusKind::Vulnerability),
+                Some(actor),
+                Some(boss),
+            );
+        }
+        self.as_kafka_refresh_dr(boss);
+        if self.units[boss].hp > 0 && break_delay_bp > 0 {
+            let delayed = self.units[boss]
+                .gauge_quanta
+                .saturating_add(gauge_for(break_delay_bp));
+            self.shift_gauge(actor, boss, delayed, false);
+        }
+        self.as_boss_trigger_team_break_reward(boss);
+    }
+
+    fn as_kafka_on_recover_from_break(&mut self, boss: usize) {
+        let broken_vuln_bp = match &self.plan.units[boss].kit {
+            Kit::OfficialEnemy(kit) => match kit.passive {
+                EnemyPassiveKind::AsKafkaDominator {
+                    steadfast_broken_vuln_bp,
+                    ..
+                } => steadfast_broken_vuln_bp,
+                _ => return,
+            },
+            _ => return,
+        };
+        if self.units[boss].enemy_state.as_kafka_steadfast_broken {
+            self.units[boss].enemy_state.as_kafka_steadfast_broken = false;
+            self.units[boss].enemy_state.incoming_vulnerability_bp = self.units[boss]
+                .enemy_state
+                .incoming_vulnerability_bp
+                .saturating_sub(broken_vuln_bp);
+            self.emit(
+                EventKind::StatusExpired(StatusKind::Vulnerability),
+                Some(boss),
+                Some(boss),
+            );
+        }
+        self.as_kafka_refresh_dr(boss);
+    }
+
+    fn as_kafka_on_phase_changed(&mut self, boss: usize, new_phase: u8) {
+        let broken_vuln_bp = match &self.plan.units[boss].kit {
+            Kit::OfficialEnemy(kit) => match kit.passive {
+                EnemyPassiveKind::AsKafkaDominator {
+                    steadfast_broken_vuln_bp,
+                    ..
+                } => steadfast_broken_vuln_bp,
+                _ => return,
+            },
+            _ => return,
+        };
+        if self.units[boss].enemy_state.as_kafka_steadfast_broken {
+            self.units[boss].enemy_state.as_kafka_steadfast_broken = false;
+            self.units[boss].enemy_state.incoming_vulnerability_bp = self.units[boss]
+                .enemy_state
+                .incoming_vulnerability_bp
+                .saturating_sub(broken_vuln_bp);
+        }
+        self.units[boss].enemy_state.kafka_pursuit_charges = 1;
+        self.units[boss].enemy_state.as_kafka_ai_flag_wait = 1;
+        if new_phase >= 2 {
+            // Clear Phase 1 summons without triggering summon-death penalty, then summon Phase 2 elites.
+            let old_summons: Vec<_> = self
+                .enemies()
+                .filter(|&unit| {
+                    unit != boss
+                        && self.units[unit].hp > 0
+                        && self.units[unit].enemy_state.summon_owner == Some(boss)
+                })
+                .collect();
+            for summon in old_summons {
+                self.units[summon].enemy_state.summon_owner = None;
+                self.units[summon].hp = 0;
+                self.units[summon].enemy_state.dormant_summon = true;
+            }
+            self.summon_specific_enemy(boss, "3003010", None);
+            self.summon_specific_enemy(boss, "3013010", None);
+        }
+        self.as_kafka_refresh_dr(boss);
+    }
+
+    fn as_kafka_on_summon_broken(&mut self, actor: usize, summon: usize) {
+        let Some(owner) = self.units[summon].enemy_state.summon_owner else {
+            return;
+        };
+        if !self.is_official_enemy_id(owner, "2004014") {
+            return;
+        }
+        let summon_break_delay_bp = match &self.plan.units[owner].kit {
+            Kit::OfficialEnemy(kit) => match kit.passive {
+                EnemyPassiveKind::AsKafkaDominator {
+                    summon_break_delay_bp,
+                    ..
+                } => summon_break_delay_bp,
+                _ => return,
+            },
+            _ => return,
+        };
+        self.units[summon].enemy_state.as_kafka_summon_madness = false;
+        if self.units[summon].hp > 0 && summon_break_delay_bp > 0 {
+            let delayed = self.units[summon]
+                .gauge_quanta
+                .saturating_add(gauge_for(summon_break_delay_bp));
+            self.shift_gauge(actor, summon, delayed, false);
+        }
+    }
+
+    fn as_kafka_on_summon_defeated(&mut self, actor: usize, dead_summon: usize) {
+        let Some(owner) = self.units[dead_summon].enemy_state.summon_owner else {
+            return;
+        };
+        if owner == dead_summon
+            || self.units[owner].hp == 0
+            || !self.is_official_enemy_id(owner, "2004014")
+        {
+            return;
+        }
+        let (toughness_dmg, bloodshot_vuln_bp, bloodshot_speed_bp) =
+            match &self.plan.units[owner].kit {
+                Kit::OfficialEnemy(kit) => match kit.passive {
+                    EnemyPassiveKind::AsKafkaDominator {
+                        summon_death_toughness_dmg,
+                        bloodshot_vuln_bp,
+                        bloodshot_speed_bp,
+                        ..
+                    } => (
+                        summon_death_toughness_dmg,
+                        bloodshot_vuln_bp,
+                        bloodshot_speed_bp,
+                    ),
+                    _ => return,
+                },
+                _ => return,
+            };
+        // Transfer dead summon's weaknesses to surviving summon & grant Bloodshot Eyes (血眼).
+        let dead_weaknesses = match &self.plan.units[dead_summon].kit {
+            Kit::OfficialEnemy(kit) => kit.weakness,
+            _ => [false; Element::COUNT],
+        };
+        let survivor = self.enemies().find(|&unit| {
+            unit != owner
+                && unit != dead_summon
+                && self.units[unit].hp > 0
+                && self.units[unit].enemy_state.summon_owner == Some(owner)
+        });
+        if let Some(survivor) = survivor {
+            for (idx, &has_weak) in dead_weaknesses.iter().enumerate() {
+                if has_weak {
+                    self.units[survivor].enemy_state.dynamic_weaknesses[idx] = true;
+                }
+            }
+            if !self.units[survivor].enemy_state.as_kafka_summon_frenzy {
+                let st = &mut self.units[survivor].enemy_state;
+                st.as_kafka_summon_frenzy = true;
+                st.incoming_vulnerability_bp = st
+                    .incoming_vulnerability_bp
+                    .saturating_add(bloodshot_vuln_bp);
+                st.speed_ratio_bonus_bp =
+                    st.speed_ratio_bonus_bp.saturating_add(bloodshot_speed_bp);
+                self.emit(
+                    EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                    Some(owner),
+                    Some(survivor),
+                );
+            }
+        }
+        self.as_kafka_refresh_dr(owner);
+        self.as_boss_apply_direct_toughness_damage(actor, owner, toughness_dmg, false);
+    }
+
+    pub(super) fn as_kafka_resolve_reveal_turn(&mut self) {
+        self.enemy_as_kafka_reveal_countdown = None;
+        let Some(kafka) = self
+            .enemies()
+            .find(|&unit| self.units[unit].hp > 0 && self.is_official_enemy_id(unit, "2004014"))
+        else {
+            let allies: Vec<_> = self.allies().collect();
+            for ally in allies {
+                self.units[ally].as_kafka_suggestion = false;
+            }
+            return;
+        };
+        let suggested: Vec<_> = self
+            .allies()
+            .filter(|&unit| self.units[unit].hp > 0 && self.units[unit].as_kafka_suggestion)
+            .collect();
+        for ally in suggested {
+            self.units[ally].as_kafka_suggestion = false;
+            self.apply_debuff(
+                kafka,
+                ally,
+                DebuffKind::Dominated {
+                    damage_ratio_bp: 15_000,
+                },
+                0,
+                1,
+            );
+        }
+    }
+
+    // ---- 2024016 弗有垂暮的不老仙 (AsImmortal*) ----
+
+    pub(super) fn as_immortal_init_wave(&mut self, boss: usize) {
+        self.summon_specific_enemy(boss, "2022010", None);
+        self.summon_specific_enemy(boss, "2022060", None);
+        self.summon_specific_enemy(boss, "2022070", None);
+        self.summon_specific_enemy(boss, "2022080", None);
+        self.as_immortal_sync_steadfast(boss);
+    }
+
+    fn as_immortal_sync_steadfast(&mut self, boss: usize) {
+        if self.units[boss].hp == 0 {
+            return;
+        }
+        let (steadfast_dr_bp, broken_vuln_bp, p2_lieutenant_dr_bp) =
+            match &self.plan.units[boss].kit {
+                Kit::OfficialEnemy(kit) => match kit.passive {
+                    EnemyPassiveKind::AsImmortalDeer {
+                        steadfast_dr_bp,
+                        steadfast_broken_vuln_bp,
+                        p2_lieutenant_dr_bp,
+                        ..
+                    } => (
+                        steadfast_dr_bp,
+                        steadfast_broken_vuln_bp,
+                        p2_lieutenant_dr_bp,
+                    ),
+                    _ => return,
+                },
+                _ => return,
+            };
+        let broken = self.units[boss].enemy_state.as_immortal_steadfast_broken;
+        let living_lieutenants = self
+            .enemies()
+            .filter(|&unit| {
+                unit != boss
+                    && self.units[unit].hp > 0
+                    && self.units[unit].enemy_state.summon_owner == Some(boss)
+                    && self.units[unit].enemy_state.as_immortal_lieutenant
+            })
+            .count() as u32;
+        let base_dr = if broken { 0 } else { steadfast_dr_bp };
+        let boss_dr = base_dr
+            .saturating_add(living_lieutenants.saturating_mul(p2_lieutenant_dr_bp))
+            .min(9_500);
+        self.units[boss].enemy_state.damage_reduction_bp = boss_dr;
+
+        // Sync Steadfast Safeguard DR / Broken Vulnerability to living summons.
+        let summons: Vec<_> = self
+            .enemies()
+            .filter(|&unit| {
+                unit != boss
+                    && self.units[unit].hp > 0
+                    && self.units[unit].enemy_state.summon_owner == Some(boss)
+            })
+            .collect();
+        for summon in summons {
+            let st = &mut self.units[summon].enemy_state;
+            if broken {
+                st.damage_reduction_bp = 0;
+                st.incoming_vulnerability_bp = broken_vuln_bp;
+            } else {
+                st.damage_reduction_bp = steadfast_dr_bp;
+                st.incoming_vulnerability_bp = 0;
+            }
+        }
+    }
+
+    fn as_immortal_on_steadfast_broken(&mut self, actor: usize, boss: usize) {
+        let (broken_vuln_bp, break_delay_bp) = match &self.plan.units[boss].kit {
+            Kit::OfficialEnemy(kit) => match kit.passive {
+                EnemyPassiveKind::AsImmortalDeer {
+                    steadfast_broken_vuln_bp,
+                    steadfast_break_delay_bp,
+                    ..
+                } => (steadfast_broken_vuln_bp, steadfast_break_delay_bp),
+                _ => return,
+            },
+            _ => return,
+        };
+        if !self.units[boss].enemy_state.as_immortal_steadfast_broken {
+            self.units[boss].enemy_state.as_immortal_steadfast_broken = true;
+            self.units[boss].enemy_state.incoming_vulnerability_bp = self.units[boss]
+                .enemy_state
+                .incoming_vulnerability_bp
+                .saturating_add(broken_vuln_bp);
+            self.emit(
+                EventKind::StatusApplied(StatusKind::Vulnerability),
+                Some(actor),
+                Some(boss),
+            );
+        }
+        self.as_immortal_sync_steadfast(boss);
+        if self.units[boss].hp > 0 && break_delay_bp > 0 {
+            let delayed = self.units[boss]
+                .gauge_quanta
+                .saturating_add(gauge_for(break_delay_bp));
+            self.shift_gauge(actor, boss, delayed, false);
+        }
+        self.as_boss_trigger_team_break_reward(boss);
+    }
+
+    fn as_immortal_on_recover_from_break(&mut self, boss: usize) {
+        let (stance_layers, broken_vuln_bp) = match &self.plan.units[boss].kit {
+            Kit::OfficialEnemy(kit) => match kit.passive {
+                EnemyPassiveKind::AsImmortalDeer {
+                    stance_layers,
+                    steadfast_broken_vuln_bp,
+                    ..
+                } => (stance_layers, steadfast_broken_vuln_bp),
+                _ => return,
+            },
+            _ => return,
+        };
+        self.units[boss].enemy_state.toughness_layers_remaining = stance_layers;
+        if self.units[boss].enemy_state.as_immortal_steadfast_broken {
+            self.units[boss].enemy_state.as_immortal_steadfast_broken = false;
+            self.units[boss].enemy_state.incoming_vulnerability_bp = self.units[boss]
+                .enemy_state
+                .incoming_vulnerability_bp
+                .saturating_sub(broken_vuln_bp);
+            self.emit(
+                EventKind::StatusExpired(StatusKind::Vulnerability),
+                Some(boss),
+                Some(boss),
+            );
+        }
+        self.as_immortal_sync_steadfast(boss);
+    }
+
+    fn as_immortal_on_phase_changed(&mut self, boss: usize, new_phase: u8) {
+        let (stance_layers, broken_vuln_bp) = match &self.plan.units[boss].kit {
+            Kit::OfficialEnemy(kit) => match kit.passive {
+                EnemyPassiveKind::AsImmortalDeer {
+                    stance_layers,
+                    steadfast_broken_vuln_bp,
+                    ..
+                } => (stance_layers, steadfast_broken_vuln_bp),
+                _ => return,
+            },
+            _ => return,
+        };
+        if self.units[boss].enemy_state.as_immortal_steadfast_broken {
+            self.units[boss].enemy_state.as_immortal_steadfast_broken = false;
+            self.units[boss].enemy_state.incoming_vulnerability_bp = self.units[boss]
+                .enemy_state
+                .incoming_vulnerability_bp
+                .saturating_sub(broken_vuln_bp);
+        }
+        {
+            let st = &mut self.units[boss].enemy_state;
+            st.toughness_layers_remaining = stance_layers;
+            st.as_immortal_ultra_charge = 0;
+            st.as_immortal_can_use_ultra = false;
+            st.temp_defense_bonus_bp = 0;
+            st.temp_defense_expires_after_turn = 0;
+        }
+        if new_phase >= 2 {
+            // Clear Phase 1 summons without death penalty, summon Phase 2 Lieutenants + Twigs.
+            let old_summons: Vec<_> = self
+                .enemies()
+                .filter(|&unit| {
+                    unit != boss
+                        && self.units[unit].hp > 0
+                        && self.units[unit].enemy_state.summon_owner == Some(boss)
+                })
+                .collect();
+            for summon in old_summons {
+                self.units[summon].enemy_state.summon_owner = None;
+                self.units[summon].enemy_state.as_immortal_lieutenant = false;
+                self.units[summon].hp = 0;
+                self.units[summon].enemy_state.dormant_summon = true;
+            }
+            self.summon_specific_enemy(boss, "2023010", None);
+            self.summon_specific_enemy(boss, "2023030", None);
+            self.summon_specific_enemy(boss, "2022090", None);
+            self.summon_specific_enemy(boss, "2022100", None);
+            let boss_weaknesses = match &self.plan.units[boss].kit {
+                Kit::OfficialEnemy(kit) => kit.weakness,
+                _ => [false; Element::COUNT],
+            };
+            let lieutenants: Vec<_> = self
+                .enemies()
+                .filter(|&unit| {
+                    unit != boss
+                        && self.units[unit].hp > 0
+                        && self.units[unit].enemy_state.summon_owner == Some(boss)
+                        && (self.is_official_enemy_id(unit, "2023010")
+                            || self.is_official_enemy_id(unit, "2023030"))
+                })
+                .collect();
+            for lt in lieutenants {
+                self.units[lt].enemy_state.as_immortal_lieutenant = true;
+                // SkillP05 泄力: transfer boss weaknesses to Lieutenants.
+                for (idx, &has_weak) in boss_weaknesses.iter().enumerate() {
+                    if has_weak {
+                        self.units[lt].enemy_state.dynamic_weaknesses[idx] = true;
+                    }
+                }
+            }
+        }
+        self.as_immortal_sync_steadfast(boss);
+    }
+
+    fn as_immortal_on_fruit_twig_acted(&mut self) {
+        let Some(boss) = self
+            .enemies()
+            .find(|&unit| self.units[unit].hp > 0 && self.is_official_enemy_id(unit, "2024016"))
+        else {
+            return;
+        };
+        if self.units[boss].enemy_state.boss_phase < 2 {
+            return;
+        }
+        let ultra_charge_max = match &self.plan.units[boss].kit {
+            Kit::OfficialEnemy(kit) => match kit.passive {
+                EnemyPassiveKind::AsImmortalDeer {
+                    ultra_charge_max, ..
+                } => ultra_charge_max,
+                _ => return,
+            },
+            _ => return,
+        };
+        let charges = self.units[boss]
+            .enemy_state
+            .as_immortal_ultra_charge
+            .saturating_add(1);
+        self.units[boss].enemy_state.as_immortal_ultra_charge = charges;
+        if charges >= ultra_charge_max {
+            self.units[boss].enemy_state.as_immortal_can_use_ultra = true;
+            self.advance(boss, 10_000);
+        }
+    }
+
+    fn as_immortal_on_enemy_turn_start(&mut self, actor: usize) {
+        if self.units[actor].hp == 0 || self.is_official_enemy_id(actor, "2024016") {
+            return;
+        }
+        if self.is_official_enemy_id(actor, "2022090") {
+            return;
+        }
+        let Some(boss) = self
+            .enemies()
+            .find(|&unit| self.units[unit].hp > 0 && self.is_official_enemy_id(unit, "2024016"))
+        else {
+            return;
+        };
+        let flower_alive = self
+            .enemies()
+            .any(|unit| self.units[unit].hp > 0 && self.is_official_enemy_id(unit, "2022090"));
+        if !flower_alive {
+            return;
+        }
+        let aura_heal_bp = match &self.plan.units[boss].kit {
+            Kit::OfficialEnemy(kit) => match kit.passive {
+                EnemyPassiveKind::AsImmortalDeer { aura_heal_bp, .. } => aura_heal_bp,
+                _ => return,
+            },
+            _ => return,
+        };
+        let heal = percentage_of(self.effective_max_hp(actor), aura_heal_bp).max(1);
+        self.heal_unit(boss, actor, heal);
+    }
+
+    fn as_immortal_outrage_dr_bp(&self, actual_actor: usize, target: usize) -> u32 {
+        if self.units[actual_actor].outrage_target.is_none()
+            || self.is_official_enemy_id(target, "2022070")
+        {
+            return 0;
+        }
+        let Some(boss) = self
+            .enemies()
+            .find(|&unit| self.units[unit].hp > 0 && self.is_official_enemy_id(unit, "2024016"))
+        else {
+            return 0;
+        };
+        let wind_twig_alive = self
+            .enemies()
+            .any(|unit| self.units[unit].hp > 0 && self.is_official_enemy_id(unit, "2022070"));
+        if !wind_twig_alive {
+            return 0;
+        }
+        match &self.plan.units[boss].kit {
+            Kit::OfficialEnemy(kit) => match kit.passive {
+                EnemyPassiveKind::AsImmortalDeer {
+                    aura_outrage_dr_bp, ..
+                } => aura_outrage_dr_bp,
+                _ => 0,
+            },
+            _ => 0,
+        }
+    }
+
+    fn as_immortal_on_enemy_hit_by_ally(&mut self, target: usize) {
+        if self.units[target].hp == 0 || self.is_official_enemy_id(target, "2022080") {
+            return;
+        }
+        let Some(boss) = self
+            .enemies()
+            .find(|&unit| self.units[unit].hp > 0 && self.is_official_enemy_id(unit, "2024016"))
+        else {
+            return;
+        };
+        let leaf_twig_alive = self
+            .enemies()
+            .any(|unit| self.units[unit].hp > 0 && self.is_official_enemy_id(unit, "2022080"));
+        if !leaf_twig_alive {
+            return;
+        }
+        let aura_advance_bp = match &self.plan.units[boss].kit {
+            Kit::OfficialEnemy(kit) => match kit.passive {
+                EnemyPassiveKind::AsImmortalDeer {
+                    aura_advance_bp, ..
+                } => aura_advance_bp,
+                _ => return,
+            },
+            _ => return,
+        };
+        if aura_advance_bp > 0 {
+            self.advance(target, aura_advance_bp);
+        }
+    }
+
+    fn as_immortal_on_summon_defeated(&mut self, actor: usize, dead_summon: usize) {
+        let Some(owner) = self.units[dead_summon].enemy_state.summon_owner else {
+            return;
+        };
+        if owner == dead_summon
+            || self.units[owner].hp == 0
+            || !self.is_official_enemy_id(owner, "2024016")
+        {
+            return;
+        }
+        let (min_tough, min_hp_bp, lt_tough, lt_hp_bp) = match &self.plan.units[owner].kit {
+            Kit::OfficialEnemy(kit) => match kit.passive {
+                EnemyPassiveKind::AsImmortalDeer {
+                    minion_death_toughness_dmg,
+                    minion_death_hp_bp,
+                    lieutenant_death_toughness_dmg,
+                    lieutenant_death_hp_bp,
+                    ..
+                } => (
+                    minion_death_toughness_dmg,
+                    minion_death_hp_bp,
+                    lieutenant_death_toughness_dmg,
+                    lieutenant_death_hp_bp,
+                ),
+                _ => return,
+            },
+            _ => return,
+        };
+        let is_lieutenant = self.units[dead_summon].enemy_state.as_immortal_lieutenant;
+        self.units[dead_summon].enemy_state.as_immortal_lieutenant = false;
+
+        // SkillP04 滋养之力: defeating a Twig grants killer +1 stack (+10% DMG dealt).
+        let is_twig = self.is_official_enemy_id(dead_summon, "2022070")
+            || self.is_official_enemy_id(dead_summon, "2022080")
+            || self.is_official_enemy_id(dead_summon, "2022090")
+            || self.is_official_enemy_id(dead_summon, "2022100");
+        let killer = self.memosprite_owner(actor).unwrap_or(actor);
+        if is_twig && self.allies().contains(&killer) && self.units[killer].hp > 0 {
+            self.units[killer].as_immortal_nourish_stacks = self.units[killer]
+                .as_immortal_nourish_stacks
+                .saturating_add(1);
+        }
+
+        if is_lieutenant {
+            // SkillP05 泄力: transfer Lieutenant weaknesses to boss and remaining Lieutenants.
+            let dead_weaknesses = match &self.plan.units[dead_summon].kit {
+                Kit::OfficialEnemy(kit) => kit.weakness,
+                _ => [false; Element::COUNT],
+            };
+            for (idx, &has_weak) in dead_weaknesses.iter().enumerate() {
+                if has_weak {
+                    self.units[owner].enemy_state.dynamic_weaknesses[idx] = true;
+                }
+            }
+            let other_lts: Vec<_> = self
+                .enemies()
+                .filter(|&unit| {
+                    unit != owner
+                        && unit != dead_summon
+                        && self.units[unit].hp > 0
+                        && self.units[unit].enemy_state.as_immortal_lieutenant
+                })
+                .collect();
+            for other_lt in other_lts {
+                for (idx, &has_weak) in dead_weaknesses.iter().enumerate() {
+                    if has_weak {
+                        self.units[other_lt].enemy_state.dynamic_weaknesses[idx] = true;
+                    }
+                }
+            }
+        }
+
+        let (tough_dmg, hp_bp) = if is_lieutenant {
+            (lt_tough, lt_hp_bp)
+        } else {
+            (min_tough, min_hp_bp)
+        };
+        self.as_boss_apply_true_hp_damage(actor, owner, hp_bp);
+        self.as_boss_apply_direct_toughness_damage(actor, owner, tough_dmg, false);
+
+        // Immediately summon a replacement Twig if boss is still alive and in battle.
+        if self.units[owner].hp > 0 && actor != owner {
+            self.units[dead_summon].enemy_state.dormant_summon = true;
+            const TWIGS: [&str; 4] = ["2022070", "2022080", "2022090", "2022100"];
+            let start = self.units[owner].enemy_state.as_immortal_summon_cursor as usize;
+            let before_living = self
+                .enemies()
+                .filter(|&unit| self.units[unit].hp > 0)
+                .count();
+            for offset in 0..TWIGS.len() {
+                let idx = (start + offset) % TWIGS.len();
+                self.summon_specific_enemy(owner, TWIGS[idx], None);
+                let after_living = self
+                    .enemies()
+                    .filter(|&unit| self.units[unit].hp > 0)
+                    .count();
+                if after_living > before_living {
+                    self.units[owner].enemy_state.as_immortal_summon_cursor =
+                        ((idx + 1) % TWIGS.len()) as u8;
+                    break;
+                }
+            }
+            self.as_immortal_sync_steadfast(owner);
+        }
+    }
+
+    // ---- 2034014 雷奔云谲的恶狼主 (AsHoolay*) ----
+
+    pub(super) fn as_hoolay_init_wave(&mut self, boss: usize) {
+        self.summon_specific_enemy(boss, "2032010", None);
+        self.summon_specific_enemy(boss, "2032020", None);
+        self.as_hoolay_refresh_dr(boss);
+    }
+
+    fn as_hoolay_refresh_dr(&mut self, boss: usize) {
+        if self.units[boss].hp == 0 {
+            return;
+        }
+        let (steadfast_dr_bp, rage_dr_bp) = match &self.plan.units[boss].kit {
+            Kit::OfficialEnemy(kit) => match kit.passive {
+                EnemyPassiveKind::AsHoolayAlpha {
+                    steadfast_dr_bp,
+                    rage_dr_bp,
+                    ..
+                } => (steadfast_dr_bp, rage_dr_bp),
+                _ => return,
+            },
+            _ => return,
+        };
+        let mut remaining = 10_000_u32;
+        if !self.units[boss].enemy_state.as_hoolay_steadfast_broken {
+            remaining = remaining * 10_000_u32.saturating_sub(steadfast_dr_bp) / 10_000;
+        }
+        if self.units[boss].enemy_state.moon_rage {
+            remaining = remaining * 10_000_u32.saturating_sub(rage_dr_bp) / 10_000;
+        }
+        self.units[boss].enemy_state.damage_reduction_bp = 10_000_u32.saturating_sub(remaining);
+    }
+
+    fn as_hoolay_on_enemy_attack(&mut self) {
+        let Some(boss) = self
+            .enemies()
+            .find(|&unit| self.units[unit].hp > 0 && self.is_official_enemy_id(unit, "2034014"))
+        else {
+            return;
+        };
+        self.as_hoolay_add_bloodthirst(boss, 1);
+    }
+
+    fn as_hoolay_add_bloodthirst(&mut self, boss: usize, amount: u8) {
+        if self.units[boss].hp == 0 || self.units[boss].enemy_state.moon_rage {
+            return;
+        }
+        let (p1_thresh, p2_thresh, max_fury) = match &self.plan.units[boss].kit {
+            Kit::OfficialEnemy(kit) => match kit.passive {
+                EnemyPassiveKind::AsHoolayAlpha {
+                    p1_bloodthirst_threshold,
+                    p2_bloodthirst_threshold,
+                    max_fury,
+                    ..
+                } => (p1_bloodthirst_threshold, p2_bloodthirst_threshold, max_fury),
+                _ => return,
+            },
+            _ => return,
+        };
+        let threshold = if self.units[boss].enemy_state.boss_phase >= 2 {
+            p2_thresh
+        } else {
+            p1_thresh
+        };
+        let stacks = self.units[boss]
+            .enemy_state
+            .as_hoolay_bloodthirst
+            .saturating_add(amount);
+        self.units[boss].enemy_state.as_hoolay_bloodthirst = stacks;
+        if stacks >= threshold {
+            let st = &mut self.units[boss].enemy_state;
+            st.as_hoolay_bloodthirst = 0;
+            st.moon_rage = true;
+            st.toughness_locked = false;
+            st.as_hoolay_fury = max_fury;
+            st.ai_flag = 0; // Immediate next action: Skill08 孤战
+            self.as_hoolay_refresh_dr(boss);
+            self.emit(
+                EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                Some(boss),
+                Some(boss),
+            );
+            self.advance(boss, 10_000);
+        }
+    }
+
+    fn as_hoolay_enter_solo_duel(&mut self, boss: usize, element: Element, multiplier_bp: u32) {
+        let (duel_dmg_bp, fervor_dmg_bp) = match &self.plan.units[boss].kit {
+            Kit::OfficialEnemy(kit) => match kit.passive {
+                EnemyPassiveKind::AsHoolayAlpha {
+                    duel_damage_bonus_bp,
+                    fervor_dmg_bp_per_surge,
+                    ..
+                } => (duel_damage_bonus_bp, fervor_dmg_bp_per_surge),
+                _ => return,
+            },
+            _ => return,
+        };
+        // Pick living ally with highest base attack (deterministic champion selection).
+        let Some(duelist) = self
+            .allies()
+            .filter(|&unit| self.units[unit].hp > 0 && !self.units[unit].departed)
+            .max_by_key(|&unit| self.plan.units[unit].stats.attack)
+        else {
+            return;
+        };
+        // Compute Back Against the Wall (背水一战) HP & ATK bonuses from party total.
+        let (party_hp, party_atk) = self
+            .allies()
+            .filter(|&unit| unit != duelist && self.units[unit].hp > 0)
+            .fold((0_u32, 0_u32), |(hp, atk), unit| {
+                (
+                    hp.saturating_add(self.plan.units[unit].stats.hp / 2),
+                    atk.saturating_add(self.plan.units[unit].stats.attack / 2),
+                )
+            });
+        self.units[duelist].as_hoolay_duel_hp_bonus = party_hp;
+        self.units[duelist].as_hoolay_duel_atk_bonus = party_atk;
+        if party_hp > 0 {
+            self.heal_unit(boss, duelist, party_hp);
+        }
+        // Grant permanent Battle Fervor (战血激昂) equal to Blood Surge stacks.
+        let surge_stacks = self.units[duelist].as_hoolay_blood_surge_stacks;
+        if surge_stacks > 0 && fervor_dmg_bp > 0 {
+            self.units[duelist].as_hoolay_battle_fervor_stacks = self.units[duelist]
+                .as_hoolay_battle_fervor_stacks
+                .saturating_add(surge_stacks);
+        }
+        // Restore 2 Skill Points for the team.
+        self.skill_points = self
+            .skill_points
+            .saturating_add(2)
+            .min(crate::fixture::SKILL_POINT_CAP);
+        // Depart all other living allies and all other living enemies.
+        let other_allies: Vec<_> = self
+            .allies()
+            .filter(|&unit| unit != duelist && self.units[unit].hp > 0)
+            .collect();
+        for other in other_allies {
+            self.units[other].departed = true;
+        }
+        let other_enemies: Vec<_> = self
+            .enemies()
+            .filter(|&unit| unit != boss && self.units[unit].hp > 0)
+            .collect();
+        for other in other_enemies {
+            self.units[other].departed = true;
+        }
+        let st = &mut self.units[boss].enemy_state;
+        st.as_hoolay_duel_ally = Some(duelist);
+        st.enhanced_damage_bonus_bp = duel_dmg_bp;
+        // Deal Solo Duel Thunder damage to the chosen duelist.
+        self.resolve_official_enemy_ratio_split_single(
+            boss,
+            duelist,
+            element,
+            &[10_000],
+            multiplier_bp,
+            0,
+            None,
+        );
+    }
+
+    fn as_hoolay_end_solo_duel(&mut self, boss: usize) {
+        let prev_duelist = self.units[boss].enemy_state.as_hoolay_duel_ally.take();
+        self.units[boss].enemy_state.enhanced_damage_bonus_bp = 0;
+        if let Some(duelist) = prev_duelist {
+            self.units[duelist].as_hoolay_duel_hp_bonus = 0;
+            self.units[duelist].as_hoolay_duel_atk_bonus = 0;
+            let max_hp = self.effective_max_hp(duelist);
+            if self.units[duelist].hp > max_hp {
+                self.units[duelist].hp = max_hp;
+            }
+        }
+        // Restore all departed allies & enemies and clear Blood Surge stacks.
+        let allies: Vec<_> = self.allies().collect();
+        for ally in allies {
+            self.units[ally].as_hoolay_blood_surge_stacks = 0;
+            if self.units[ally].hp > 0 {
+                self.units[ally].departed = false;
+            }
+        }
+        let enemies: Vec<_> = self.enemies().collect();
+        for enemy in enemies {
+            if self.units[enemy].hp > 0 {
+                self.units[enemy].departed = false;
+            }
+        }
+    }
+
+    fn as_hoolay_exit_moon_rage(&mut self, boss: usize) {
+        let was_raging = self.units[boss].enemy_state.moon_rage;
+        self.as_hoolay_end_solo_duel(boss);
+        let st = &mut self.units[boss].enemy_state;
+        st.moon_rage = false;
+        st.as_hoolay_fury = 0;
+        st.ai_flag = 1;
+        if !st.as_hoolay_steadfast_broken {
+            st.toughness_locked = true;
+        }
+        self.as_hoolay_refresh_dr(boss);
+        if was_raging {
+            self.emit(
+                EventKind::StatusExpired(StatusKind::EnemyEnhanced),
+                Some(boss),
+                Some(boss),
+            );
+        }
+    }
+
+    fn as_hoolay_on_turn_end(&mut self, boss: usize) {
+        if !self.units[boss].enemy_state.moon_rage {
+            return;
+        }
+        let remaining = self.units[boss]
+            .enemy_state
+            .as_hoolay_fury
+            .saturating_sub(1);
+        self.units[boss].enemy_state.as_hoolay_fury = remaining;
+        if remaining == 0 {
+            self.as_hoolay_exit_moon_rage(boss);
+        }
+    }
+
+    fn as_hoolay_on_enemy_hit_by_ally(&mut self, actor: usize, target: usize) {
+        if !self.is_official_enemy_id(target, "2034014") || self.units[target].hp == 0 {
+            return;
+        }
+        let actual_actor = self.memosprite_owner(actor).unwrap_or(actor);
+        if self.units[target].enemy_state.as_hoolay_duel_ally != Some(actual_actor) {
+            return;
+        }
+        let surge_stacks = self.units[actual_actor].as_hoolay_blood_surge_stacks;
+        if surge_stacks == 0 {
+            return;
+        }
+        let (tough_per_surge, heal_bp_per_surge) = match &self.plan.units[target].kit {
+            Kit::OfficialEnemy(kit) => match kit.passive {
+                EnemyPassiveKind::AsHoolayAlpha {
+                    duel_toughness_per_surge,
+                    duel_heal_bp_per_surge,
+                    ..
+                } => (duel_toughness_per_surge, duel_heal_bp_per_surge),
+                _ => return,
+            },
+            _ => return,
+        };
+        let extra_tough = tough_per_surge.saturating_mul(u16::from(surge_stacks));
+        if extra_tough > 0 {
+            self.as_boss_apply_direct_toughness_damage(actor, target, extra_tough, false);
+        }
+        let heal_bp = heal_bp_per_surge.saturating_mul(u32::from(surge_stacks));
+        if heal_bp > 0 && self.units[actual_actor].hp > 0 {
+            let heal = percentage_of(self.effective_max_hp(actual_actor), heal_bp).max(1);
+            self.heal_unit(actual_actor, actual_actor, heal);
+        }
+    }
+
+    fn as_hoolay_on_steadfast_broken(&mut self, actor: usize, boss: usize) {
+        let (broken_vuln_bp, break_delay_bp) = match &self.plan.units[boss].kit {
+            Kit::OfficialEnemy(kit) => match kit.passive {
+                EnemyPassiveKind::AsHoolayAlpha {
+                    steadfast_broken_vuln_bp,
+                    steadfast_break_delay_bp,
+                    ..
+                } => (steadfast_broken_vuln_bp, steadfast_break_delay_bp),
+                _ => return,
+            },
+            _ => return,
+        };
+        if !self.units[boss].enemy_state.as_hoolay_steadfast_broken {
+            self.units[boss].enemy_state.as_hoolay_steadfast_broken = true;
+            self.units[boss].enemy_state.incoming_vulnerability_bp = self.units[boss]
+                .enemy_state
+                .incoming_vulnerability_bp
+                .saturating_add(broken_vuln_bp);
+            self.emit(
+                EventKind::StatusApplied(StatusKind::Vulnerability),
+                Some(actor),
+                Some(boss),
+            );
+        }
+        // Breaking AsHoolay immediately exits Moon Rage & Solo Duel.
+        self.as_hoolay_exit_moon_rage(boss);
+        if self.units[boss].hp > 0 && break_delay_bp > 0 {
+            let delayed = self.units[boss]
+                .gauge_quanta
+                .saturating_add(gauge_for(break_delay_bp));
+            self.shift_gauge(actor, boss, delayed, false);
+        }
+        self.as_boss_trigger_team_break_reward(boss);
+    }
+
+    fn as_hoolay_on_recover_from_break(&mut self, boss: usize) {
+        let broken_vuln_bp = match &self.plan.units[boss].kit {
+            Kit::OfficialEnemy(kit) => match kit.passive {
+                EnemyPassiveKind::AsHoolayAlpha {
+                    steadfast_broken_vuln_bp,
+                    ..
+                } => steadfast_broken_vuln_bp,
+                _ => return,
+            },
+            _ => return,
+        };
+        if self.units[boss].enemy_state.as_hoolay_steadfast_broken {
+            self.units[boss].enemy_state.as_hoolay_steadfast_broken = false;
+            self.units[boss].enemy_state.incoming_vulnerability_bp = self.units[boss]
+                .enemy_state
+                .incoming_vulnerability_bp
+                .saturating_sub(broken_vuln_bp);
+            self.emit(
+                EventKind::StatusExpired(StatusKind::Vulnerability),
+                Some(boss),
+                Some(boss),
+            );
+        }
+        if !self.units[boss].enemy_state.moon_rage {
+            self.units[boss].enemy_state.toughness_locked = true;
+        }
+        self.as_hoolay_refresh_dr(boss);
+    }
+
+    fn as_hoolay_on_phase_changed(&mut self, boss: usize, new_phase: u8) {
+        let broken_vuln_bp = match &self.plan.units[boss].kit {
+            Kit::OfficialEnemy(kit) => match kit.passive {
+                EnemyPassiveKind::AsHoolayAlpha {
+                    steadfast_broken_vuln_bp,
+                    ..
+                } => steadfast_broken_vuln_bp,
+                _ => return,
+            },
+            _ => return,
+        };
+        if self.units[boss].enemy_state.as_hoolay_steadfast_broken {
+            self.units[boss].enemy_state.as_hoolay_steadfast_broken = false;
+            self.units[boss].enemy_state.incoming_vulnerability_bp = self.units[boss]
+                .enemy_state
+                .incoming_vulnerability_bp
+                .saturating_sub(broken_vuln_bp);
+        }
+        self.as_hoolay_exit_moon_rage(boss);
+        self.units[boss].enemy_state.as_hoolay_bloodthirst = 0;
+        self.units[boss].enemy_state.toughness_locked = true;
+        if new_phase >= 2 {
+            let living_enemies = self
+                .enemies()
+                .filter(|&unit| self.units[unit].hp > 0)
+                .count();
+            if living_enemies < 5 {
+                self.summon_specific_enemy(boss, "2032010", None);
+                self.summon_specific_enemy(boss, "2032020", None);
+            }
+        }
+        self.as_hoolay_refresh_dr(boss);
+    }
+
+    fn as_hoolay_on_ally_defeated(&mut self, dead_ally: usize) {
+        let boss = self.enemies().find(|&unit| {
+            self.units[unit].hp > 0
+                && self.is_official_enemy_id(unit, "2034014")
+                && self.units[unit].enemy_state.as_hoolay_duel_ally == Some(dead_ally)
+        });
+        if let Some(boss) = boss {
+            self.as_hoolay_exit_moon_rage(boss);
+        }
+    }
+
+    fn as_hoolay_on_non_boss_enemy_defeated(&mut self, actor: usize, dead_enemy: usize) {
+        if self.is_official_enemy_id(dead_enemy, "2034014") {
+            return;
+        }
+        let Some(boss) = self
+            .enemies()
+            .find(|&unit| self.units[unit].hp > 0 && self.is_official_enemy_id(unit, "2034014"))
+        else {
+            return;
+        };
+        let (tough_dmg, hp_bp) = match &self.plan.units[boss].kit {
+            Kit::OfficialEnemy(kit) => match kit.passive {
+                EnemyPassiveKind::AsHoolayAlpha {
+                    wolf_death_toughness_dmg,
+                    wolf_death_hp_bp,
+                    ..
+                } => (wolf_death_toughness_dmg, wolf_death_hp_bp),
+                _ => return,
+            },
+            _ => return,
+        };
+        // Grant all living allies +1 Blood Surge (血涌).
+        let allies: Vec<_> = self
+            .allies()
+            .filter(|&unit| self.units[unit].hp > 0)
+            .collect();
+        for ally in allies {
+            self.units[ally].as_hoolay_blood_surge_stacks = self.units[ally]
+                .as_hoolay_blood_surge_stacks
+                .saturating_add(1);
+        }
+        // Deal HP & Toughness damage to AsHoolay (bypasses pre-MoonRage toughness lock).
+        self.as_boss_apply_true_hp_damage(actor, boss, hp_bp);
+        self.as_boss_apply_direct_toughness_damage(actor, boss, tough_dmg, true);
+        if self.units[boss].hp > 0 {
+            self.units[dead_enemy].enemy_state.dormant_summon = true;
+            // Re-summon a Borisin wolf (alternating 2032010 / 2032020).
+            let cursor = self.units[boss].enemy_state.as_hoolay_summon_cursor;
+            self.units[boss].enemy_state.as_hoolay_summon_cursor = cursor.wrapping_add(1);
+            let wolf_id = if cursor.is_multiple_of(2) {
+                "2032010"
+            } else {
+                "2032020"
+            };
+            self.summon_specific_enemy(boss, wolf_id, None);
+            // Grant +1 Bloodthirst to AsHoolay.
+            self.as_hoolay_add_bloodthirst(boss, 1);
         }
     }
 }

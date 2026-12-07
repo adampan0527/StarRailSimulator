@@ -293,7 +293,8 @@ impl Battle<'_> {
         let max_hp = self.units[actor]
             .memosprite_max_hp
             .unwrap_or(self.plan.units[actor].stats.hp)
-            .saturating_add(self.ally_buff_total(actor, AllyBuffKind::MaxHpFlat));
+            .saturating_add(self.ally_buff_total(actor, AllyBuffKind::MaxHpFlat))
+            .saturating_add(self.units[actor].as_hoolay_duel_hp_bonus);
         if !self.is_party_unit(actor) {
             let scaled = if self.units[actor].enemy_state.max_hp_scale_bp > 0 {
                 percentage_of(max_hp, self.units[actor].enemy_state.max_hp_scale_bp).max(1)
