@@ -182,7 +182,9 @@ impl OfficialEnemyKit {
                 | EliteAiKind::Amphoreus(super::amphoreus::Ai::BlackTideBosses(
                     super::amphoreus::black_tide_bosses::Ai::AntiCreatorCore,
                 ))
-                | EliteAiKind::GuijiBoss,
+                | EliteAiKind::Erxiang(super::erxiang::Ai::BossesB(
+                    super::erxiang::bosses_b::Ai::Guiji,
+                )),
             ) => 3,
             EnemyActionSelector::Elite(
                 EliteAiKind::Penacony(super::penacony::Ai::BossesB(

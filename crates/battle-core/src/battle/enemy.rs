@@ -3,6 +3,7 @@
 
 pub(super) mod amphoreus;
 mod catalog;
+pub(super) mod erxiang;
 pub(super) mod herta_station;
 mod hooks;
 pub(super) mod jarilo;
@@ -27,8 +28,7 @@ pub(super) use kit::{
     EnemyOnHit, EnemySkillPlan, OfficialEnemyKit, build_official_enemy,
 };
 pub(super) use runtime::{
-    EaterDevourState, EnemyBuffKind, EnemyRuntimeState, EnemySelectContext, EnemyTurnFlow,
-    VanityCrownState,
+    EnemyBuffKind, EnemyRuntimeState, EnemySelectContext, EnemyTurnFlow, VanityCrownState,
 };
 
 use catalog::{
@@ -1091,141 +1091,6 @@ pub(super) enum EnemySkillAction {
         multiplier_bp: u32,
         sp_hit_milli: u32,
     },
-    LoyalGuard {
-        punchline_gain: u32,
-    },
-    CivilianMechCharge,
-    CivilianMechWindmillPunch {
-        element: Element,
-        multiplier_bp: u32,
-        sp_hit_milli: u32,
-        shake_chance_bp: u32,
-        shake_delay_bp: u16,
-        normal_punchline: u32,
-    },
-    RockRebelSweep {
-        from_right: bool,
-        element: Element,
-        multiplier_bp: u32,
-        sp_hit_milli: u32,
-    },
-    RockRebelCharge,
-    RockRebelFinale {
-        element: Element,
-        multiplier_bp: u32,
-        sp_hit_milli: u32,
-    },
-    RockRebelHypeUp {
-        speed_ratio_bp: u32,
-        speed_turns: u32,
-        friendly_fire_max_hp_bp: u32,
-        friendly_fire_toughness: u16,
-        stun_chance_bp: u32,
-        stun_max_targets: usize,
-        stun_turns: u32,
-        punchline_gain: u32,
-    },
-    PeacockSweepColor {
-        element: Element,
-        multiplier_bp: u32,
-        sp_hit_milli: u32,
-    },
-    PeacockWaveColor {
-        element: Element,
-        multiplier_bp: u32,
-        sp_hit_milli: u32,
-    },
-    PeacockOverflowColor {
-        element: Element,
-        multiplier_bp: u32,
-        sp_hit_milli: u32,
-    },
-    SplitBlastFiveAttack {
-        element: Element,
-        splits_bp: [u16; 5],
-        main_multiplier_bp: u32,
-        adjacent_multiplier_bp: u32,
-        sp_hit_milli: u32,
-        adjacent_sp_hit_milli: u32,
-    },
-    DawnRangerShield,
-    DawnRangerRetreat {
-        own_element: Element,
-        vuln_bp: u32,
-        res_down_bp: i16,
-        turns: u32,
-    },
-    XpEliteBounce {
-        element: Element,
-        multiplier_bp: u32,
-        sp_hit_milli: u32,
-        elation_chance_bp: u32,
-        assist_ratio_bp: u32,
-        basic_sp_chance_bp: u32,
-    },
-    XpEliteCharge,
-    XpEliteSpiral {
-        element: Element,
-        multiplier_bp: u32,
-        sp_hit_milli: u32,
-        elation_delay_bp: u16,
-        sp_drain: u8,
-    },
-    W5EaterBite {
-        element: Element,
-        multiplier_bp: u32,
-        hit_splits_bp: [u32; 2],
-        sp_hit_milli: u32,
-        on_hit: Option<EnemyOnHit>,
-    },
-    W5EaterDevour {
-        dirty_hp_ratio_bp: u32,
-        steal_atk_ratio_bp: u32,
-        steal_atk_cap: u32,
-        max_count: u8,
-        self_atk_buff_bp: u32,
-        return_atk_ratio_bp: u32,
-        return_atk_turns: u32,
-    },
-    W5EaterFeast {
-        element: Element,
-        multiplier_bp: u32,
-        hits: u8,
-        sp_hit_milli: u32,
-    },
-    W5SnakemanBreath {
-        element: Element,
-        main_multiplier_bp: u32,
-        adjacent_multiplier_bp: u32,
-        hits: u8,
-        sp_hit_milli: u32,
-        fossil_chance_bp: u32,
-        fatigue_bp: u32,
-        fossil_turns: u32,
-    },
-    W5SnakemanCharge,
-    W5SnakemanCommunion {
-        element: Element,
-        multiplier_bp: u32,
-        hits: u8,
-        sp_hit_milli: u32,
-        paralyze_turns: u32,
-        energy_drain_milli: u32,
-    },
-    W4ClaymoreSummon {
-        delay_ratios_bp: [u32; 4],
-    },
-    W4ClaymoreCharge {
-        honor_layers: u8,
-    },
-    W4ClaymoreAnnihilate {
-        element: Element,
-        base_multiplier_bp: u32,
-        per_honor_bonus_bp: u32,
-        hits: u8,
-        sp_hit_milli: u32,
-        delay_bp: u16,
-    },
     W5GuardianStrike {
         element: Element,
         multiplier_bp: u32,
@@ -1234,6 +1099,7 @@ pub(super) enum EnemySkillAction {
     Jarilo(jarilo::Skill),
     Luofu(luofu::Skill),
     Amphoreus(amphoreus::Skill),
+    Erxiang(erxiang::Skill),
     Penacony(penacony::Skill),
     SvarogArmCapture {
         max_hp_ratio_bp: u32,
@@ -1276,31 +1142,6 @@ pub(super) enum EnemySkillAction {
         sp_hit_milli: u32,
     },
     ArgentiShieldBarrier,
-    ApoliHuntMark {
-        element: Element,
-        multiplier_bp: u32,
-        sp_hit_milli: u32,
-        decay_threshold: u8,
-        phantom_turns: u8,
-    },
-    ApoliHungerRoar {
-        element: Element,
-        multiplier_bp: u32,
-        sp_hit_milli: u32,
-    },
-    ApoliMacroEcosystem {
-        dmg_bonus_bp: u32,
-        dmg_turns: u32,
-        heal_ratio_bp: u32,
-        max_stacks: u8,
-    },
-    ApoliAllInMe {
-        element: Element,
-        multiplier_bp: u32,
-        sp_hit_milli: u32,
-        hp_drain_bp: u32,
-    },
-    ApoliPhase1Ritual,
     ApoliSproutStrike {
         element: Element,
         multiplier_bp: u32,
@@ -1314,40 +1155,6 @@ pub(super) enum EnemySkillAction {
         dmg_bonus_bp: u32,
         dmg_turns: u32,
         max_stacks: u8,
-    },
-    GuijiFarceAoe {
-        element: Element,
-        multiplier_bp: u32,
-        sp_hit_milli: u32,
-    },
-    GuijiMockingGaze {
-        element: Element,
-        multiplier_bp: u32,
-        sp_hit_milli: u32,
-    },
-    GuijiSetupPunchline {
-        total_stacks: u8,
-        sp_hit_milli: u32,
-    },
-    GuijiDetonatePunchline {
-        element: Element,
-        multiplier_bp: u32,
-        sp_hit_milli: u32,
-        stun_chance_bp: u32,
-        hp_drain_bp: u32,
-    },
-    GuijiFateGamble,
-    GuijiExistenceOrb {
-        element: Element,
-        multiplier_bp: u32,
-        sp_hit_milli: u32,
-        stun_chance_bp: u32,
-    },
-    GuijiShowtimeUltimate {
-        element: Element,
-        multiplier_bp: u32,
-        sp_hit_milli: u32,
-        hp_drain_bp: u32,
     },
     GuijiComedianStrike {
         element: Element,
@@ -1483,96 +1290,8 @@ pub(super) enum EnemySkillAction {
         hp_threshold_bp: u32,
         sp_hit_milli: u32,
     },
-    SparkleConOpenPk {
-        main_dr_bp: u32,
-    },
-    SparkleConPushStream {
-        advance_bp: u16,
-        dmg_boost_bp: u32,
-        turns: u32,
-    },
     SparkleConOutputNodeAct {
         is_ally_node: bool,
-    },
-    PomPomKingSteamWash {
-        dmg_boost_bp: u32,
-        stacks: u8,
-        dr_bp: u32,
-    },
-    PomPomKingAoEPunchline {
-        element: Element,
-        multiplier_bp: u32,
-        sp_hit_milli: u32,
-        punchline: u32,
-    },
-    PomPomKingSoapBubbles {
-        element: Element,
-        multiplier_bp: u32,
-        sp_hit_milli: u32,
-        punchline: u32,
-        labor_turns: u8,
-    },
-    PomPomKingPrepareDuty,
-    PomPomKingSaturatedClean {
-        element: Element,
-        multiplier_bp: u32,
-        sp_hit_milli: u32,
-        punchline: u32,
-    },
-    MurataPainterEmberSingle {
-        multiplier_bp: u32,
-        sp_hit_milli: u32,
-    },
-    MurataPainterInfernoSingle {
-        multiplier_bp: u32,
-        inferno_turns: u8,
-        inferno_chance_bp: u32,
-        sp_hit_milli: u32,
-    },
-    MurataPainterInfernoDual {
-        multiplier_bp: u32,
-        inferno_turns: u8,
-        inferno_chance_bp: u32,
-        sp_hit_milli: u32,
-    },
-    MurataPainterSummonEnhance {
-        hp_per_stack_bp: u32,
-        dmg_per_stack_bp: u32,
-        death_boss_hp_bp: u32,
-        death_sp_gain: u8,
-    },
-    MurataPainterSkyTowerAoe {
-        multiplier_bp: u32,
-        inferno_turns: u8,
-        inferno_chance_bp: u32,
-        sp_hit_milli: u32,
-    },
-    EvilLotusSpikeSingle {
-        multiplier_bp: u32,
-        sp_hit_milli: u32,
-    },
-    EvilLotusDrainAoe {
-        drain_max_hp_bp: u32,
-        boss_heal_max_hp_bp: u32,
-        sp_hit_milli: u32,
-    },
-    EvilLotusScatterPetals {
-        multiplier_bp: u32,
-        puppet_threshold: u8,
-        init_stacks: u8,
-        turn_start_stacks: u8,
-        target_count: u8,
-        crit_punchline_chance_bp: u32,
-        severance_crit_dmg_bp: u32,
-        severance_turns: u32,
-        puppet_turns: u8,
-        sp_hit_milli: u32,
-    },
-    EvilLotusCharge,
-    EvilLotusEmbraceAoe {
-        multiplier_bp: u32,
-        puppet_turns: u8,
-        sp_hit_milli: u32,
     },
     EvilLotusBudBloom,
     AsDoomsdayCoreRecover,
@@ -1694,19 +1413,11 @@ pub(super) enum EnemySkillAction {
 pub(super) enum EliteAiKind {
     HertaStation(herta_station::Ai),
 
-    LoyalHound,
-    CivilianMech,
-    RockRebel,
-    PalettePeacock,
-    DawnRanger,
-    XpElite0203,
-    W5Eater,
-    W5Snakeman,
-    W4Claymore04,
     W5Guardian,
     Jarilo(jarilo::Ai),
     Luofu(luofu::Ai),
     Amphoreus(amphoreus::Ai),
+    Erxiang(erxiang::Ai),
     Penacony(penacony::Ai),
     SvarogArm,
     XuanluYellowTwig,
@@ -1718,16 +1429,10 @@ pub(super) enum EliteAiKind {
     AntiCreatorPartMythos,
     AntiCreatorPartLogos,
     PolluxArm,
-    SparkleConBoss,
     SparkleConOutputNode,
     SparkleConAssistant,
-    PomPomKingBoss,
     PomPomKingEnemyNanny,
-    MurataPainterBoss,
-    EvilLotusBoss,
     EvilLotusBud,
-    ApoliBoss,
-    GuijiBoss,
     AsDoomsdayCore,
     AsDoomsdayRightHand,
     AsDoomsdayEngine,
@@ -1802,9 +1507,11 @@ impl OfficialEnemyKit {
                         | EliteAiKind::Luofu(luofu::Ai::Aurumaton(
                             luofu::aurumaton::Ai::AurumatonGatekeeper
                         ))
-                        | EliteAiKind::PalettePeacock
+                        | EliteAiKind::Erxiang(erxiang::Ai::ElitesA(
+                            erxiang::elites_a::Ai::PalettePeacock
+                        ))
                         | EliteAiKind::Penacony(penacony::Ai::BossesB(penacony::bosses_b::Ai::Sam))
-                        | EliteAiKind::ApoliBoss
+                        | EliteAiKind::Erxiang(erxiang::Ai::BossesB(erxiang::bosses_b::Ai::Apoli))
                         | EliteAiKind::AsFeixiaoBoss
                 )
             );
@@ -2240,27 +1947,10 @@ fn select_elite_skill(
         // 3012040 忆域迷因「虚荣永无餍足」: if eligible non-ghost unpossessed teammate exists -> Skill01 (浮名加封), else Skill02 (NoOp)
         // 2022050 丰饶灵兽•奎木: starts at AIFlag=2 -> (living_teammates >= 4 ? Skill01 : Skill02) & set 1; AIFlag=1 -> Skill01 & set 2
         // 5012020 治安忠犬: if not guarding and a valid unguarded teammate (rank <= 3) exists -> Skill02 护卫; else Skill01 缉拿
-        EliteAiKind::LoyalHound => {
-            if ctx.has_loyal_guard_target {
-                Some(1) // Skill02 护卫
-            } else {
-                Some(0) // Skill01 缉拿
-            }
-        }
         // 4062010 金血忆灵•雉形: Monster_W4_Turkey_00_AI.json
         // Has MMonster_W4_Turkey_00_Skill02_Power (enhanced_state) -> Skill01 (罪血啄食), else Skill02 (罪血共鸣).
         // 5012090 SD民用机铠: Monster_W3_Clock_03_AI.json
         // Starts at AIFlag=1 -> set 2 & Skill01 (力量强化中); AIFlag=2 -> set 1 & Skill02 (风车破颜拳).
-        EliteAiKind::CivilianMech => match state.ai_flag {
-            2 => {
-                state.ai_flag = 1;
-                Some(1) // Skill02 风车破颜拳
-            }
-            _ => {
-                state.ai_flag = 2;
-                Some(0) // Skill01 力量强化中
-            }
-        },
         // 4032030 黑潮蚀斧: AIFlag=1 -> Skill01 (怒潮炽斧); AIFlag=2 (set by 仇隙 on ally death) -> set AIFlag=1, Skill02 (仇心忿火)
         // 4032040 黑潮参议: AIFlag=1 -> if floor(DarkTeamCount/2) - DarkTeamStealthCount >= 1 then AIFlag=2 + Skill01 (潜伏) else Skill02;
         // AIFlag=2 -> AIFlag=1 + (has Stealth ? Skill03 (阴谋的躁动) : Skill02 (破灭的理性))
@@ -2288,208 +1978,26 @@ fn select_elite_skill(
         // AIFlag 4 -> set 2, Skill04 (摇滚时刻！);
         // AIFlag 2 -> set 5, Skill02 (右扫弦！);
         // AIFlag 5 -> set 1, Skill05 (燥起来吧！).
-        EliteAiKind::RockRebel => match state.ai_flag {
-            3 => {
-                if ctx.has_more_actions || ctx.any_rock_rebel_charging {
-                    if ctx.any_rock_rebel_charging {
-                        state.ai_flag = 5;
-                    }
-                    Some(1) // Skill02 右扫弦！
-                } else {
-                    state.ai_flag = 4;
-                    Some(2) // Skill03 演出彩排
-                }
-            }
-            4 => {
-                state.ai_flag = 2;
-                Some(3) // Skill04 摇滚时刻！
-            }
-            2 => {
-                state.ai_flag = 5;
-                Some(1) // Skill02 右扫弦！
-            }
-            5 => {
-                state.ai_flag = 1;
-                Some(4) // Skill05 燥起来吧！
-            }
-            _ => {
-                state.ai_flag = 3;
-                Some(0) // Skill01 左扫弦！
-            }
-        },
         // 5013030 画板孔雀: Monster_W5_Peacock_00_AI.json
         // Colorless -> Skill01 (妙手);
         // Colorful + OneMore (has_more_actions) -> Skill03 (扫色);
         // Colorful + !OneMore -> AIFlag 1 sets 2 & Skill04 (挥舞斑斓), AIFlag 2 sets 1 & Skill05 (调色盘溃流).
-        EliteAiKind::PalettePeacock => {
-            if !state.peacock_colorful {
-                Some(0) // Skill01 妙手
-            } else if ctx.has_more_actions {
-                Some(1) // Skill03 扫色
-            } else if state.ai_flag == 2 {
-                state.ai_flag = 1;
-                Some(3) // Skill05 调色盘溃流
-            } else {
-                state.ai_flag = 2;
-                Some(2) // Skill04 挥舞斑斓
-            }
-        }
         // 5013040-5013070 破晓战队 (苍翼/赤焰/曙光/灰烬): Monster_W5_Ranger_00_AI.json
         // AIFlag 1->2 Skill01 (破晓战刃); 2->3 Skill02 (破晓飞轮); 3->4 Skill02;
         // 4->5 Skill03 (破晓意志/开盾); 5->5 Skill04 (破晓剑影舞); 6->1 Skill05 (破晓退散).
-        EliteAiKind::DawnRanger => match state.ai_flag {
-            2 => {
-                state.ai_flag = 3;
-                Some(1) // Skill02 破晓飞轮
-            }
-            3 => {
-                state.ai_flag = 4;
-                Some(1) // Skill02 破晓飞轮
-            }
-            4 => {
-                state.ai_flag = 5;
-                Some(2) // Skill03 破晓意志
-            }
-            5 => Some(3), // Skill04 破晓剑影舞
-            6 => {
-                state.ai_flag = 1;
-                Some(4) // Skill05 破晓退散
-            }
-            _ => {
-                state.ai_flag = 2;
-                Some(0) // Skill01 破晓战刃
-            }
-        },
         // 5023010 乐变化天人 (and split clones 5023011 / 5023012): 2 actions/turn (OneMorePerTurn).
         // Skill indices: 0 = Skill01 狂喜吐息, 1 = Skill02 欢乐笑语, 2 = Skill03 笑蕾, 3 = Skill04 极乐螺旋.
         // AIFlag 1: S1->2; 2: (OneMore? S1->2 : S2->3); 3: S2->4; 4: (OneMore? S1->4 : S3->5);
         // 5: S4->6; 6: (OneMore? S2->8 : S1->7); 7: S2->8; 8: (OneMore? S2->8 : S3->5).
-        EliteAiKind::XpElite0203 => match state.ai_flag {
-            1 => {
-                state.ai_flag = 2;
-                Some(0)
-            }
-            2 => {
-                if ctx.has_more_actions {
-                    state.ai_flag = 2;
-                    Some(0)
-                } else {
-                    state.ai_flag = 3;
-                    Some(1)
-                }
-            }
-            3 => {
-                state.ai_flag = 4;
-                Some(1)
-            }
-            4 => {
-                if ctx.has_more_actions {
-                    state.ai_flag = 4;
-                    Some(0)
-                } else {
-                    state.ai_flag = 5;
-                    Some(2)
-                }
-            }
-            5 => {
-                state.ai_flag = 6;
-                Some(3)
-            }
-            6 => {
-                if ctx.has_more_actions {
-                    state.ai_flag = 8;
-                    Some(1)
-                } else {
-                    state.ai_flag = 7;
-                    Some(0)
-                }
-            }
-            7 => {
-                state.ai_flag = 8;
-                Some(1)
-            }
-            8 => {
-                if ctx.has_more_actions {
-                    state.ai_flag = 8;
-                    Some(1)
-                } else {
-                    state.ai_flag = 5;
-                    Some(2)
-                }
-            }
-            _ => {
-                state.ai_flag = 2;
-                Some(0)
-            }
-        },
         // 5023020 吞神子嗣: 2 actions/turn (OneMorePerTurn).
         // Skill indices: 0 = Skill01 暴食祭, 1 = Skill02 生贽的饱食, 2 = Skill04 群兽的飨宴.
         // AIFlag 1: S1->2; 2: ->1, if Eater active -> S4, else if valid un-devoured non-servant ally -> S2, else S4.
-        EliteAiKind::W5Eater => match state.ai_flag {
-            2 => {
-                state.ai_flag = 1;
-                if state.eater_devour.is_some() || !ctx.has_eater_devour_target {
-                    Some(2) // Skill04 群兽的飨宴
-                } else {
-                    Some(1) // Skill02 生贽的饱食
-                }
-            }
-            _ => {
-                state.ai_flag = 2;
-                Some(0) // Skill01 暴食祭
-            }
-        },
         // 5033010 渊兽原体: 2 actions/turn (OneMorePerTurn).
         // Skill indices: 0 = Skill01 截击捕食行为, 1 = Skill02 饥饿的吐息, 2 = Skill03 拟态发光诱饵, 3 = Skill04 原初的圣餐.
         // AIFlag 1: S2->2; 2: S3->3; 3: S4->4; 4: S1->1. OnBeingBreak resets AIFlag=1.
-        EliteAiKind::W5Snakeman => match state.ai_flag {
-            2 => {
-                state.ai_flag = 3;
-                Some(2) // Skill03 拟态发光诱饵
-            }
-            3 => {
-                state.ai_flag = 4;
-                Some(3) // Skill04 原初的圣餐
-            }
-            4 => {
-                state.ai_flag = 1;
-                Some(0) // Skill01 截击捕食行为
-            }
-            _ => {
-                state.ai_flag = 2;
-                Some(1) // Skill02 饥饿的吐息
-            }
-        },
         // 8033020 「灯塔」: 2 actions/turn (OneMorePerTurn).
         // Skill indices: 0 = Skill01 光辉扫击, 1 = Skill02 正道战线, 2 = Skill03 不屈正义, 3 = Skill04 除恶务尽.
         // AIFlag 1: (living_dark_team_count < 5 ? S2 : S1)->5; 5: (OneMore? S1->5 : S3->6); 6: S4->7; 7: S1->1.
-        EliteAiKind::W4Claymore04 => match state.ai_flag {
-            5 => {
-                if ctx.has_more_actions {
-                    state.ai_flag = 5;
-                    Some(0) // Skill01 光辉扫击
-                } else {
-                    state.ai_flag = 6;
-                    Some(2) // Skill03 不屈正义
-                }
-            }
-            6 => {
-                state.ai_flag = 7;
-                Some(3) // Skill04 除恶务尽
-            }
-            7 => {
-                state.ai_flag = 1;
-                Some(0) // Skill01 光辉扫击
-            }
-            _ => {
-                state.ai_flag = 5;
-                if ctx.living_dark_team_count < 5 {
-                    Some(1) // Skill02 正道战线
-                } else {
-                    Some(0) // Skill01 光辉扫击
-                }
-            }
-        },
         // 8032040 千星戍卫: always casts Skill01 何物从天而降？ (SkillP01 toggles 正义执行 and follows up with Skill02).
         EliteAiKind::W5Guardian => Some(0),
         // 4013010 天谴先锋: 2 actions/turn. AIFlag 1: Skill01(or 02)->5; 5: Skill05(Summon)->2;
@@ -2512,6 +2020,7 @@ fn select_elite_skill(
         EliteAiKind::Jarilo(ai) => jarilo::select_skill(ai, state, ctx, rng),
         EliteAiKind::Luofu(ai) => luofu::select_skill(ai, state, ctx),
         EliteAiKind::Amphoreus(ai) => amphoreus::select_skill(ai, state, ctx, rng),
+        EliteAiKind::Erxiang(ai) => erxiang::select_skill(ai, state, ctx, rng),
         EliteAiKind::Penacony(ai) => penacony::select_skill(ai, state, ctx, rng),
         // 1012040 辅助机械臂单元: PartDecisionFlag 1 -> Capture (Skill03) if ready & >1 allies & none captured & Svarog active,
         // else Squeeze (Skill04) if holding captured ally, else Wait (Skill02).
@@ -2706,65 +2215,6 @@ fn select_elite_skill(
         // 7:(all_enemies<5? Skill02 : Skill05)->8; 8:(OneMore? Skill06->4 : Skill05->3).
         // 5014010 火花大会@Official (Monster_W5_Vtuber_00_AI):
         // skills: 0=Skill01(网络对线！), 1=Skill02(节奏带起来！), 2=Skill03(抬你上麦！), 3=Skill04(推流)
-        EliteAiKind::SparkleConBoss => {
-            if state.boss_phase <= 1 {
-                match state.ai_flag {
-                    0 => {
-                        state.ai_flag = 1;
-                        Some(1) // Skill02
-                    }
-                    1 => {
-                        state.ai_flag = 2;
-                        Some(0) // Skill01
-                    }
-                    2 => {
-                        if ctx.has_more_actions {
-                            state.ai_flag = 2;
-                            Some(1) // Skill02
-                        } else {
-                            state.ai_flag = 3;
-                            Some(2) // Skill03 抬你上麦！
-                        }
-                    }
-                    3 => {
-                        state.ai_flag = 3;
-                        Some(3) // Skill04 推流
-                    }
-                    _ => {
-                        state.ai_flag = 0;
-                        Some(0) // Skill01
-                    }
-                }
-            } else {
-                match state.ai_flag {
-                    0 => {
-                        state.ai_flag = 1;
-                        Some(0) // Skill01
-                    }
-                    1 => {
-                        state.ai_flag = 2;
-                        Some(1) // Skill02
-                    }
-                    2 => {
-                        if ctx.has_more_actions {
-                            state.ai_flag = 2;
-                            Some(0) // Skill01
-                        } else {
-                            state.ai_flag = 3;
-                            Some(2) // Skill03 抬你上麦！
-                        }
-                    }
-                    3 => {
-                        state.ai_flag = 3;
-                        Some(3) // Skill04 推流
-                    }
-                    _ => {
-                        state.ai_flag = 0;
-                        Some(1) // Skill02
-                    }
-                }
-            }
-        }
         // 5012070 1号输出端 / 5012080 2号输出端: single action (涨粉 / 掉粉)
         EliteAiKind::SparkleConOutputNode => Some(0),
         // 5014011 直播小助手: alternates Skill01 (网络对线！) and Skill02 (节奏带起来！)
@@ -2776,204 +2226,11 @@ fn select_elite_skill(
         // 5014020 合金机铠•帕姆王 (Monster_W5_Pam_00_AI):
         // skills: 0=Skill01(灵魂修正剪), 1=Skill02(无死角洗涤), 2=Skill03(高温消毒模式),
         //         3=Skill04(强效肥皂泡), 4=Skill05(值日准备中…), 5=Skill06(饱和式大扫除！)
-        EliteAiKind::PomPomKingBoss => {
-            if state.boss_phase <= 1 {
-                match state.ai_flag {
-                    1 => {
-                        state.ai_flag = 2;
-                        Some(0) // Skill01
-                    }
-                    2 => {
-                        if ctx.has_more_actions {
-                            state.ai_flag = 2;
-                            Some(0) // Skill01
-                        } else {
-                            state.ai_flag = 3;
-                            Some(2) // Skill03 高温消毒模式
-                        }
-                    }
-                    3 => {
-                        state.ai_flag = 4;
-                        Some(0) // Skill01
-                    }
-                    4 => {
-                        if ctx.has_more_actions {
-                            state.ai_flag = 4;
-                            Some(0) // Skill01
-                        } else {
-                            state.ai_flag = 3;
-                            Some(1) // Skill02 无死角洗涤
-                        }
-                    }
-                    _ => {
-                        state.ai_flag = 2;
-                        Some(0) // Skill01
-                    }
-                }
-            } else {
-                match state.ai_flag {
-                    1 => {
-                        state.ai_flag = 2;
-                        Some(3) // Skill04 强效肥皂泡
-                    }
-                    2 => {
-                        if ctx.has_more_actions {
-                            state.ai_flag = 2;
-                            Some(0) // Skill01
-                        } else {
-                            state.ai_flag = 3;
-                            Some(1) // Skill02 无死角洗涤
-                        }
-                    }
-                    3 => {
-                        state.ai_flag = 4;
-                        Some(1) // Skill02 无死角洗涤
-                    }
-                    4 => {
-                        if ctx.has_more_actions {
-                            state.ai_flag = 4;
-                            Some(1) // Skill02
-                        } else {
-                            state.ai_flag = 5;
-                            Some(4) // Skill05 值日准备中…
-                        }
-                    }
-                    5 => {
-                        state.ai_flag = 6;
-                        Some(5) // Skill06 饱和式大扫除！
-                    }
-                    6 => {
-                        if ctx.has_more_actions {
-                            state.ai_flag = 8;
-                            Some(0) // Skill01
-                        } else {
-                            state.ai_flag = 7;
-                            Some(0) // Skill01
-                        }
-                    }
-                    7 => {
-                        state.ai_flag = 8;
-                        Some(3) // Skill04 强效肥皂泡
-                    }
-                    8 => {
-                        state.ai_flag = 3;
-                        Some(1) // Skill02 无死角洗涤
-                    }
-                    _ => {
-                        state.ai_flag = 2;
-                        Some(3) // Skill04
-                    }
-                }
-            }
-        }
         // 5012120 「合金保姆」: alternates Skill01 (扫除) and Skill02 (泼脏水)
         EliteAiKind::PomPomKingEnemyNanny => {
             let idx = usize::from(state.ai_flag % 2);
             state.ai_flag = state.ai_flag.wrapping_add(1);
             Some(idx)
-        }
-        EliteAiKind::MurataPainterBoss => {
-            // 5014030 始作画者，无量塔绘世 (Monster_W5_Painter_00_AI):
-            // 2-phase Boss, 2 actions/turn (OneMore).
-            // Skills: 0=Skill01 余烬赤绘, 1=Skill02 炼狱无惨绘, 2=Skill03 炼狱无惨绘•艳墨,
-            // 3=Skill05 空想异魔画, 4=Skill06 绝景•吞天无量塔.
-            if state.boss_phase <= 1 {
-                match (state.ai_flag, ctx.has_more_actions) {
-                    (1, true) => Some(0), // Skill01
-                    (1, false) => {
-                        state.ai_flag = 2;
-                        Some(1) // Skill02
-                    }
-                    (2, true) => Some(3), // Skill05
-                    _ => {
-                        state.ai_flag = 1;
-                        Some(0) // Skill01
-                    }
-                }
-            } else {
-                match (state.ai_flag, ctx.has_more_actions) {
-                    (1 | 3, true) => Some(3), // Skill05
-                    (1 | 3, false) => {
-                        state.ai_flag = state.ai_flag.saturating_add(1).min(4);
-                        Some(0) // Skill01
-                    }
-                    (2, true) => Some(0), // Skill01
-                    (2, false) => {
-                        state.ai_flag = 3;
-                        Some(2) // Skill03
-                    }
-                    (4, _) => {
-                        state.ai_flag = 1;
-                        Some(4) // Skill06
-                    }
-                    _ => {
-                        state.ai_flag = 1;
-                        Some(0) // Skill01
-                    }
-                }
-            }
-        }
-        EliteAiKind::EvilLotusBoss => {
-            // 5024010 极乐颠倒•邪愿莲华主 (Monster_W5_Ripper_00_AI):
-            // 2-phase Boss, 2 actions/turn (OneMore).
-            // Skills: 0=Skill01 空裂刺蕊, 1=Skill03 凶梦汲取, 2=Skill04 邪愿散华,
-            // 3=Skill05 待放, 4=Skill06 极乐之拥.
-            let drain_or_spike = if ctx.evil_lotus_any_ally_happy_or_puppet {
-                1 // Skill03 凶梦汲取
-            } else {
-                0 // Skill01 空裂刺蕊
-            };
-            if state.boss_phase <= 1 {
-                match state.ai_flag {
-                    1 => {
-                        state.ai_flag = 2;
-                        Some(drain_or_spike)
-                    }
-                    2 => {
-                        state.ai_flag = 3;
-                        Some(2) // Skill04 邪愿散华
-                    }
-                    3 => {
-                        state.ai_flag = 4;
-                        Some(drain_or_spike)
-                    }
-                    _ => {
-                        state.ai_flag = 1;
-                        Some(0) // Skill01 空裂刺蕊
-                    }
-                }
-            } else {
-                match state.ai_flag {
-                    1 => {
-                        state.ai_flag = 2;
-                        Some(drain_or_spike)
-                    }
-                    2 => {
-                        state.ai_flag = 3;
-                        Some(2) // Skill04 邪愿散华
-                    }
-                    3 => {
-                        state.ai_flag = 4;
-                        Some(drain_or_spike)
-                    }
-                    4 => {
-                        if ctx.has_more_actions {
-                            Some(0) // Skill01 空裂刺蕊
-                        } else {
-                            state.ai_flag = 5;
-                            Some(3) // Skill05 待放 (Charge + Weakness Lock)
-                        }
-                    }
-                    5 => {
-                        state.ai_flag = 1;
-                        Some(4) // Skill06 极乐之拥
-                    }
-                    _ => {
-                        state.ai_flag = 1;
-                        Some(drain_or_spike)
-                    }
-                }
-            }
         }
         EliteAiKind::EvilLotusBud => Some(0), // 502201001 初绽
         // 5034010 堕神之血•亚婆离 (Monster_W5_Fallen_00_AI):
@@ -2984,123 +2241,11 @@ fn select_elite_skill(
         //   AIFlag=3 -> AIFlag=1, (has living sprout ? Skill03 : (has_more_actions ? Skill02 : (has non-phantom ally ? Skill01 : Skill02)))
         //   AIFlag=4 -> AIFlag=1, (has non-phantom ally ? Skill01 : Skill02)
         //   AIFlag=5 -> AIFlag=1, Skill04
-        EliteAiKind::ApoliBoss => {
-            if state.boss_phase <= 1 {
-                return Some(4); // Skill05 (Phase 1 Ritual)
-            }
-            let has_target = ctx.living_allies > 0;
-            match state.ai_flag {
-                1 => {
-                    state.ai_flag = 2;
-                    if has_target { Some(0) } else { Some(1) }
-                }
-                2 => {
-                    state.ai_flag = 3;
-                    Some(1) // Skill02 饥饿的鸣响
-                }
-                3 => {
-                    state.ai_flag = 1;
-                    if ctx.living_own_summons > 0 {
-                        Some(2) // Skill03 宏观生态系统
-                    } else if ctx.has_more_actions {
-                        Some(1) // Skill02 饥饿的鸣响
-                    } else if has_target {
-                        Some(0) // Skill01 猎食标记
-                    } else {
-                        Some(1)
-                    }
-                }
-                4 => {
-                    state.ai_flag = 1;
-                    if has_target { Some(0) } else { Some(1) }
-                }
-                _ => {
-                    state.ai_flag = 1;
-                    Some(3) // Skill04 万物于我之中
-                }
-            }
-        }
         // 8015030 万色返空主，归寂 (Monster_W5_AsatPramad_00_AI):
         // Phase 1: 1->2 Skill01; 2->3 Skill03; 3->4 Skill04; 4->1 Skill02.
         // Phase 2: 1->2 Skill02; 2->3 Skill03; 3->4 Skill02; 4->5 Skill05;
         //          5->6 Skill04; 6->7 Skill01; 7->8 Skill01; 8->1 Skill05.
         // Phase 3: 1->2 Skill01P3; 2->3 Skill06; 3->4 Skill02P3; 4->1 Skill06.
-        EliteAiKind::GuijiBoss => {
-            if state.boss_phase <= 1 {
-                match state.ai_flag {
-                    1 => {
-                        state.ai_flag = 2;
-                        Some(0) // Skill01 存在的闹剧
-                    }
-                    2 => {
-                        state.ai_flag = 3;
-                        Some(4) // Skill03 埋梗时刻
-                    }
-                    3 => {
-                        state.ai_flag = 4;
-                        Some(5) // Skill04 爆梗狂欢
-                    }
-                    _ => {
-                        state.ai_flag = 1;
-                        Some(1) // Skill02 讥讽的目光
-                    }
-                }
-            } else if state.boss_phase == 2 {
-                match state.ai_flag {
-                    1 => {
-                        state.ai_flag = 2;
-                        Some(1) // Skill02 讥讽的目光
-                    }
-                    2 => {
-                        state.ai_flag = 3;
-                        Some(4) // Skill03 埋梗时刻
-                    }
-                    3 => {
-                        state.ai_flag = 4;
-                        Some(1) // Skill02 讥讽的目光
-                    }
-                    4 => {
-                        state.ai_flag = 5;
-                        Some(6) // Skill05 收束命运的博弈
-                    }
-                    5 => {
-                        state.ai_flag = 6;
-                        Some(5) // Skill04 爆梗狂欢
-                    }
-                    6 => {
-                        state.ai_flag = 7;
-                        Some(0) // Skill01 存在的闹剧
-                    }
-                    7 => {
-                        state.ai_flag = 8;
-                        Some(0) // Skill01 存在的闹剧
-                    }
-                    _ => {
-                        state.ai_flag = 1;
-                        Some(6) // Skill05 收束命运的博弈
-                    }
-                }
-            } else {
-                match state.ai_flag {
-                    1 => {
-                        state.ai_flag = 2;
-                        Some(2) // Skill01P3 虚无的愉悦
-                    }
-                    2 => {
-                        state.ai_flag = 3;
-                        Some(7) // Skill06 清除存在的球戏
-                    }
-                    3 => {
-                        state.ai_flag = 4;
-                        Some(3) // Skill02P3 三重的蔑视
-                    }
-                    _ => {
-                        state.ai_flag = 1;
-                        Some(7) // Skill06 清除存在的球戏
-                    }
-                }
-            }
-        }
         // 2035012 业火焚心的影将军 (Monster_W2_Feixiao_00_AI_IF):
         // skills: 0=Skill01(枪刃•剑牙), 1=Skill02(巨钺•铁爪), 2=Skill03(束身天除),
         //         3=Skill07(风胄雷鞮), 4=Skill08(席卷乾圜，气吞坤矩), 5=Skill09(蚀心厉咒).
@@ -6681,6 +5826,9 @@ fn build_verified_elite_kit(raw: &RawEnemy) -> Result<Option<EliteKitSpec>, Batt
     if let Some(spec) = amphoreus::build_kit(raw)? {
         return Ok(Some(spec));
     }
+    if let Some(spec) = erxiang::build_kit(raw)? {
+        return Ok(Some(spec));
+    }
     let find_skill = |skill_id: &str| -> Result<&RawSkill, BattleError> {
         raw.skills
             .iter()
@@ -6837,153 +5985,22 @@ fn build_verified_elite_kit(raw: &RawEnemy) -> Result<Option<EliteKitSpec>, Batt
         // (params=[0.5, 0.5, 0.25, 0.33, 0.33, 0.34]): randomly (33%/33%/34%) grants self +50% ATK,
         // advances all enemies by 50%, or inflicts 强烈震荡 (100% base chance, 1t, 25% delay) on all
         // teammates excluding self.
-        "5012010" => {
-            let s1 = find_skill("501201001")?; // 噼啪魔弹 params=[2], spHit=10
-            let s2 = find_skill("501201002")?; // 幸福魔咒 params=[0.5, 0.5, 0.25, 0.33, 0.33, 0.34]
-            let sp = find_skill("501201003")?; // 微笑魔法 params=[3]
-            let skills = vec![EnemySkillPlan {
-                id: s1.id.clone(),
-                action: EnemySkillAction::SingleAttack {
-                    element: Element::Quantum,
-                    multiplier_bp: param_bp(s1, 0)?,
-                    sp_hit_milli: sp_milli(s1)?,
-                    on_hit: None,
-                },
-            }];
-            Ok(Some(EliteKitSpec {
-                selector: EnemyActionSelector::Sequence(vec![0]),
-                actions_per_turn: 1,
-                summon_specs: Vec::new(),
-                passive: EnemyPassiveKind::SmileMagic {
-                    punchline_gain: param_turns(sp, 0)?,
-                    attack_bonus_bp: param_bp(s2, 0)?,
-                    advance_bp: param_u16_bp(s2, 1)?,
-                    shake_delay_bp: param_u16_bp(s2, 2)?,
-                    weight_attack_bp: param_bp(s2, 3)?,
-                    weight_advance_bp: param_bp(s2, 4)?,
-                    weight_shake_bp: param_bp(s2, 5)?,
-                },
-                skills,
-            }))
-        }
         // 5012020 治安忠犬 (Monster_W2_Beast01_05):
         // AI: if not guarding and a living unguarded teammate (rank <= 3) exists -> Skill02 护卫
         // (applies 忠勇 to highest-rank valid teammate; redirects 100% of damage from the next
         // attack on that teammate to self, then grants player team +3 Punchline and removes 忠勇);
         // otherwise -> Skill01 缉拿 (250% Physical Single, SP 10).
-        "5012020" => {
-            let s1 = find_skill("501202001")?; // 缉拿 params=[2.5], spHit=10
-            let s2 = find_skill("501202002")?; // 护卫 params=[3]
-            let skills = vec![
-                EnemySkillPlan {
-                    id: s1.id.clone(),
-                    action: EnemySkillAction::SingleAttack {
-                        element: Element::Physical,
-                        multiplier_bp: param_bp(s1, 0)?,
-                        sp_hit_milli: sp_milli(s1)?,
-                        on_hit: None,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s2.id.clone(),
-                    action: EnemySkillAction::LoyalGuard {
-                        punchline_gain: param_turns(s2, 0)?,
-                    },
-                },
-            ];
-            Ok(Some(EliteKitSpec {
-                selector: EnemyActionSelector::Elite(EliteAiKind::LoyalHound),
-                actions_per_turn: 1,
-                summon_specs: Vec::new(),
-                passive: EnemyPassiveKind::None,
-                skills,
-            }))
-        }
         // 5012030 攻击性阅读物 (Monster_W5_JK_00):
         // Sequence([Skill01 读或死！: 250% Physical Single, SP 10]).
         // Passive SkillP01 知识的诅咒 (params=[0.5, 0.5, 20]): starts battle with 饱读感 (+50% DMG
         // dealt, 50% DMG reduction); permanently dispelled upon taking ElationDamage or when the
         // player team gains Punchline and reaches >= 20 total Punchline.
-        "5012030" => {
-            let s1 = find_skill("501203001")?; // 读或死！ params=[2.5], spHit=10
-            let sp = find_skill("501203002")?; // 知识的诅咒 params=[0.5, 0.5, 20]
-            let skills = vec![EnemySkillPlan {
-                id: s1.id.clone(),
-                action: EnemySkillAction::SingleAttack {
-                    element: Element::Physical,
-                    multiplier_bp: param_bp(s1, 0)?,
-                    sp_hit_milli: sp_milli(s1)?,
-                    on_hit: None,
-                },
-            }];
-            Ok(Some(EliteKitSpec {
-                selector: EnemyActionSelector::Sequence(vec![0]),
-                actions_per_turn: 1,
-                summon_specs: Vec::new(),
-                passive: EnemyPassiveKind::CurseOfKnowledge {
-                    damage_bonus_bp: param_bp(sp, 0)?,
-                    damage_reduction_bp: param_bp(sp, 1)?,
-                    punchline_threshold: param_turns(sp, 2)?,
-                },
-                skills,
-            }))
-        }
         // 5012040 助手涂鸦•拖稿 (Monster_W2_Mecha01_03):
         // Sequence([Skill01 拖？再拖啊！: 200% Ice Single, SP 10, 100% base chance +30% Vulnerability 2t]).
         // Passive 热情创作中… describes innate 80% Ice RES and -20% Thunder/Wind RES (from combatStats).
-        "5012040" => {
-            let s1 = find_skill("501204001")?; // 拖？再拖啊！ params=[2, 1, 0.3, 2], spHit=10
-            let _sp = find_skill("501204002")?; // 热情创作中…
-            let skills = vec![EnemySkillPlan {
-                id: s1.id.clone(),
-                action: EnemySkillAction::SingleAttack {
-                    element: Element::Ice,
-                    multiplier_bp: param_bp(s1, 0)?,
-                    sp_hit_milli: sp_milli(s1)?,
-                    on_hit: Some(EnemyOnHit::Debuff {
-                        kind: EnemyDebuffKind::Vulnerability,
-                        base_chance_bp: param_bp(s1, 1)?,
-                        magnitude_bp: param_bp(s1, 2)?,
-                        turns: param_turns(s1, 3)?,
-                    }),
-                },
-            }];
-            Ok(Some(EliteKitSpec {
-                selector: EnemyActionSelector::Sequence(vec![0]),
-                actions_per_turn: 1,
-                summon_specs: Vec::new(),
-                passive: EnemyPassiveKind::None,
-                skills,
-            }))
-        }
         // 5012050 助手涂鸦•赶稿 (Monster_W2_Mecha01_04):
         // Sequence([Skill01 快！再快点！: 200% Wind Single, SP 10, 100% base chance Wind Shear 50% ATK 2t, max 5 stacks]).
         // Passive 不怕耳旁风 describes innate 80% Wind RES and -20% Ice/Thunder RES (from combatStats).
-        "5012050" => {
-            let s1 = find_skill("501205001")?; // 快！再快点！ params=[2, 1, 2, 0.5, 5], spHit=10
-            let _sp = find_skill("501205002")?; // 不怕耳旁风
-            let skills = vec![EnemySkillPlan {
-                id: s1.id.clone(),
-                action: EnemySkillAction::SingleAttack {
-                    element: Element::Wind,
-                    multiplier_bp: param_bp(s1, 0)?,
-                    sp_hit_milli: sp_milli(s1)?,
-                    on_hit: Some(EnemyOnHit::Dot {
-                        element: Element::Wind,
-                        scale: EnemyDotScale::Attack(param_u16_bp(s1, 3)?),
-                        base_chance_bp: param_bp(s1, 1)?,
-                        turns: param_turns(s1, 2)?,
-                    }),
-                },
-            }];
-            Ok(Some(EliteKitSpec {
-                selector: EnemyActionSelector::Sequence(vec![0]),
-                actions_per_turn: 1,
-                summon_specs: Vec::new(),
-                passive: EnemyPassiveKind::None,
-                skills,
-            }))
-        }
         // 4062010 金血忆灵•雉形 (Monster_W4_Turkey_00):
         // AI: Monster_W4_Turkey_00_AI.json — casts Skill02 (罪血共鸣) if unpowered, else Skill01 (罪血啄食).
         // Skill02 powers all alive un-CC'd unbroken 4062010 teammates; cleared only on Weakness Break.
@@ -6997,116 +6014,17 @@ fn build_verified_elite_kit(raw: &RawEnemy) -> Result<Option<EliteKitSpec>, Batt
         // Passive (敌我识别失灵): while charged, hit by ElationDamage -> 100% traitor, else 25% traitor; if not broken, SetActionDelay(0) (100% advance).
         // Skill02: if traitor & >=2 alive enemies -> Physical friendly fire to random adjacent enemy (50% MaxHP, 30 toughness) + 5 Punchline;
         // else Physical Single 350% (SP 10), 50% StrongReverberation (20% delay, 1t) + 2 Punchline.
-        "5012090" => {
-            let s1 = find_skill("501209001")?;
-            let s2 = find_skill("501209002")?;
-            let p1 = find_skill("501209003")?;
-            let skills = vec![
-                EnemySkillPlan {
-                    id: s1.id.clone(),
-                    action: EnemySkillAction::CivilianMechCharge,
-                },
-                EnemySkillPlan {
-                    id: s2.id.clone(),
-                    action: EnemySkillAction::CivilianMechWindmillPunch {
-                        element: Element::Physical,
-                        multiplier_bp: param_bp(s2, 0)?,
-                        sp_hit_milli: sp_milli(s2)?,
-                        shake_chance_bp: param_bp(s2, 1)?,
-                        shake_delay_bp: param_u16_bp(s2, 3)?,
-                        normal_punchline: param_turns(s2, 2)?,
-                    },
-                },
-            ];
-            Ok(Some(EliteKitSpec {
-                selector: EnemyActionSelector::Elite(EliteAiKind::CivilianMech),
-                actions_per_turn: 1,
-                summon_specs: Vec::new(),
-                passive: EnemyPassiveKind::CivilianMechFoeMalfunction {
-                    friendly_fire_max_hp_bp: param_bp(p1, 0)?,
-                    friendly_fire_toughness: 30,
-                    friendly_fire_punchline: param_turns(p1, 1)?,
-                    normal_hit_traitor_chance_bp: param_bp(p1, 2)?,
-                },
-                skills,
-            }))
-        }
         // 5012100 魔法少女急袭剧团 (Monster_W5_Magical_00):
         // AI: Sequence([Skill01 恋爱❤雷暴天: Thunder Single 280%, SP 10, 7 hits = 6x10% + 1x40%]).
         // Passive (倾心❤雨转晴): starts in Rain; ally ElationSkill or ElationDamage switches Rain -> Sun (+2 Punchline, 25% self delay), reverts Sun -> Rain at own turn start.
         // Deathrattle: Rain -> Skill02 (柔雨❤好想你: 5 bounces Thunder 50% ATK, SP 10, 100% Shock 100% ATK 2t);
         //              Sun  -> Skill03 (初吻❤天气晴: all allies +25% CRIT DMG for 2 turns, Replace).
-        "5012100" => {
-            let s1 = find_skill("501210001")?;
-            let s2 = find_skill("501210002")?;
-            let s3 = find_skill("501210003")?;
-            let p1 = find_skill("501210004")?;
-            let skills = vec![EnemySkillPlan {
-                id: s1.id.clone(),
-                action: EnemySkillAction::SplitSingleTailAttack {
-                    element: Element::Thunder,
-                    hit_count: 7,
-                    per_hit_split_bp: 1_000,
-                    final_hit_split_bp: 4_000,
-                    multiplier_bp: param_bp(s1, 0)?,
-                    sp_hit_milli: sp_milli(s1)?,
-                },
-            }];
-            Ok(Some(EliteKitSpec {
-                selector: EnemyActionSelector::Sequence(vec![0]),
-                actions_per_turn: 1,
-                summon_specs: Vec::new(),
-                passive: EnemyPassiveKind::MagicalTroupeWeather {
-                    sun_punchline: param_turns(p1, 1)?,
-                    sun_self_delay_bp: param_u16_bp(p1, 2)?,
-                    rain_bounce_count: 5,
-                    rain_bounce_multiplier_bp: param_bp(s2, 3)?,
-                    rain_bounce_sp_hit_milli: sp_milli(s2)?,
-                    rain_shock_chance_bp: param_bp(s2, 2)?,
-                    rain_shock_multiplier_bp: param_u16_bp(s2, 0)?,
-                    rain_shock_turns: param_turns(s2, 1)?,
-                    sun_crit_damage_bp: param_bp(s3, 0)?,
-                    sun_crit_damage_turns: param_turns(s3, 1)?,
-                },
-                skills,
-            }))
-        }
         // 5012110 狸猫记者 (Monster_W5_Limao_00):
         // AI: Sequence([Skill01 抓拍: Imaginary Single 280%, SP 10]).
         // Passive (丑照特写): tracks killing attack damage vs MaxHP; on Deathrattle awards Rank S/A/B:
         //   Rank S (>=100% MaxHP): +10 Punchline, Killer +50% Elation (2t)
         //   Rank A (>=50% MaxHP):  +5 Punchline,  Killer +20% Elation (2t)
         //   Rank B (<50% MaxHP):   +3 Punchline,  Killer +10% Elation (2t)
-        "5012110" => {
-            let s1 = find_skill("501211001")?;
-            let p1 = find_skill("501211002")?;
-            let skills = vec![EnemySkillPlan {
-                id: s1.id.clone(),
-                action: EnemySkillAction::SingleAttack {
-                    element: Element::Imaginary,
-                    multiplier_bp: param_bp(s1, 0)?,
-                    sp_hit_milli: sp_milli(s1)?,
-                    on_hit: None,
-                },
-            }];
-            Ok(Some(EliteKitSpec {
-                selector: EnemyActionSelector::Sequence(vec![0]),
-                actions_per_turn: 1,
-                summon_specs: Vec::new(),
-                passive: EnemyPassiveKind::LimaoReporterPhoto {
-                    rank_s_ratio_bp: param_bp(p1, 0)?,
-                    rank_a_ratio_bp: param_bp(p1, 1)?,
-                    rank_s_punchline: param_turns(p1, 2)?,
-                    rank_a_punchline: param_turns(p1, 3)?,
-                    rank_b_punchline: param_turns(p1, 4)?,
-                    rank_s_elation_bp: param_bp(p1, 5)?,
-                    rank_a_elation_bp: param_bp(p1, 6)?,
-                    rank_b_elation_bp: param_bp(p1, 7)?,
-                    elation_turns: param_turns(p1, 8)?,
-                },
-                skills,
-            }))
-        }
         // 4032010 黑潮蚀刃: Sequence [Skill01]. Skill01 (破灭的锋芒): 4-hit Blast (20%/20%/20%/40% of 350% main / 240% adj Physical, SP 10)
         // + SkillP01 (末路既定): Corrosion (50% HP loss -> RallyHP, 20% per hit target heal, +50% DMG on next attack when cleared).
         // 4032030 黑潮蚀斧: Skill01 (怒潮炽斧 300% Fire Single, SP 10), Skill02 (仇心忿火 1400% Fire AoE split equally, SP 10),
@@ -7165,415 +6083,24 @@ fn build_verified_elite_kit(raw: &RawEnemy) -> Result<Option<EliteKitSpec>, Batt
         // Skill04 雨自初生便落坠 (5-hit AoE 420% Quantum [20/20/20/20/20], SP 10),
         // Skill05 洪潮浪的分娩 (summon up to 2 weakened 4052020 at 50% HP / -30% DEF / 0.25 DelayRatio, lose 5% Max HP; when SummonCount==0 -> UltraReady Toughness Lock + AIFlag=6 if any 4052020 lives, else AIFlag=1 + restore OneMorePerTurn; Break during Gestation summons all remaining weakened 4052020).
         // 5013010 摇滚狂徒 (Monster_W4_Claymore_02)
-        "5013010" => {
-            let s1 = find_skill("501301001")?; // 左扫弦！: params=[2.8], sp=10
-            let s2 = find_skill("501301002")?; // 右扫弦！: params=[2.8], sp=10
-            let s3 = find_skill("501301003")?; // 演出彩排: params=[6, 10, 0.4, 2]
-            let s4 = find_skill("501301004")?; // 摇滚时刻！: params=[5], sp=20
-            let s5 = find_skill("501301005")?; // 燥起来吧！: params=[0.5, 0.5, 2, 1, 1, 0.1, 120, 10]
-            let ff_toughness = u16::try_from(param_turns(s5, 6)? / 3).map_err(|_| {
-                BattleError::InvalidInput("enemy 5013010 friendly fire toughness overflow".into())
-            })?;
-            let skills = vec![
-                EnemySkillPlan {
-                    id: s1.id.clone(),
-                    action: EnemySkillAction::RockRebelSweep {
-                        from_right: false,
-                        element: Element::Imaginary,
-                        multiplier_bp: param_bp(s1, 0)?,
-                        sp_hit_milli: sp_milli(s1)?,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s2.id.clone(),
-                    action: EnemySkillAction::RockRebelSweep {
-                        from_right: true,
-                        element: Element::Imaginary,
-                        multiplier_bp: param_bp(s2, 0)?,
-                        sp_hit_milli: sp_milli(s2)?,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s3.id.clone(),
-                    action: EnemySkillAction::RockRebelCharge,
-                },
-                EnemySkillPlan {
-                    id: s4.id.clone(),
-                    action: EnemySkillAction::RockRebelFinale {
-                        element: Element::Imaginary,
-                        multiplier_bp: param_bp(s4, 0)?,
-                        sp_hit_milli: sp_milli(s4)?,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s5.id.clone(),
-                    action: EnemySkillAction::RockRebelHypeUp {
-                        speed_ratio_bp: param_bp(s5, 0)?,
-                        speed_turns: param_turns(s5, 4)?,
-                        friendly_fire_max_hp_bp: param_bp(s5, 5)?,
-                        friendly_fire_toughness: ff_toughness,
-                        stun_chance_bp: param_bp(s5, 1)?,
-                        stun_max_targets: param_turns(s5, 2)? as usize,
-                        stun_turns: param_turns(s5, 3)?,
-                        punchline_gain: param_turns(s5, 7)?,
-                    },
-                },
-            ];
-            Ok(Some(EliteKitSpec {
-                selector: EnemyActionSelector::Elite(EliteAiKind::RockRebel),
-                actions_per_turn: 2,
-                summon_specs: Vec::new(),
-                passive: EnemyPassiveKind::RockRebelElation {
-                    charge_punchline: param_turns(s3, 1)?,
-                    charge_vuln_bp: param_bp(s3, 2)?,
-                    charge_vuln_turns: param_turns(s3, 3)?,
-                },
-                skills,
-            }))
-        }
         // 5013030 画板孔雀 (Monster_W5_Peacock_00)
-        "5013030" => {
-            let s1 = find_skill("501303001")?; // 妙手: params=[2], sp=15
-            let s3 = find_skill("501303002")?; // 扫色: params=[2], sp=15
-            let s4 = find_skill("501303003")?; // 挥舞斑斓: params=[2.5], sp=10
-            let s5 = find_skill("501303004")?; // 调色盘溃流: params=[2], sp=10
-            let sp = find_skill("501303005")?; // 色相溢出: params=[0.4, 0.6, 1, 0.03, 0.5, 1, 2, 5]
-            let all_res_bonus_bp = i16::try_from(param_bp(sp, 0)?).map_err(|_| {
-                BattleError::InvalidInput("enemy 5013030 all_res_bonus overflow".into())
-            })?;
-            let color_res_down_bp = i16::try_from(param_bp(sp, 1)?).map_err(|_| {
-                BattleError::InvalidInput("enemy 5013030 color_res_down overflow".into())
-            })?;
-            let elation_extra_pigments = u8::try_from(param_turns(sp, 6)?).map_err(|_| {
-                BattleError::InvalidInput("enemy 5013030 elation_extra_pigments overflow".into())
-            })?;
-            let skills = vec![
-                EnemySkillPlan {
-                    id: s1.id.clone(),
-                    action: EnemySkillAction::SingleAttack {
-                        element: Element::Physical,
-                        multiplier_bp: param_bp(s1, 0)?,
-                        sp_hit_milli: sp_milli(s1)?,
-                        on_hit: None,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s3.id.clone(),
-                    action: EnemySkillAction::PeacockSweepColor {
-                        element: Element::Physical,
-                        multiplier_bp: param_bp(s3, 0)?,
-                        sp_hit_milli: sp_milli(s3)?,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s4.id.clone(),
-                    action: EnemySkillAction::PeacockWaveColor {
-                        element: Element::Physical,
-                        multiplier_bp: param_bp(s4, 0)?,
-                        sp_hit_milli: sp_milli(s4)?,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s5.id.clone(),
-                    action: EnemySkillAction::PeacockOverflowColor {
-                        element: Element::Physical,
-                        multiplier_bp: param_bp(s5, 0)?,
-                        sp_hit_milli: sp_milli(s5)?,
-                    },
-                },
-            ];
-            Ok(Some(EliteKitSpec {
-                selector: EnemyActionSelector::Elite(EliteAiKind::PalettePeacock),
-                actions_per_turn: 2,
-                summon_specs: Vec::new(),
-                passive: EnemyPassiveKind::PalettePeacock {
-                    all_res_bonus_bp,
-                    color_res_down_bp,
-                    color_extra_multiplier_bp: param_bp(sp, 2)?,
-                    color_break_max_hp_bp: param_bp(sp, 3)?,
-                    color_diff_dmg_bonus_bp: param_bp(sp, 4)?,
-                    elation_extra_pigments,
-                    punchline_per_max_color: param_turns(sp, 7)?,
-                },
-                skills,
-            }))
-        }
         // 5013040-5013070 破晓战队 (苍翼/赤焰/曙光/灰烬) (Monster_W5_Ranger_00..03)
-        "5013040" | "5013050" | "5013060" | "5013070" => {
-            let own_element = match raw.id.as_str() {
-                "5013040" => Element::Quantum,
-                "5013050" => Element::Fire,
-                "5013060" => Element::Imaginary,
-                _ => Element::Physical,
-            };
-            let s1_id = format!("{}01", raw.id);
-            let s2_id = format!("{}02", raw.id);
-            let s3_id = format!("{}03", raw.id);
-            let s4_id = format!("{}04", raw.id);
-            let s5_id = format!("{}05", raw.id);
-            let s1 = find_skill(&s1_id)?; // 破晓战刃: params=[4], sp=10
-            let s2 = find_skill(&s2_id)?; // 破晓飞轮: params=[6, 3, ...], sp=5, 5 hits (17.5%x4 + 30%)
-            let s3 = find_skill(&s3_id)?; // 破晓意志: params=[7, 1]
-            let s4 = find_skill(&s4_id)?; // 破晓剑影舞: params=[8], sp=10, 10 hits (5%x9 + 55%)
-            let s5 = find_skill(&s5_id)?; // 破晓退散: params=[0.3, 0.4, 2]
-            let max_charge = u8::try_from(param_turns(s3, 0)?).map_err(|_| {
-                BattleError::InvalidInput(format!("enemy {} max_charge overflow", raw.id))
-            })?;
-            let hit_charge = u8::try_from(param_turns(s3, 1)?).map_err(|_| {
-                BattleError::InvalidInput(format!("enemy {} hit_charge overflow", raw.id))
-            })?;
-            let res_down_bp = i16::try_from(param_bp(s5, 1)?).map_err(|_| {
-                BattleError::InvalidInput(format!("enemy {} res_down_bp overflow", raw.id))
-            })?;
-            let skills = vec![
-                EnemySkillPlan {
-                    id: s1.id.clone(),
-                    action: EnemySkillAction::SingleAttack {
-                        element: own_element,
-                        multiplier_bp: param_bp(s1, 0)?,
-                        sp_hit_milli: sp_milli(s1)?,
-                        on_hit: None,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s2.id.clone(),
-                    action: EnemySkillAction::SplitBlastFiveAttack {
-                        element: own_element,
-                        splits_bp: [1_750, 1_750, 1_750, 1_750, 3_000],
-                        main_multiplier_bp: param_bp(s2, 0)?,
-                        adjacent_multiplier_bp: param_bp(s2, 1)?,
-                        sp_hit_milli: sp_milli(s2)?,
-                        adjacent_sp_hit_milli: sp_milli(s2)?,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s3.id.clone(),
-                    action: EnemySkillAction::DawnRangerShield,
-                },
-                EnemySkillPlan {
-                    id: s4.id.clone(),
-                    action: EnemySkillAction::SplitSingleTailAttack {
-                        element: own_element,
-                        hit_count: 10,
-                        per_hit_split_bp: 500,
-                        final_hit_split_bp: 5_500,
-                        multiplier_bp: param_bp(s4, 0)?,
-                        sp_hit_milli: sp_milli(s4)?,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s5.id.clone(),
-                    action: EnemySkillAction::DawnRangerRetreat {
-                        own_element,
-                        vuln_bp: param_bp(s5, 0)?,
-                        res_down_bp,
-                        turns: param_turns(s5, 2)?,
-                    },
-                },
-            ];
-            Ok(Some(EliteKitSpec {
-                selector: EnemyActionSelector::Elite(EliteAiKind::DawnRanger),
-                actions_per_turn: 2,
-                summon_specs: Vec::new(),
-                passive: EnemyPassiveKind::DawnRanger {
-                    own_element,
-                    max_charge,
-                    hit_charge,
-                },
-                skills,
-            }))
-        }
         // 5023010 乐变化天人 (Monster_XP_Elite02_03): 2 actions/turn (OneMorePerTurn).
         // Skill01 狂喜吐息 (350% Wind Single, SP 10); Skill02 欢乐笑语 (4-hit Wind Bounce 300%, SP 5, 50% ElationControl/极乐 + teammate assist 35%);
         // Skill03 笑蕾 (Charge, ends turn); Skill04 极乐螺旋 (500% Wind AoE, SP 10, removes ElationControl -> 30% delay + -1 SP);
         // PassiveSkill01 邪愿裂变: LV1 splits on death into 2x 5023011 (85% HP, 85.7% toughness, delays 0.4/1.2) +5 Punchline;
         // LV2 splits on death into 2x 5023012 (66% HP, 57.1% toughness, delays 0.4/1.2) +5 Punchline.
-        "5023010" => {
-            let s1 = find_skill("502301001")?; // 狂喜吐息 params=[3.5], spHit=10
-            let s2 = find_skill("502301002")?; // 欢乐笑语 params=[3, 0.5, 0.35, 0.7], spHit=5
-            let s3 = find_skill("502301003")?; // 笑蕾 params=[]
-            let s4 = find_skill("502301004")?; // 极乐螺旋 params=[5, 0.3, 1], spHit=10
-            let sp = find_skill("502301005")?; // 邪愿裂变 params=[0.85, 0.4, 1.2, 0.66, 0.4, 1.2, 5, 0.857, 0.571]
-            let sp_drain = u8::try_from(param_turns(s4, 2)?)
-                .map_err(|_| BattleError::InvalidInput("enemy 5023010 sp_drain overflow".into()))?;
-            let skills = vec![
-                EnemySkillPlan {
-                    id: s1.id.clone(),
-                    action: EnemySkillAction::SingleAttack {
-                        element: Element::Wind,
-                        multiplier_bp: param_bp(s1, 0)?,
-                        sp_hit_milli: sp_milli(s1)?,
-                        on_hit: None,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s2.id.clone(),
-                    action: EnemySkillAction::XpEliteBounce {
-                        element: Element::Wind,
-                        multiplier_bp: param_bp(s2, 0)?,
-                        sp_hit_milli: sp_milli(s2)?,
-                        elation_chance_bp: param_bp(s2, 1)?,
-                        assist_ratio_bp: param_bp(s2, 2)?,
-                        basic_sp_chance_bp: param_bp(s2, 3)?,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s3.id.clone(),
-                    action: EnemySkillAction::XpEliteCharge,
-                },
-                EnemySkillPlan {
-                    id: s4.id.clone(),
-                    action: EnemySkillAction::XpEliteSpiral {
-                        element: Element::Wind,
-                        multiplier_bp: param_bp(s4, 0)?,
-                        sp_hit_milli: sp_milli(s4)?,
-                        elation_delay_bp: param_u16_bp(s4, 1)?,
-                        sp_drain,
-                    },
-                },
-            ];
-            Ok(Some(EliteKitSpec {
-                selector: EnemyActionSelector::Elite(EliteAiKind::XpElite0203),
-                actions_per_turn: 2,
-                summon_specs: vec![
-                    "5023011".into(),
-                    "5023011".into(),
-                    "5023012".into(),
-                    "5023012".into(),
-                    "5023012".into(),
-                    "5023012".into(),
-                ],
-                passive: EnemyPassiveKind::XpEliteSplit {
-                    lv1_hp_ratio_bp: param_bp(sp, 0)?,
-                    lv1_delays_bp: [param_bp(sp, 1)?, param_bp(sp, 2)?],
-                    lv2_hp_ratio_bp: param_bp(sp, 3)?,
-                    lv2_delays_bp: [param_bp(sp, 4)?, param_bp(sp, 5)?],
-                    punchline_gain: param_turns(sp, 6)?,
-                    lv1_stance_ratio_bp: param_bp(sp, 7)?,
-                    lv2_stance_ratio_bp: param_bp(sp, 8)?,
-                    stage: 1,
-                },
-                skills,
-            }))
-        }
         // 5023020 吞神子嗣 (Monster_W5_Eater_00): 2 actions/turn (OneMorePerTurn).
         // Skill01 暴食祭 (200% Fire Single, 2 hits [0.3, 0.7], SP 10, 80% DEF -20% 1t);
         // Skill02 生贽的饱食 (Devours 1 non-servant ally: 50% DirtyHP cap, steals min(100% BaseATK, 1000) ATK, 6-hit counter, +50% self ATK);
         // Skill04 群兽的飨宴 (240% Fire AoE, 8 hits [0.125; 8], SP 5);
         // Passive 神圣反刍 & 赎愆祭: each hit restores 1/6 DirtyHP & stolen ATK; at 0 hits / Break / Death grants attacker +50% stolen ATK for 3t.
-        "5023020" => {
-            let s1 = find_skill("502302001")?; // 暴食祭 params=[2, 0.8, 0.2, 1], spHit=10
-            let s2 = find_skill("502302002")?; // 生贽的饱食 params=[0.5, 1, 1000, 6, 0.5]
-            let s3 = find_skill("502302003")?; // 赎愆祭 params=[0.5, 3]
-            let s4 = find_skill("502302004")?; // 群兽的飨宴 params=[2.4], spHit=5
-            let max_count = u8::try_from(param_turns(s2, 3)?).map_err(|_| {
-                BattleError::InvalidInput("enemy 5023020 max_count overflow".into())
-            })?;
-            let skills = vec![
-                EnemySkillPlan {
-                    id: s1.id.clone(),
-                    action: EnemySkillAction::W5EaterBite {
-                        element: Element::Fire,
-                        multiplier_bp: param_bp(s1, 0)?,
-                        hit_splits_bp: [3_000, 7_000],
-                        sp_hit_milli: sp_milli(s1)?,
-                        on_hit: Some(EnemyOnHit::Debuff {
-                            kind: EnemyDebuffKind::DefenseDown,
-                            base_chance_bp: param_bp(s1, 1)?,
-                            magnitude_bp: param_bp(s1, 2)?,
-                            turns: param_turns(s1, 3)?,
-                        }),
-                    },
-                },
-                EnemySkillPlan {
-                    id: s2.id.clone(),
-                    action: EnemySkillAction::W5EaterDevour {
-                        dirty_hp_ratio_bp: param_bp(s2, 0)?,
-                        steal_atk_ratio_bp: param_bp(s2, 1)?,
-                        steal_atk_cap: param_turns(s2, 2)?,
-                        max_count,
-                        self_atk_buff_bp: param_bp(s2, 4)?,
-                        return_atk_ratio_bp: param_bp(s3, 0)?,
-                        return_atk_turns: param_turns(s3, 1)?,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s4.id.clone(),
-                    action: EnemySkillAction::W5EaterFeast {
-                        element: Element::Fire,
-                        multiplier_bp: param_bp(s4, 0)?,
-                        hits: 8,
-                        sp_hit_milli: sp_milli(s4)?,
-                    },
-                },
-            ];
-            Ok(Some(EliteKitSpec {
-                selector: EnemyActionSelector::Elite(EliteAiKind::W5Eater),
-                actions_per_turn: 2,
-                summon_specs: Vec::new(),
-                passive: EnemyPassiveKind::W5EaterRumination,
-                skills,
-            }))
-        }
         // 5033010 渊兽原体 (Monster_W5_Snakeman_00): 2 actions/turn (OneMorePerTurn).
         // AIFlag 1: Skill02 饥饿的吐息 (350%/350% Wind Blast, 8 hits [0.125; 8], SP 10, 200% Fossil01/兽毒: 75% Fatigue + Ultra disable, 2t);
         // AIFlag 2: Skill03 拟态发光诱饵 (Charge);
         // AIFlag 3: Skill04 原初的圣餐 (400% Wind AoE, 5 hits [0.2; 5], SP 10, upgrades Fossil01 -> Fossil02/麻痹: 1t Hard Control + -30 Energy);
         // AIFlag 4: Skill01 截击捕食行为 (240% Wind AoE, 1 hit, SP 5).
         // Break resets AIFlag=1, clears Charge, and removes Fossil01 from all allies with 100% action advance.
-        "5033010" => {
-            let s1 = find_skill("503301001")?; // 截击捕食行为 params=[2.4], spHit=5
-            let s2 = find_skill("503301002")?; // 饥饿的吐息 params=[3.5, 2, 0.75, 2], spHit=10
-            let s3 = find_skill("503301003")?; // 拟态发光诱饵 params=[]
-            let s4 = find_skill("503301004")?; // 原初的圣餐 params=[1, 4, 30], spHit=10
-            let s2_mult = param_bp(s2, 0)?;
-            let skills = vec![
-                EnemySkillPlan {
-                    id: s1.id.clone(),
-                    action: EnemySkillAction::AllAttack {
-                        element: Element::Wind,
-                        multiplier_bp: param_bp(s1, 0)?,
-                        sp_hit_milli: sp_milli(s1)?,
-                        on_hit: None,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s2.id.clone(),
-                    action: EnemySkillAction::W5SnakemanBreath {
-                        element: Element::Wind,
-                        main_multiplier_bp: s2_mult,
-                        adjacent_multiplier_bp: s2_mult,
-                        hits: 8,
-                        sp_hit_milli: sp_milli(s2)?,
-                        fossil_chance_bp: param_bp(s2, 1)?,
-                        fatigue_bp: param_bp(s2, 2)?,
-                        fossil_turns: param_turns(s2, 3)?,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s3.id.clone(),
-                    action: EnemySkillAction::W5SnakemanCharge,
-                },
-                EnemySkillPlan {
-                    id: s4.id.clone(),
-                    action: EnemySkillAction::W5SnakemanCommunion {
-                        element: Element::Wind,
-                        multiplier_bp: param_bp(s4, 1)?,
-                        hits: 5,
-                        sp_hit_milli: sp_milli(s4)?,
-                        paralyze_turns: param_turns(s4, 0)?,
-                        energy_drain_milli: param_turns(s4, 2)?.saturating_mul(1_000),
-                    },
-                },
-            ];
-            Ok(Some(EliteKitSpec {
-                selector: EnemyActionSelector::Elite(EliteAiKind::W5Snakeman),
-                actions_per_turn: 2,
-                summon_specs: Vec::new(),
-                passive: EnemyPassiveKind::W5SnakemanBreakCleanse,
-                skills,
-            }))
-        }
         // 8033020 「灯塔」 (Monster_W4_Claymore_04): 2 actions/turn (OneMorePerTurn), summons up to 4x 8032040 千星戍卫.
         // Skill01 光辉扫击 (200%/100% Physical Blast, SP 15);
         // Skill02 正道战线 (Summons 8032040 up to 5 enemies, DelayRatios [0, 0.2, 0.6, 1.0]);
@@ -7581,72 +6108,6 @@ fn build_verified_elite_kit(raw: &RawEnemy) -> Result<Option<EliteKitSpec>, Batt
         // Skill04 除恶务尽 (5-hit [0.2; 5] Physical AoE 360% * (1 + 20% * Honor), SP 15, 50% ally delay, clears Charge/Honor/Enhanced);
         // Passive 指引航向: player attacks on Beacon -1 Honor, enemy attacks on players +1 Honor (cap 12); at 0 Honor dispels control,
         // resets AIFlag=1, delays self 50%, clears Charge/Enhanced/Protect_Weakness, and applies +100% Vulnerability (2t) to all enemies.
-        "8033020" => {
-            let s1 = find_skill("803302001")?; // 光辉扫击 params=[2, 1], spHit=15
-            let s2 = find_skill("803302002")?; // 正道战线 params=[0, 0.2, 0.6, 1]
-            let s3 = find_skill("803302003")?; // 不屈正义 params=[12, 1]
-            let s4 = find_skill("803302004")?; // 除恶务尽 params=[3.6, 0.2, 0.5], spHit=15
-            let sp = find_skill("803302005")?; // 指引航向 params=[0.05, 0, 1, 2, 0.5]
-            let honor_layers = u8::try_from(param_turns(s3, 0)?).map_err(|_| {
-                BattleError::InvalidInput("enemy 8033020 honor_layers overflow".into())
-            })?;
-            let skills = vec![
-                EnemySkillPlan {
-                    id: s1.id.clone(),
-                    action: EnemySkillAction::BlastAttack {
-                        element: Element::Physical,
-                        main_multiplier_bp: param_bp(s1, 0)?,
-                        adjacent_multiplier_bp: param_bp(s1, 1)?,
-                        sp_hit_milli: sp_milli(s1)?,
-                        adjacent_sp_hit_milli: sp_milli(s1)?,
-                        on_hit: None,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s2.id.clone(),
-                    action: EnemySkillAction::W4ClaymoreSummon {
-                        delay_ratios_bp: [
-                            param_bp(s2, 0)?,
-                            param_bp(s2, 1)?,
-                            param_bp(s2, 2)?,
-                            param_bp(s2, 3)?,
-                        ],
-                    },
-                },
-                EnemySkillPlan {
-                    id: s3.id.clone(),
-                    action: EnemySkillAction::W4ClaymoreCharge { honor_layers },
-                },
-                EnemySkillPlan {
-                    id: s4.id.clone(),
-                    action: EnemySkillAction::W4ClaymoreAnnihilate {
-                        element: Element::Physical,
-                        base_multiplier_bp: param_bp(s4, 0)?,
-                        per_honor_bonus_bp: param_bp(s4, 1)?,
-                        hits: 5,
-                        sp_hit_milli: sp_milli(s4)?,
-                        delay_bp: param_u16_bp(s4, 2)?,
-                    },
-                },
-            ];
-            Ok(Some(EliteKitSpec {
-                selector: EnemyActionSelector::Elite(EliteAiKind::W4Claymore04),
-                actions_per_turn: 2,
-                summon_specs: vec![
-                    "8032040".into(),
-                    "8032040".into(),
-                    "8032040".into(),
-                    "8032040".into(),
-                ],
-                passive: EnemyPassiveKind::W4ClaymoreBeacon {
-                    dr_per_layer_bp: param_bp(sp, 0)?,
-                    defeated_vuln_bp: param_bp(sp, 2)?,
-                    defeated_turns: param_turns(sp, 3)?,
-                    self_delay_bp: param_u16_bp(sp, 4)?,
-                },
-                skills,
-            }))
-        }
         // 4013010 天谴先锋: 2 actions/turn, War Armor 6 layers (-10% DMG taken; break deals 15% Max HP Imaginary,
         // 20% delay, +15% Max Energy to breaker; +3% Max HP Imaginary per hit while broken; restores at turn end).
         // Skill01 从天帷斩向黎明 (left-3 formation blast 280% Imaginary, SP 10); Skill02 从黎明杀往天帷 (right-3 formation blast 280% Imaginary, SP 10);
@@ -7827,495 +6288,12 @@ fn build_verified_elite_kit(raw: &RawEnemy) -> Result<Option<EliteKitSpec>, Batt
         // Passive 决狱从速 (-50% DMG taken unbroken; full 4-bar break -> +200% delay, 20% Max HP self Imaginary DMG, +50% vuln while broken).
         // 5014010 火花大会@Official (Monster_W5_Vtuber_00):
         // 2-phase Planarcadia boss with 连麦PK (duelist + sub-battlefield 直播小助手 + main-stage 1号/2号输出端).
-        "5014010" => {
-            let s1 = find_skill("501401001")?; // 网络对线！ params=[3.5], spHit=10
-            let s2 = find_skill("501401002")?; // 节奏带起来！ params=[3.5], spHit=10
-            let s3 = find_skill("501401003")?; // 抬你上麦！ params=[0.6, 0, 4, 0.3, 0.6, 0.3]
-            let s4 = find_skill("501401004")?; // 推流 params=[0.25, 0.25, 1]
-            let s6 = find_skill("501401006")?; // 开始控评！ params=[1, 2, 6, 1, 20, 6, 0.5, 0.5, 0.5]
-            let s7 = find_skill("501401008")?; // 弹幕满载！ params=[12, 2, 0.1, 2, 1.2, 1, 0.5, 0.5]
-            let sp1 = find_skill("501401009")?; // 好感度调整 params=[4, 0.2, 0.4]
-            let sp2 = find_skill("501401010")?; // 粉丝的狂欢 params=[0.75]
-            let main_dr_bp = param_bp(sp2, 0)?;
-            let skills = vec![
-                EnemySkillPlan {
-                    id: s1.id.clone(),
-                    action: EnemySkillAction::SingleAttack {
-                        element: Element::Quantum,
-                        multiplier_bp: param_bp(s1, 0)?,
-                        sp_hit_milli: sp_milli(s1)?,
-                        on_hit: None,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s2.id.clone(),
-                    action: EnemySkillAction::AllAttack {
-                        element: Element::Quantum,
-                        multiplier_bp: param_bp(s2, 0)?,
-                        sp_hit_milli: sp_milli(s2)?,
-                        on_hit: None,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s3.id.clone(),
-                    action: EnemySkillAction::SparkleConOpenPk { main_dr_bp },
-                },
-                EnemySkillPlan {
-                    id: s4.id.clone(),
-                    action: EnemySkillAction::SparkleConPushStream {
-                        advance_bp: param_u16_bp(s4, 0)?,
-                        dmg_boost_bp: param_bp(s4, 1)?,
-                        turns: param_u32(s4, 2)?.max(1),
-                    },
-                },
-            ];
-            Ok(Some(EliteKitSpec {
-                selector: EnemyActionSelector::Elite(EliteAiKind::SparkleConBoss),
-                actions_per_turn: 2,
-                summon_specs: vec!["5012070".into(), "5012080".into(), "5014011".into()],
-                passive: EnemyPassiveKind::SparkleConBoss {
-                    main_dr_bp,
-                    hp_advance_threshold_bp: param_bp(s3, 0)?,
-                    max_popularity: param_u32(sp1, 0)? as u8,
-                    popularity_advance_bp: param_u16_bp(sp1, 1)?,
-                    reward_dmg_per_stack_bp: param_bp(sp1, 1)?,
-                    pk_win_vuln_bp: param_bp(s6, 6)?,
-                    pk_win_delay_bp: param_u16_bp(s6, 7)?,
-                    pk_win_sp: param_u32(s6, 1)?,
-                    pk_win_aha_punchline: param_u32(s6, 4)?,
-                    pk_p1_fail_mult_bp: param_bp(s6, 2)?,
-                    pk_p1_fail_entangle_delay_bp: param_u16_bp(s6, 8)?,
-                    pk_p2_fail_base_mult_bp: param_bp(s7, 1)?.saturating_add(param_bp(s7, 5)?),
-                    pk_p2_fail_bonus_mult_bp: param_bp(s7, 1)?.saturating_add(param_bp(s7, 5)?),
-                },
-                skills,
-            }))
-        }
         // 5014020 合金机铠•帕姆王 (Monster_W5_Pam_00):
         // 2-phase Planarcadia boss with 蒸汽洗涤/长效抗菌, 会场秩序维持 countdown, 合金保姆, 劳动最快乐！, 摩拳擦掌.
-        "5014020" => {
-            let s1 = find_skill("501402001")?; // 灵魂修正剪 params=[3, 0], spHit=10
-            let s2 = find_skill("501402002")?; // 无死角洗涤 params=[3, 3], spHit=10
-            let s3 = find_skill("501402003")?; // 高温消毒模式 params=[0.3, 2, 0.3, 0.1, 2, 0.45]
-            let s4 = find_skill("501402004")?; // 强效肥皂泡 params=[1.5, 1, 0.02, 5, 2, 1], spHit=10
-            let s5 = find_skill("501402005")?; // 值日准备中… params=[]
-            let s6 = find_skill("501402006")?; // 饱和式大扫除！ params=[5, 8], spHit=15
-            let sp1 = find_skill("501402008")?; // 洗地机之乱 params=[20, 0.55, 0, 10, 0.6, 0.8]
-            let steam_dmg_boost_bp = param_bp(s3, 0)?;
-            let steam_stacks = param_u32(s3, 1)? as u8;
-            let steam_dr_bp = param_bp(s3, 2)?;
-            let steam_exit_dmg_bp = param_bp(s3, 3)?;
-            let labor_true_dmg_bp = param_bp(s4, 2)?;
-            let labor_punchline = param_u32(s4, 3)?;
-            let labor_turns = param_u32(s4, 4)? as u8;
-            let labor_sp = param_u32(s4, 5)?;
-            let skills = vec![
-                EnemySkillPlan {
-                    id: s1.id.clone(),
-                    action: EnemySkillAction::SingleAttack {
-                        element: Element::Quantum,
-                        multiplier_bp: param_bp(s1, 0)?,
-                        sp_hit_milli: sp_milli(s1)?,
-                        on_hit: None,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s2.id.clone(),
-                    action: EnemySkillAction::PomPomKingAoEPunchline {
-                        element: Element::Quantum,
-                        multiplier_bp: param_bp(s2, 0)?,
-                        sp_hit_milli: sp_milli(s2)?,
-                        punchline: param_u32(s2, 1)?,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s3.id.clone(),
-                    action: EnemySkillAction::PomPomKingSteamWash {
-                        dmg_boost_bp: steam_dmg_boost_bp,
-                        stacks: steam_stacks,
-                        dr_bp: steam_dr_bp,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s4.id.clone(),
-                    action: EnemySkillAction::PomPomKingSoapBubbles {
-                        element: Element::Quantum,
-                        multiplier_bp: param_bp(s4, 0)?,
-                        sp_hit_milli: sp_milli(s4)?,
-                        punchline: param_u32(s4, 1)?,
-                        labor_turns,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s5.id.clone(),
-                    action: EnemySkillAction::PomPomKingPrepareDuty,
-                },
-                EnemySkillPlan {
-                    id: s6.id.clone(),
-                    action: EnemySkillAction::PomPomKingSaturatedClean {
-                        element: Element::Quantum,
-                        multiplier_bp: param_bp(s6, 0)?,
-                        sp_hit_milli: sp_milli(s6)?,
-                        punchline: param_u32(s6, 1)?,
-                    },
-                },
-            ];
-            Ok(Some(EliteKitSpec {
-                selector: EnemyActionSelector::Elite(EliteAiKind::PomPomKingBoss),
-                actions_per_turn: 2,
-                summon_specs: vec!["5012120".into(), "5012120".into()],
-                passive: EnemyPassiveKind::PomPomKingBoss {
-                    nanny_charge_threshold: param_u32(sp1, 0)?,
-                    nanny_true_dmg_bp: param_u32(sp1, 3)?.saturating_mul(100),
-                    steam_dmg_boost_bp,
-                    steam_stacks,
-                    steam_dr_bp,
-                    steam_exit_dmg_bp,
-                    labor_true_dmg_bp,
-                    labor_punchline,
-                    labor_turns,
-                    labor_sp,
-                },
-                skills,
-            }))
-        }
         // 5014030 始作画者，无量塔绘世 (Monster_W5_Painter_00):
         // 2-phase Boss, 2 actions/turn (OneMore), summons up to 2x 502302001 吞神子嗣.
-        "5014030" => {
-            let s1 = find_skill("501403001")?; // 余烬赤绘 params=[3], spHit=10
-            let s2 = find_skill("501403002")?; // 炼狱无惨绘 params=[4, 2, 1], spHit=15
-            let s3 = find_skill("501403003")?; // 炼狱无惨绘•艳墨 params=[4, 2, 1], spHit=15
-            let s5 = find_skill("501403005")?; // 空想异魔画 params=[0, 0.5, 0.01, 0.05, 1, 0.1]
-            let s6 = find_skill("501403006")?; // 绝景•吞天无量塔 params=[4, 2, 1, 2, 0], spHit=15
-            let sp = find_skill("501403007")?; // 怨火无消 params=[0.7, 0.3, 0.33, 2, 0.3]
-            let skills = vec![
-                EnemySkillPlan {
-                    id: s1.id.clone(),
-                    action: EnemySkillAction::MurataPainterEmberSingle {
-                        multiplier_bp: param_bp(s1, 0)?,
-                        sp_hit_milli: sp_milli(s1)?,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s2.id.clone(),
-                    action: EnemySkillAction::MurataPainterInfernoSingle {
-                        multiplier_bp: param_bp(s2, 0)?,
-                        inferno_turns: u8::try_from(param_turns(s2, 1)?).unwrap_or(2),
-                        inferno_chance_bp: param_bp(s2, 2)?,
-                        sp_hit_milli: sp_milli(s2)?,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s3.id.clone(),
-                    action: EnemySkillAction::MurataPainterInfernoDual {
-                        multiplier_bp: param_bp(s3, 0)?,
-                        inferno_turns: u8::try_from(param_turns(s3, 1)?).unwrap_or(2),
-                        inferno_chance_bp: param_bp(s3, 2)?,
-                        sp_hit_milli: sp_milli(s3)?,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s5.id.clone(),
-                    action: EnemySkillAction::MurataPainterSummonEnhance {
-                        hp_per_stack_bp: param_bp(s5, 1)?,
-                        dmg_per_stack_bp: param_bp(s5, 5)?,
-                        death_boss_hp_bp: param_bp(s5, 3)?,
-                        death_sp_gain: u8::try_from(param_turns(s5, 4)?).unwrap_or(1),
-                    },
-                },
-                EnemySkillPlan {
-                    id: s6.id.clone(),
-                    action: EnemySkillAction::MurataPainterSkyTowerAoe {
-                        multiplier_bp: param_bp(s6, 0)?,
-                        inferno_turns: u8::try_from(param_turns(s6, 1)?).unwrap_or(2),
-                        inferno_chance_bp: param_bp(s6, 2)?,
-                        sp_hit_milli: sp_milli(s6)?,
-                    },
-                },
-            ];
-            Ok(Some(EliteKitSpec {
-                selector: EnemyActionSelector::Elite(EliteAiKind::MurataPainterBoss),
-                actions_per_turn: 2,
-                summon_specs: vec!["502302001".into(), "502302001".into()],
-                passive: EnemyPassiveKind::MurataPainterInferno {
-                    extinguish_fail_ratio_bp: param_bp(sp, 0)?,
-                    endure_dr_bp: param_bp(sp, 1)?,
-                    extinguish_chance_bp: param_bp(sp, 2)?,
-                    turn_start_ratio_bp: param_bp(sp, 3)?,
-                    endure_turns: 1,
-                },
-                skills,
-            }))
-        }
         // 5024010 极乐颠倒•邪愿莲华主 (Monster_W5_Ripper_00):
         // 2-phase Boss, 2 actions/turn (OneMore), summons up to 4x 5022010 邪愿莲华.
-        "5024010" => {
-            let s1 = find_skill("502401001")?; // 空裂刺蕊 params=[4], spHit=15
-            let s3 = find_skill("502401003")?; // 凶梦汲取 params=[0.2, 0.005], spHit=10
-            let s4 = find_skill("502401004")?; // 邪愿散华 params=[2, 6, 3, 2, 2, 0.25, 0.75, 0.8, 2, 2], spHit=10
-            let s5 = find_skill("502401005")?; // 待放 params=[]
-            let s6 = find_skill("502401006")?; // 极乐之拥 params=[6, 1, 2, 2, 0.1, 10], spHit=20
-            let sp = find_skill("502401007")?; // 笑止 params=[6, 0.2, 5, 0.1, 10, 2]
-            let skills = vec![
-                EnemySkillPlan {
-                    id: s1.id.clone(),
-                    action: EnemySkillAction::EvilLotusSpikeSingle {
-                        multiplier_bp: param_bp(s1, 0)?,
-                        sp_hit_milli: sp_milli(s1)?,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s3.id.clone(),
-                    action: EnemySkillAction::EvilLotusDrainAoe {
-                        drain_max_hp_bp: param_bp(s3, 0)?,
-                        boss_heal_max_hp_bp: param_bp(s3, 1)?,
-                        sp_hit_milli: sp_milli(s3)?,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s4.id.clone(),
-                    action: EnemySkillAction::EvilLotusScatterPetals {
-                        multiplier_bp: param_bp(s4, 0)?,
-                        puppet_threshold: u8::try_from(param_turns(s4, 1)?).unwrap_or(6),
-                        init_stacks: u8::try_from(param_turns(s4, 2)?).unwrap_or(3),
-                        turn_start_stacks: u8::try_from(param_turns(s4, 3)?).unwrap_or(2),
-                        target_count: u8::try_from(param_turns(s4, 4)?).unwrap_or(2),
-                        crit_punchline_chance_bp: param_bp(s4, 5)?,
-                        severance_crit_dmg_bp: param_bp(s4, 7)?,
-                        severance_turns: param_turns(s4, 8)?,
-                        puppet_turns: u8::try_from(param_turns(s4, 9)?).unwrap_or(2),
-                        sp_hit_milli: sp_milli(s4)?,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s5.id.clone(),
-                    action: EnemySkillAction::EvilLotusCharge,
-                },
-                EnemySkillPlan {
-                    id: s6.id.clone(),
-                    action: EnemySkillAction::EvilLotusEmbraceAoe {
-                        multiplier_bp: param_bp(s6, 0)?,
-                        puppet_turns: u8::try_from(param_turns(s6, 2)?).unwrap_or(2),
-                        sp_hit_milli: sp_milli(s6)?,
-                    },
-                },
-            ];
-            Ok(Some(EliteKitSpec {
-                selector: EnemyActionSelector::Elite(EliteAiKind::EvilLotusBoss),
-                actions_per_turn: 2,
-                summon_specs: vec![
-                    "5022010".into(),
-                    "5022010".into(),
-                    "5022010".into(),
-                    "5022010".into(),
-                ],
-                passive: EnemyPassiveKind::EvilLotusLaughStop {
-                    defeat_threshold: u8::try_from(param_turns(sp, 0)?).unwrap_or(6),
-                    vuln_bp: param_bp(sp, 1)?,
-                    vuln_turns: param_turns(sp, 5)?,
-                    bud_death_punchline: param_turns(sp, 2)?,
-                    smile_dmg_per_stack_bp: param_bp(sp, 3)?,
-                    smile_max_stacks: u8::try_from(param_turns(sp, 4)?).unwrap_or(10),
-                },
-                skills,
-            }))
-        }
-        "5034010" => {
-            // 5034010 堕神之血•亚婆离 (Monster_W5_Fallen_00): 2-phase Boss, summons 5032010 狂兽的胚芽.
-            let s1 = find_skill("503401001")?; // 猎食标记 params=[5], spHit=10
-            let s2 = find_skill("503401002")?; // 饥饿的鸣响 params=[1.8], spHit=10
-            let s3 = find_skill("503401003")?; // 宏观生态系统 params=[0.1, 2, 0.04, 5]
-            let s4 = find_skill("503401004")?; // 万物于我之中 params=[5, 0.1], spHit=20
-            let p1 = find_skill("503401005")?; // 集群连带应激 params=[0.08, 0.7, ..., 66]
-            let p2 = find_skill("503401006")?; // 兽瞳百相 params=[0.7, ..., 1, 0.5, ..., 40]
-            let p3 = find_skill("503401007")?; // 胎儿之梦 params=[3, 2, 3, 0.02]
-            let p4 = find_skill("503401008")?; // 血脑屏障 params=[0.3, 0.2, 0.98, 1]
-            let decay_threshold = u8::try_from(param_turns(p3, 0)?).unwrap_or(3);
-            let phantom_turns = u8::try_from(param_turns(p3, 1)?).unwrap_or(2);
-            let s3_max_stacks = u8::try_from(param_turns(s3, 3)?).unwrap_or(5);
-            let phase1_mitosis_speed = param_turns(p1, 9)?.max(1);
-            let phase2_mitosis_speed = param_turns(p2, 9)?.max(1);
-            let skills = vec![
-                EnemySkillPlan {
-                    id: s1.id.clone(),
-                    action: EnemySkillAction::ApoliHuntMark {
-                        element: Element::Quantum,
-                        multiplier_bp: param_bp(s1, 0)?,
-                        sp_hit_milli: sp_milli(s1)?,
-                        decay_threshold,
-                        phantom_turns,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s2.id.clone(),
-                    action: EnemySkillAction::ApoliHungerRoar {
-                        element: Element::Quantum,
-                        multiplier_bp: param_bp(s2, 0)?,
-                        sp_hit_milli: sp_milli(s2)?,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s3.id.clone(),
-                    action: EnemySkillAction::ApoliMacroEcosystem {
-                        dmg_bonus_bp: param_bp(s3, 0)?,
-                        dmg_turns: param_turns(s3, 1)?,
-                        heal_ratio_bp: param_bp(s3, 2)?,
-                        max_stacks: s3_max_stacks,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s4.id.clone(),
-                    action: EnemySkillAction::ApoliAllInMe {
-                        element: Element::Quantum,
-                        multiplier_bp: param_bp(s4, 0)?,
-                        sp_hit_milli: sp_milli(s4)?,
-                        hp_drain_bp: param_bp(s4, 1)?,
-                    },
-                },
-                EnemySkillPlan {
-                    id: "503401005_ritual".into(),
-                    action: EnemySkillAction::ApoliPhase1Ritual,
-                },
-            ];
-            Ok(Some(EliteKitSpec {
-                selector: EnemyActionSelector::Elite(EliteAiKind::ApoliBoss),
-                actions_per_turn: 2,
-                summon_specs: vec![
-                    "5032010".into(),
-                    "5032010".into(),
-                    "5032010".into(),
-                    "5032010".into(),
-                ],
-                passive: EnemyPassiveKind::ApoliFallenBlood {
-                    phase1_hit_advance_bp: param_bp(p1, 0)?,
-                    barrier_hp_threshold_bp: param_bp(p1, 1)?,
-                    barrier_dr_bp: param_bp(p4, 2)?,
-                    barrier_speed_bp: param_bp(p2, 5)?,
-                    barrier_break_dmg_bp: param_bp(p4, 0)?,
-                    instability_per_charge_bp: param_bp(p4, 1)?,
-                    sprout_death_hp_loss_bp: param_bp(p3, 3)?,
-                    eye_trigger_count: 3,
-                    ultimate_multiplier_bp: param_bp(s4, 0)?,
-                    ultimate_sp_hit_milli: sp_milli(s4)?,
-                    ultimate_hp_drain_bp: param_bp(s4, 1)?,
-                    phase1_mitosis_speed,
-                    phase2_mitosis_speed,
-                },
-                skills,
-            }))
-        }
-        "8015030" => {
-            // 8015030 万色返空主，归寂 (Monster_W5_AsatPramad_00): 3-phase Boss, summons 8012040 喜剧学家.
-            let s1 = find_skill("801503001")?; // 存在的闹剧 params=[2.5], spHit=10
-            let s2 = find_skill("801503002")?; // 讥讽的目光 params=[3.5], spHit=10
-            let s1p3 = find_skill("801503003")?; // 虚无的愉悦 params=[2.5], spHit=10
-            let s2p3 = find_skill("801503004")?; // 三重的蔑视 params=[3.5], spHit=10
-            let s3 = find_skill("801503005")?; // 埋梗时刻 params=[3, 0.15, 5, 0.6, 0, 0], spHit=10
-            let s4 = find_skill("801503006")?; // 爆梗狂欢 params=[5.6], spHit=10
-            let s5 = find_skill("801503007")?; // 收束命运的博弈 params=[]
-            let s6 = find_skill("801503008")?; // 清除存在的球戏 params=[3, 0.6], spHit=10
-            let s7 = find_skill("801503009")?; // 愿此行终抵毁灭 params=[5.6], spHit=20
-            let s8 = find_skill("801503010")?; // 令欢愉终归死寂 params=[5.6, 0.35], spHit=20
-            let skills = vec![
-                EnemySkillPlan {
-                    id: s1.id.clone(),
-                    action: EnemySkillAction::GuijiFarceAoe {
-                        element: Element::Quantum,
-                        multiplier_bp: param_bp(s1, 0)?,
-                        sp_hit_milli: sp_milli(s1)?,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s2.id.clone(),
-                    action: EnemySkillAction::GuijiMockingGaze {
-                        element: Element::Quantum,
-                        multiplier_bp: param_bp(s2, 0)?,
-                        sp_hit_milli: sp_milli(s2)?,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s1p3.id.clone(),
-                    action: EnemySkillAction::GuijiFarceAoe {
-                        element: Element::Quantum,
-                        multiplier_bp: param_bp(s1p3, 0)?,
-                        sp_hit_milli: sp_milli(s1p3)?,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s2p3.id.clone(),
-                    action: EnemySkillAction::GuijiFarceAoe {
-                        element: Element::Quantum,
-                        multiplier_bp: param_bp(s2p3, 0)?,
-                        sp_hit_milli: sp_milli(s2p3)?,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s3.id.clone(),
-                    action: EnemySkillAction::GuijiSetupPunchline {
-                        total_stacks: 4,
-                        sp_hit_milli: sp_milli(s3)?,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s4.id.clone(),
-                    action: EnemySkillAction::GuijiDetonatePunchline {
-                        element: Element::Quantum,
-                        multiplier_bp: param_bp(s4, 0)?,
-                        sp_hit_milli: sp_milli(s4)?,
-                        stun_chance_bp: param_bp(s3, 3)?,
-                        hp_drain_bp: param_bp(s3, 1)?,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s5.id.clone(),
-                    action: EnemySkillAction::GuijiFateGamble,
-                },
-                EnemySkillPlan {
-                    id: s6.id.clone(),
-                    action: EnemySkillAction::GuijiExistenceOrb {
-                        element: Element::Imaginary,
-                        multiplier_bp: param_bp(s6, 0)?,
-                        sp_hit_milli: sp_milli(s6)?,
-                        stun_chance_bp: param_bp(s6, 1)?,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s7.id.clone(),
-                    action: EnemySkillAction::GuijiShowtimeUltimate {
-                        element: Element::Quantum,
-                        multiplier_bp: param_bp(s7, 0)?,
-                        sp_hit_milli: sp_milli(s7)?,
-                        hp_drain_bp: 0,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s8.id.clone(),
-                    action: EnemySkillAction::GuijiShowtimeUltimate {
-                        element: Element::Quantum,
-                        multiplier_bp: param_bp(s8, 0)?,
-                        sp_hit_milli: sp_milli(s8)?,
-                        hp_drain_bp: param_bp(s8, 1)?,
-                    },
-                },
-            ];
-            Ok(Some(EliteKitSpec {
-                selector: EnemyActionSelector::Elite(EliteAiKind::GuijiBoss),
-                actions_per_turn: 2,
-                summon_specs: vec![
-                    "8012040".into(),
-                    "8012040".into(),
-                    "8012040".into(),
-                    "8012040".into(),
-                ],
-                passive: EnemyPassiveKind::GuijiAsatPramad {
-                    showtime_p2_multiplier_bp: param_bp(s7, 0)?,
-                    showtime_p3_multiplier_bp: param_bp(s8, 0)?,
-                    showtime_p3_hp_drain_bp: param_bp(s8, 1)?,
-                    showtime_sp_hit_milli: sp_milli(s7)?,
-                },
-                skills,
-            }))
-        }
         // 8015012 诛尽杀绝的灭星兽 (Apocalyptic Shadow Doomsday Beast): 2 phases,
         // spawns 3 linked parts (8012146 Right Hand, 8013145 Antimatter Engine, 8012147 Left Hand).
         // Body is untargetable while any part is alive; damage to parts mirrors to body.

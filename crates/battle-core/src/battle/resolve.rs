@@ -3544,865 +3544,6 @@ impl Battle<'_> {
                 }
                 EnemyTurnFlow::Continue
             }
-            EnemySkillAction::LoyalGuard { punchline_gain } => {
-                self.notify_active_ability(actor);
-                let mut best: Option<(usize, u8)> = None;
-                for unit in self.enemies() {
-                    if unit == actor
-                        || self.units[unit].hp == 0
-                        || self.units[unit].enemy_state.dormant_summon
-                        || self.units[unit].enemy_state.guarded_by.is_some()
-                    {
-                        continue;
-                    }
-                    let rank = match &self.plan.units[unit].kit {
-                        Kit::OfficialEnemy(other) => other.rank_tier,
-                        _ => 1,
-                    };
-                    if rank > 3 {
-                        continue;
-                    }
-                    if best.is_none_or(|(_, best_rank)| rank > best_rank) {
-                        best = Some((unit, rank));
-                    }
-                }
-                if let Some((chosen, _)) = best {
-                    let state = &mut self.units[chosen].enemy_state;
-                    state.guarded_by = Some((actor, punchline_gain));
-                    state.guard_triggered_in_attack = false;
-                    self.emit(
-                        EventKind::StatusApplied(StatusKind::EnemyEnhanced),
-                        Some(actor),
-                        Some(chosen),
-                    );
-                }
-                self.finish_enemy_action();
-                self.resolve_follow_ups();
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::CivilianMechCharge => {
-                self.notify_active_ability(actor);
-                let state = &mut self.units[actor].enemy_state;
-                let was_enhanced = state.enhanced_state;
-                state.enhanced_state = true;
-                state.aux_flag = false;
-                state.aux_counter = 0;
-                if !was_enhanced {
-                    self.emit(
-                        EventKind::StatusApplied(StatusKind::EnemyEnhanced),
-                        Some(actor),
-                        Some(actor),
-                    );
-                }
-                self.resolve_follow_ups();
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::CivilianMechWindmillPunch {
-                element,
-                multiplier_bp,
-                sp_hit_milli,
-                shake_chance_bp,
-                shake_delay_bp,
-                normal_punchline,
-            } => {
-                let (was_enhanced, was_attacked, is_traitor) = {
-                    let state = &mut self.units[actor].enemy_state;
-                    let enhanced = std::mem::replace(&mut state.enhanced_state, false);
-                    let attacked = std::mem::replace(&mut state.aux_flag, false);
-                    let traitor = std::mem::replace(&mut state.aux_counter, 0) >= 1;
-                    (enhanced, attacked, traitor)
-                };
-                if was_enhanced {
-                    self.emit(
-                        EventKind::StatusExpired(StatusKind::EnemyEnhanced),
-                        Some(actor),
-                        Some(actor),
-                    );
-                }
-                let adjacent_enemies: Vec<_> = self
-                    .adjacent_enemies(actor)
-                    .filter(|&unit| self.is_targetable(unit))
-                    .collect();
-                let friendly_fire_spec = match &self.plan.units[actor].kit {
-                    Kit::OfficialEnemy(kit) => match kit.passive {
-                        EnemyPassiveKind::CivilianMechFoeMalfunction {
-                            friendly_fire_max_hp_bp,
-                            friendly_fire_toughness,
-                            friendly_fire_punchline,
-                            ..
-                        } => Some((
-                            friendly_fire_max_hp_bp,
-                            friendly_fire_toughness,
-                            friendly_fire_punchline,
-                        )),
-                        _ => None,
-                    },
-                    _ => None,
-                };
-                if was_attacked
-                    && is_traitor
-                    && living_teammates >= 1
-                    && !adjacent_enemies.is_empty()
-                    && let Some((max_hp_bp, toughness, punchline)) = friendly_fire_spec
-                {
-                    let slot = self.rng.below(adjacent_enemies.len() as u64) as usize;
-                    let victim = adjacent_enemies[slot];
-                    self.notify_active_ability(actor);
-                    self.begin_attack();
-                    self.emit(EventKind::EnemyAttack, Some(actor), Some(victim));
-                    self.enemy_action = Some(actor);
-                    self.strike(
-                        actor,
-                        victim,
-                        DamageKind::Direct,
-                        Hit {
-                            element,
-                            multiplier_bp: max_hp_bp,
-                            toughness,
-                            origin: None,
-                            scale: DamageScale::MaxHp,
-                        },
-                    );
-                    self.finish_enemy_action();
-                    if punchline > 0 {
-                        self.add_punchline(actor, punchline);
-                    }
-                    self.resolve_follow_ups();
-                } else if let Some(target) = self.select_official_enemy_target(actor) {
-                    self.resolve_official_enemy_single_hit(
-                        actor,
-                        target,
-                        element,
-                        multiplier_bp,
-                        sp_hit_milli,
-                        Some(EnemyOnHit::StrongReverberation {
-                            base_chance_bp: shake_chance_bp,
-                            delay_bp: shake_delay_bp,
-                            turns: 1,
-                        }),
-                    );
-                    if normal_punchline > 0 {
-                        self.add_punchline(actor, normal_punchline);
-                    }
-                }
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::RockRebelSweep {
-                from_right,
-                element,
-                multiplier_bp,
-                sp_hit_milli,
-            } => {
-                self.resolve_rock_rebel_sweep(
-                    actor,
-                    from_right,
-                    element,
-                    multiplier_bp,
-                    sp_hit_milli,
-                );
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::RockRebelCharge => {
-                self.notify_active_ability(actor);
-                let state = &mut self.units[actor].enemy_state;
-                state.enhanced_state = true;
-                state.extra_action_enabled = false;
-                self.emit(
-                    EventKind::StatusApplied(StatusKind::EnemyEnhanced),
-                    Some(actor),
-                    Some(actor),
-                );
-                self.finish_enemy_action();
-                self.resolve_follow_ups();
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::RockRebelFinale {
-                element,
-                multiplier_bp,
-                sp_hit_milli,
-            } => {
-                let was_charging =
-                    std::mem::replace(&mut self.units[actor].enemy_state.enhanced_state, false);
-                self.units[actor].enemy_state.extra_action_enabled = true;
-                if was_charging {
-                    self.emit(
-                        EventKind::StatusExpired(StatusKind::EnemyEnhanced),
-                        Some(actor),
-                        Some(actor),
-                    );
-                }
-                let targets: Vec<_> = self
-                    .party_units()
-                    .filter(|&unit| self.can_enemy_target(unit))
-                    .map(|unit| (unit, multiplier_bp, sp_hit_milli))
-                    .collect();
-                if let Some(&(primary, _, _)) = targets.first() {
-                    self.resolve_official_enemy_multi_hit(actor, primary, &targets, element, None);
-                }
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::RockRebelHypeUp {
-                speed_ratio_bp,
-                speed_turns,
-                friendly_fire_max_hp_bp,
-                friendly_fire_toughness,
-                stun_chance_bp,
-                stun_max_targets,
-                stun_turns,
-                punchline_gain,
-            } => {
-                self.notify_active_ability(actor);
-                let elation = std::mem::replace(&mut self.units[actor].enemy_state.aux_flag, false);
-                let teammates: Vec<_> = self
-                    .enemies()
-                    .filter(|&unit| unit != actor && self.units[unit].hp > 0)
-                    .collect();
-                if elation {
-                    for &mate in &teammates {
-                        if self.units[mate].hp == 0 {
-                            continue;
-                        }
-                        self.begin_attack();
-                        self.emit(EventKind::EnemyAttack, Some(actor), Some(mate));
-                        self.enemy_action = Some(actor);
-                        self.strike(
-                            actor,
-                            mate,
-                            DamageKind::Direct,
-                            Hit {
-                                element: Element::Imaginary,
-                                multiplier_bp: friendly_fire_max_hp_bp,
-                                toughness: friendly_fire_toughness,
-                                origin: None,
-                                scale: DamageScale::MaxHp,
-                            },
-                        );
-                        self.finish_enemy_action();
-                    }
-                    let mut eligible: Vec<_> = teammates
-                        .into_iter()
-                        .filter(|&unit| {
-                            self.units[unit].hp > 0
-                                && matches!(
-                                    &self.plan.units[unit].kit,
-                                    Kit::OfficialEnemy(other) if other.rank_tier <= 3
-                                )
-                        })
-                        .collect();
-                    // Fisher-Yates shuffle matching ParamEntityList.Shuffle
-                    for idx in (1..eligible.len()).rev() {
-                        let swap = self.rng.below((idx + 1) as u64) as usize;
-                        eligible.swap(idx, swap);
-                    }
-                    let mut stunned = 0_usize;
-                    for mate in eligible {
-                        if stunned >= stun_max_targets {
-                            break;
-                        }
-                        if self.roll_status(actor, mate, stun_chance_bp, true)
-                            && self.apply_debuff(
-                                actor,
-                                mate,
-                                DebuffKind::StrongReverberation,
-                                0,
-                                stun_turns,
-                            )
-                        {
-                            self.units[mate].enemy_state.rock_rebel_dizzy_caster = Some(actor);
-                            stunned += 1;
-                        }
-                    }
-                    self.grant_punchline_from_enemy(actor, punchline_gain);
-                } else {
-                    for mate in teammates {
-                        let expires_after_turn =
-                            self.units[mate].normal_turns.saturating_add(speed_turns);
-                        self.units[mate].enemy_state.dispellable_buffs.push(
-                            EnemyBuffKind::RockRebelSpeed {
-                                speed_ratio_bp,
-                                expires_after_turn,
-                            },
-                        );
-                        self.emit(
-                            EventKind::StatusApplied(StatusKind::SpeedUp),
-                            Some(actor),
-                            Some(mate),
-                        );
-                    }
-                    self.finish_enemy_action();
-                }
-                self.resolve_follow_ups();
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::PeacockSweepColor {
-                element,
-                multiplier_bp,
-                sp_hit_milli,
-            } => {
-                if let Some(target) = self.select_official_enemy_target(actor) {
-                    self.resolve_official_enemy_single_hit(
-                        actor,
-                        target,
-                        element,
-                        multiplier_bp,
-                        sp_hit_milli,
-                        None,
-                    );
-                    if let Some(pigment) = self.units[actor].enemy_state.peacock_pigments.pop() {
-                        self.resolve_peacock_color_followup(actor, &[target], pigment);
-                    }
-                }
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::PeacockWaveColor {
-                element,
-                multiplier_bp,
-                sp_hit_milli,
-            } => {
-                let targets: Vec<_> = self
-                    .party_units()
-                    .filter(|&unit| self.can_enemy_target(unit))
-                    .map(|unit| (unit, multiplier_bp, sp_hit_milli))
-                    .collect();
-                let target_ids: Vec<_> = targets.iter().map(|&(unit, _, _)| unit).collect();
-                if let Some(&(primary, _, _)) = targets.first() {
-                    self.resolve_official_enemy_multi_hit(actor, primary, &targets, element, None);
-                    if let Some(pigment) = self.units[actor].enemy_state.peacock_pigments.pop() {
-                        self.resolve_peacock_color_followup(actor, &target_ids, pigment);
-                    }
-                }
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::PeacockOverflowColor {
-                element,
-                multiplier_bp,
-                sp_hit_milli,
-            } => {
-                let targets: Vec<_> = self
-                    .party_units()
-                    .filter(|&unit| self.can_enemy_target(unit))
-                    .map(|unit| (unit, multiplier_bp, sp_hit_milli))
-                    .collect();
-                let target_ids: Vec<_> = targets.iter().map(|&(unit, _, _)| unit).collect();
-                if let Some(&(primary, _, _)) = targets.first() {
-                    self.resolve_official_enemy_multi_hit(actor, primary, &targets, element, None);
-                    while let Some(pigment) = self.units[actor].enemy_state.peacock_pigments.pop() {
-                        self.resolve_peacock_color_followup(actor, &target_ids, pigment);
-                    }
-                }
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::SplitBlastFiveAttack {
-                element,
-                splits_bp,
-                main_multiplier_bp,
-                adjacent_multiplier_bp,
-                sp_hit_milli,
-                adjacent_sp_hit_milli,
-            } => {
-                if let Some(primary) = self.select_official_enemy_target(actor) {
-                    let targets = self.blast_enemy_targets(
-                        primary,
-                        main_multiplier_bp,
-                        adjacent_multiplier_bp,
-                        sp_hit_milli,
-                        adjacent_sp_hit_milli,
-                    );
-                    self.resolve_official_enemy_split_blast(
-                        actor, primary, &targets, element, &splits_bp,
-                    );
-                }
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::DawnRangerShield => {
-                self.notify_active_ability(actor);
-                let state = &mut self.units[actor].enemy_state;
-                state.enhanced_state = true;
-                state.toughness_locked = true;
-                state.control_immune = true;
-                state.extra_action_enabled = false;
-                state.aux_counter = 0;
-                self.emit(
-                    EventKind::StatusApplied(StatusKind::EnemyEnhanced),
-                    Some(actor),
-                    Some(actor),
-                );
-                self.finish_enemy_action();
-                self.resolve_follow_ups();
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::DawnRangerRetreat {
-                own_element,
-                vuln_bp,
-                res_down_bp,
-                turns,
-            } => {
-                self.notify_active_ability(actor);
-                let normal_turns = self.units[actor].normal_turns;
-                let expires_after_turn = normal_turns.saturating_add(turns);
-                let was_shielded = {
-                    let state = &mut self.units[actor].enemy_state;
-                    let had = std::mem::replace(&mut state.enhanced_state, false);
-                    state.toughness_locked = false;
-                    state.control_immune = false;
-                    state.extra_action_enabled = true;
-                    state.aux_counter = 0;
-                    state.temp_vulnerability_bp = vuln_bp;
-                    state.temp_vulnerability_expires_after_turn = expires_after_turn;
-                    state.temp_element_res_delta_bp = [0; Element::COUNT];
-                    state.temp_element_res_delta_bp[own_element.index()] = -res_down_bp;
-                    state.temp_element_res_expires_after_turn = expires_after_turn;
-                    had
-                };
-                if was_shielded {
-                    self.emit(
-                        EventKind::StatusExpired(StatusKind::EnemyEnhanced),
-                        Some(actor),
-                        Some(actor),
-                    );
-                }
-                self.emit(
-                    EventKind::StatusApplied(StatusKind::Vulnerability),
-                    Some(actor),
-                    Some(actor),
-                );
-                self.finish_enemy_action();
-                self.resolve_follow_ups();
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::XpEliteBounce {
-                element,
-                multiplier_bp,
-                sp_hit_milli,
-                elation_chance_bp,
-                assist_ratio_bp,
-                basic_sp_chance_bp,
-            } => {
-                self.notify_active_ability(actor);
-                self.enemy_action = Some(actor);
-                let assist_count = self
-                    .enemies()
-                    .filter(|&unit| {
-                        unit != actor
-                            && self.units[unit].hp > 0
-                            && self.units[unit].toughness > 0
-                            && !self.is_crowd_controlled(unit)
-                            && matches!(
-                                &self.plan.units[unit].kit,
-                                Kit::OfficialEnemy(other)
-                                    if matches!(other.passive, EnemyPassiveKind::XpEliteSplit { .. })
-                            )
-                    })
-                    .count()
-                    .min(4);
-                let assist_mult = percentage_of(multiplier_bp, assist_ratio_bp);
-                let assist_sp = percentage_of(sp_hit_milli, assist_ratio_bp);
-                let assist_chance = percentage_of(elation_chance_bp, assist_ratio_bp);
-                let mut last_main: Option<usize> = None;
-                for bounce_idx in 0..4_u8 {
-                    let target = if bounce_idx == 0 {
-                        if let Some(taunter) = self.taunted_enemy_source(actor)
-                            && self.can_enemy_target(taunter)
-                        {
-                            Some(taunter)
-                        } else {
-                            self.random_party_target_matching(|this, unit| {
-                                !this.has_elation_control(unit)
-                            })
-                            .or_else(|| self.random_enemy_target())
-                        }
-                    } else if bounce_idx < 3 {
-                        self.random_party_target_matching(|this, unit| {
-                            !this.has_elation_control(unit) && Some(unit) != last_main
-                        })
-                        .or_else(|| {
-                            self.random_party_target_matching(|_, unit| Some(unit) != last_main)
-                        })
-                        .or_else(|| self.random_enemy_target())
-                    } else {
-                        self.random_enemy_target()
-                    };
-                    let Some(target) = target else {
-                        break;
-                    };
-                    last_main = Some(target);
-                    self.enemy_damage_hit(actor, target, element, multiplier_bp, sp_hit_milli);
-                    if self.units[target].hp > 0
-                        && (elation_chance_bp >= 10_000
-                            || self.rng.below(10_000) < u64::from(elation_chance_bp))
-                    {
-                        self.apply_elation_control(actor, target, basic_sp_chance_bp);
-                    }
-                    for _ in 0..assist_count {
-                        let assist_target = self
-                            .random_party_target_matching(|_, unit| unit != target)
-                            .or_else(|| self.random_enemy_target());
-                        let Some(assist_target) = assist_target else {
-                            break;
-                        };
-                        self.enemy_damage_hit(
-                            actor,
-                            assist_target,
-                            element,
-                            assist_mult,
-                            assist_sp,
-                        );
-                        if self.units[assist_target].hp > 0
-                            && (assist_chance >= 10_000
-                                || self.rng.below(10_000) < u64::from(assist_chance))
-                        {
-                            self.apply_elation_control(actor, assist_target, basic_sp_chance_bp);
-                        }
-                    }
-                }
-                self.finish_enemy_action();
-                self.resolve_follow_ups();
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::XpEliteCharge => {
-                self.notify_active_ability(actor);
-                if !self.units[actor].enemy_state.enhanced_state {
-                    self.units[actor].enemy_state.enhanced_state = true;
-                    self.emit(
-                        EventKind::StatusApplied(StatusKind::EnemyEnhanced),
-                        Some(actor),
-                        Some(actor),
-                    );
-                }
-                self.finish_enemy_action();
-                self.resolve_follow_ups();
-                // Skill03_Phase01 removes OneMore, ending the turn.
-                EnemyTurnFlow::EndTurn
-            }
-            EnemySkillAction::XpEliteSpiral {
-                element,
-                multiplier_bp,
-                sp_hit_milli,
-                elation_delay_bp,
-                sp_drain,
-            } => {
-                self.notify_active_ability(actor);
-                self.enemy_action = Some(actor);
-                if std::mem::replace(&mut self.units[actor].enemy_state.enhanced_state, false) {
-                    self.emit(
-                        EventKind::StatusExpired(StatusKind::EnemyEnhanced),
-                        Some(actor),
-                        Some(actor),
-                    );
-                }
-                let targets: Vec<_> = self
-                    .party_units()
-                    .filter(|&unit| self.can_enemy_target(unit))
-                    .collect();
-                for target in targets {
-                    let had_elation = self.has_elation_control(target);
-                    self.enemy_damage_hit(actor, target, element, multiplier_bp, sp_hit_milli);
-                    if had_elation {
-                        self.remove_elation_control(target);
-                        self.skill_points = self.skill_points.saturating_sub(sp_drain);
-                        if self.units[target].hp > 0 && elation_delay_bp > 0 {
-                            self.delay_action(actor, target, elation_delay_bp);
-                        }
-                    }
-                }
-                self.finish_enemy_action();
-                self.resolve_follow_ups();
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::W5EaterBite {
-                element,
-                multiplier_bp,
-                hit_splits_bp,
-                sp_hit_milli,
-                on_hit,
-            } => {
-                self.notify_active_ability(actor);
-                self.enemy_action = Some(actor);
-                if let Some(target) = self.select_official_enemy_target(actor) {
-                    for &split_bp in &hit_splits_bp {
-                        if self.units[target].hp == 0 {
-                            break;
-                        }
-                        let hit_mult = percentage_of(multiplier_bp, split_bp);
-                        let hit_sp = percentage_of(sp_hit_milli, split_bp);
-                        self.enemy_damage_hit(actor, target, element, hit_mult, hit_sp);
-                    }
-                    if self.units[target].hp > 0
-                        && let Some(effect) = on_hit
-                    {
-                        self.apply_enemy_on_hit_effect(actor, target, effect, false);
-                    }
-                }
-                self.finish_enemy_action();
-                self.resolve_follow_ups();
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::W5EaterDevour {
-                dirty_hp_ratio_bp,
-                steal_atk_ratio_bp,
-                steal_atk_cap,
-                max_count,
-                self_atk_buff_bp,
-                return_atk_ratio_bp,
-                return_atk_turns,
-            } => {
-                self.notify_active_ability(actor);
-                if let Some(victim) = self.select_eater_devour_target(actor) {
-                    let base_atk = self.plan.units[victim].stats.base_attack;
-                    let stolen_atk = percentage_of(base_atk, steal_atk_ratio_bp).min(steal_atk_cap);
-                    self.units[actor].enemy_state.eater_devour =
-                        Some(super::enemy::EaterDevourState {
-                            victim,
-                            count: max_count,
-                            max_count,
-                            stolen_atk,
-                            dirty_hp_ratio_bp,
-                            atk_buff_bp: self_atk_buff_bp,
-                            return_atk_ratio_bp,
-                            return_atk_turns,
-                        });
-                    self.units[actor].enemy_state.attack_bonus_bp = self_atk_buff_bp;
-                    let new_max = self.effective_max_hp(victim);
-                    if self.units[victim].hp > new_max {
-                        self.units[victim].hp = new_max;
-                    }
-                    self.emit(
-                        EventKind::StatusApplied(StatusKind::EnemyEnhanced),
-                        Some(actor),
-                        Some(actor),
-                    );
-                    self.emit(
-                        EventKind::StatusApplied(StatusKind::PranaSiphon),
-                        Some(actor),
-                        Some(victim),
-                    );
-                }
-                self.finish_enemy_action();
-                self.resolve_follow_ups();
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::W5EaterFeast {
-                element,
-                multiplier_bp,
-                hits,
-                sp_hit_milli,
-            } => {
-                self.notify_active_ability(actor);
-                self.enemy_action = Some(actor);
-                let hit_count = u32::from(hits.max(1));
-                let per_hit_mult = multiplier_bp / hit_count;
-                let per_hit_sp = sp_hit_milli / hit_count;
-                let targets: Vec<_> = self
-                    .party_units()
-                    .filter(|&unit| self.can_enemy_target(unit))
-                    .collect();
-                for _ in 0..hits {
-                    for &target in &targets {
-                        if self.units[target].hp > 0 {
-                            self.enemy_damage_hit(actor, target, element, per_hit_mult, per_hit_sp);
-                        }
-                    }
-                }
-                self.finish_enemy_action();
-                self.resolve_follow_ups();
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::W5SnakemanBreath {
-                element,
-                main_multiplier_bp,
-                adjacent_multiplier_bp,
-                hits,
-                sp_hit_milli,
-                fossil_chance_bp,
-                fatigue_bp,
-                fossil_turns,
-            } => {
-                self.notify_active_ability(actor);
-                self.enemy_action = Some(actor);
-                let main = if let Some(taunter) = self.taunted_enemy_source(actor)
-                    && self.can_enemy_target(taunter)
-                {
-                    Some(taunter)
-                } else {
-                    self.random_party_target_matching(|this, unit| !this.has_beast_venom(unit))
-                        .or_else(|| self.select_official_enemy_target(actor))
-                };
-                if let Some(main) = main {
-                    let hit_count = u32::from(hits.max(1));
-                    let blast_targets = self.blast_enemy_targets(
-                        main,
-                        main_multiplier_bp / hit_count,
-                        adjacent_multiplier_bp / hit_count,
-                        sp_hit_milli / hit_count,
-                        sp_hit_milli / hit_count,
-                    );
-                    for _ in 0..hits {
-                        for &(target, mult, sp) in &blast_targets {
-                            if self.units[target].hp > 0 {
-                                self.enemy_damage_hit(actor, target, element, mult, sp);
-                            }
-                        }
-                    }
-                    for &(target, _, _) in &blast_targets {
-                        if self.units[target].hp > 0
-                            && self.roll_status(actor, target, fossil_chance_bp, false)
-                        {
-                            self.apply_beast_venom(actor, target, fatigue_bp, fossil_turns);
-                        }
-                    }
-                }
-                self.finish_enemy_action();
-                self.resolve_follow_ups();
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::W5SnakemanCharge => {
-                self.notify_active_ability(actor);
-                if !self.units[actor].enemy_state.enhanced_state {
-                    self.units[actor].enemy_state.enhanced_state = true;
-                    self.emit(
-                        EventKind::StatusApplied(StatusKind::EnemyEnhanced),
-                        Some(actor),
-                        Some(actor),
-                    );
-                }
-                self.finish_enemy_action();
-                self.resolve_follow_ups();
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::W5SnakemanCommunion {
-                element,
-                multiplier_bp,
-                hits,
-                sp_hit_milli,
-                paralyze_turns,
-                energy_drain_milli,
-            } => {
-                self.notify_active_ability(actor);
-                self.enemy_action = Some(actor);
-                if std::mem::replace(&mut self.units[actor].enemy_state.enhanced_state, false) {
-                    self.emit(
-                        EventKind::StatusExpired(StatusKind::EnemyEnhanced),
-                        Some(actor),
-                        Some(actor),
-                    );
-                }
-                let hit_count = u32::from(hits.max(1));
-                let per_hit_mult = multiplier_bp / hit_count;
-                let per_hit_sp = sp_hit_milli / hit_count;
-                let targets: Vec<_> = self
-                    .party_units()
-                    .filter(|&unit| self.can_enemy_target(unit))
-                    .collect();
-                for _ in 0..hits {
-                    for &target in &targets {
-                        if self.units[target].hp > 0 {
-                            self.enemy_damage_hit(actor, target, element, per_hit_mult, per_hit_sp);
-                        }
-                    }
-                }
-                for target in targets {
-                    if self.units[target].hp > 0 && self.has_beast_venom(target) {
-                        self.remove_beast_venom(target);
-                        self.apply_beast_paralyze(actor, target, paralyze_turns);
-                        self.units[target].energy_milli = self.units[target]
-                            .energy_milli
-                            .saturating_sub(energy_drain_milli);
-                    }
-                }
-                self.finish_enemy_action();
-                self.resolve_follow_ups();
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::W4ClaymoreSummon { delay_ratios_bp } => {
-                self.notify_active_ability(actor);
-                let living = self
-                    .enemies()
-                    .filter(|&unit| self.units[unit].hp > 0)
-                    .count();
-                let to_spawn = 5_usize.saturating_sub(living).min(delay_ratios_bp.len());
-                let owner_prefix = format!("{}:summon:", self.plan.units[actor].id);
-                let candidates: Vec<_> = self
-                    .enemies()
-                    .filter(|&unit| {
-                        unit != actor
-                            && self.units[unit].enemy_state.dormant_summon
-                            && self.units[unit].hp == 0
-                            && self.plan.units[unit].id.starts_with(&owner_prefix)
-                    })
-                    .take(to_spawn)
-                    .collect();
-                for (spawn_idx, slot) in candidates.into_iter().enumerate() {
-                    let delay_bp = delay_ratios_bp[spawn_idx];
-                    self.activate_dormant_summon(actor, slot, false, Some(delay_bp));
-                    if delay_bp == 0 {
-                        self.units[slot].gauge_quanta = 0;
-                    }
-                }
-                self.finish_enemy_action();
-                self.resolve_follow_ups();
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::W4ClaymoreCharge { honor_layers } => {
-                self.notify_active_ability(actor);
-                let state = &mut self.units[actor].enemy_state;
-                state.enhanced_state = true;
-                state.beacon_honor_layers = honor_layers;
-                state.beacon_max_honor_layers = honor_layers;
-                self.sync_beacon_charge_buffs(actor);
-                self.emit(
-                    EventKind::StatusApplied(StatusKind::EnemyEnhanced),
-                    Some(actor),
-                    Some(actor),
-                );
-                self.finish_enemy_action();
-                self.resolve_follow_ups();
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::W4ClaymoreAnnihilate {
-                element,
-                base_multiplier_bp,
-                per_honor_bonus_bp,
-                hits,
-                sp_hit_milli,
-                delay_bp,
-            } => {
-                self.notify_active_ability(actor);
-                self.enemy_action = Some(actor);
-                self.units[actor].enemy_state.beacon_in_skill04 = true;
-                let layers = u32::from(self.units[actor].enemy_state.beacon_honor_layers);
-                let total_mult_bp = u32::try_from(
-                    u128::from(base_multiplier_bp)
-                        * u128::from(
-                            10_000_u32.saturating_add(per_honor_bonus_bp.saturating_mul(layers)),
-                        )
-                        / 10_000,
-                )
-                .unwrap_or(u32::MAX);
-                let hit_count = u32::from(hits.max(1));
-                let per_hit_mult = total_mult_bp / hit_count;
-                let per_hit_sp = sp_hit_milli / hit_count;
-                let targets: Vec<_> = self
-                    .party_units()
-                    .filter(|&unit| self.can_enemy_target(unit))
-                    .collect();
-                for _ in 0..hits {
-                    for &target in &targets {
-                        if self.units[target].hp > 0 {
-                            self.enemy_damage_hit(actor, target, element, per_hit_mult, per_hit_sp);
-                        }
-                    }
-                }
-                for target in targets {
-                    if self.units[target].hp > 0 && delay_bp > 0 {
-                        self.delay_action(actor, target, delay_bp);
-                    }
-                }
-                self.clear_beacon_charge_state(actor);
-                self.units[actor].enemy_state.beacon_in_skill04 = false;
-                self.finish_enemy_action();
-                self.resolve_follow_ups();
-                EnemyTurnFlow::Continue
-            }
             EnemySkillAction::W5GuardianStrike {
                 element,
                 multiplier_bp,
@@ -4494,6 +3635,7 @@ impl Battle<'_> {
                 }
             }
             EnemySkillAction::Amphoreus(skill) => self.resolve_amphoreus_skill(actor, kit, skill),
+            EnemySkillAction::Erxiang(skill) => self.resolve_erxiang_skill(actor, kit, skill),
             EnemySkillAction::SvarogArmCapture {
                 max_hp_ratio_bp,
                 sp_hit_milli,
@@ -5212,98 +4354,6 @@ impl Battle<'_> {
                 }
                 EnemyTurnFlow::Continue
             }
-            EnemySkillAction::ApoliHuntMark {
-                element,
-                multiplier_bp,
-                sp_hit_milli,
-                decay_threshold,
-                phantom_turns,
-            } => {
-                if let Some(target) = self.select_official_enemy_target(actor) {
-                    self.resolve_official_enemy_single_hit(
-                        actor,
-                        target,
-                        element,
-                        multiplier_bp,
-                        sp_hit_milli,
-                        None,
-                    );
-                    self.apoli_apply_decay_stack(actor, target, decay_threshold, phantom_turns);
-                }
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::ApoliHungerRoar {
-                element,
-                multiplier_bp,
-                sp_hit_milli,
-            } => {
-                let targets: Vec<_> = self
-                    .allies()
-                    .filter(|&unit| self.can_enemy_target(unit))
-                    .map(|unit| (unit, multiplier_bp, sp_hit_milli))
-                    .collect();
-                if let Some(&(primary, _, _)) = targets.first() {
-                    self.resolve_official_enemy_multi_hit(actor, primary, &targets, element, None);
-                }
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::ApoliMacroEcosystem {
-                dmg_bonus_bp,
-                dmg_turns,
-                heal_ratio_bp,
-                max_stacks,
-            } => {
-                let sprouts: Vec<_> = self
-                    .enemies()
-                    .filter(|&unit| {
-                        unit != actor
-                            && self.units[unit].hp > 0
-                            && self.is_official_enemy_id(unit, "5032010")
-                    })
-                    .collect();
-                let devoured = sprouts.len();
-                for sprout in sprouts {
-                    // Devoured by Apoli (does not trigger kill-by-party HP loss / instability charge).
-                    self.units[sprout].enemy_state.summon_owner = None;
-                    self.units[sprout].hp = 0;
-                    self.emit(EventKind::UnitDefeated, Some(actor), Some(sprout));
-                }
-                if devoured > 0 && self.units[actor].hp > 0 {
-                    let count = u8::try_from(devoured).unwrap_or(u8::MAX);
-                    let expires = self.units[actor]
-                        .normal_turns
-                        .saturating_add(dmg_turns.max(1));
-                    let state = &mut self.units[actor].enemy_state;
-                    state.temp_damage_stacks = state
-                        .temp_damage_stacks
-                        .saturating_add(count)
-                        .min(max_stacks);
-                    state.temp_damage_per_stack_bp = dmg_bonus_bp;
-                    state.temp_damage_expires_after_turn =
-                        state.temp_damage_expires_after_turn.max(expires);
-                    self.emit(
-                        EventKind::StatusApplied(StatusKind::EnemyEnhanced),
-                        Some(actor),
-                        Some(actor),
-                    );
-                    let total_heal_bp = heal_ratio_bp.saturating_mul(u32::from(count));
-                    let heal = percentage_of(self.effective_max_hp(actor), total_heal_bp);
-                    if heal > 0 {
-                        self.restore_hp_unmodified(actor, actor, heal);
-                    }
-                }
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::ApoliAllInMe {
-                element,
-                multiplier_bp,
-                sp_hit_milli,
-                hp_drain_bp,
-            } => {
-                self.apoli_cast_all_in_me(actor, element, multiplier_bp, sp_hit_milli, hp_drain_bp);
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::ApoliPhase1Ritual => EnemyTurnFlow::Continue,
             EnemySkillAction::ApoliSproutStrike {
                 element,
                 multiplier_bp,
@@ -5372,187 +4422,6 @@ impl Battle<'_> {
                         Some(ally_enemy),
                     );
                 }
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::GuijiFarceAoe {
-                element,
-                multiplier_bp,
-                sp_hit_milli,
-            } => {
-                let targets: Vec<_> = self
-                    .allies()
-                    .filter(|&unit| self.can_enemy_target(unit))
-                    .map(|unit| (unit, multiplier_bp, sp_hit_milli))
-                    .collect();
-                if let Some(&(primary, _, _)) = targets.first() {
-                    self.resolve_official_enemy_multi_hit(actor, primary, &targets, element, None);
-                }
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::GuijiMockingGaze {
-                element,
-                multiplier_bp,
-                sp_hit_milli,
-            } => {
-                if let Some(target) = self.select_official_enemy_target(actor) {
-                    self.resolve_official_enemy_single_hit(
-                        actor,
-                        target,
-                        element,
-                        multiplier_bp,
-                        sp_hit_milli,
-                        None,
-                    );
-                }
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::GuijiSetupPunchline {
-                total_stacks,
-                sp_hit_milli,
-            } => {
-                self.units[actor].enemy_state.guiji_charged = true;
-                self.emit(
-                    EventKind::StatusApplied(StatusKind::EnemyEnhanced),
-                    Some(actor),
-                    Some(actor),
-                );
-                let allies: Vec<_> = self
-                    .allies()
-                    .filter(|&unit| self.can_enemy_target(unit))
-                    .collect();
-                if !allies.is_empty() {
-                    for i in 0..usize::from(total_stacks) {
-                        let unit = allies[i % allies.len()];
-                        self.units[unit].guiji_punchline_bomb_stacks = self.units[unit]
-                            .guiji_punchline_bomb_stacks
-                            .saturating_add(1);
-                    }
-                    for &unit in &allies {
-                        if sp_hit_milli > 0 {
-                            self.gain_energy(actor, unit, sp_hit_milli);
-                        }
-                    }
-                }
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::GuijiDetonatePunchline {
-                element,
-                multiplier_bp,
-                sp_hit_milli,
-                stun_chance_bp,
-                hp_drain_bp,
-            } => {
-                self.units[actor].enemy_state.guiji_charged = false;
-                self.emit(
-                    EventKind::StatusExpired(StatusKind::EnemyEnhanced),
-                    Some(actor),
-                    Some(actor),
-                );
-                let allies: Vec<_> = self
-                    .allies()
-                    .filter(|&unit| self.can_enemy_target(unit))
-                    .collect();
-                let mut total_bombs = 0_u32;
-                for &unit in &allies {
-                    total_bombs = total_bombs
-                        .saturating_add(u32::from(self.units[unit].guiji_punchline_bomb_stacks));
-                    self.units[unit].guiji_punchline_bomb_stacks = 0;
-                }
-                let effective_mult = if total_bombs > 0 {
-                    multiplier_bp
-                } else {
-                    multiplier_bp / 2
-                };
-                let targets: Vec<_> = allies
-                    .iter()
-                    .map(|&unit| (unit, effective_mult, sp_hit_milli))
-                    .collect();
-                if let Some(&(primary, _, _)) = targets.first() {
-                    self.resolve_official_enemy_multi_hit(actor, primary, &targets, element, None);
-                    if total_bombs > 0 {
-                        for &unit in &allies {
-                            if self.units[unit].hp == 0 {
-                                continue;
-                            }
-                            if self.roll_status(actor, unit, stun_chance_bp, true) {
-                                self.apply_debuff(
-                                    actor,
-                                    unit,
-                                    DebuffKind::StrongReverberation,
-                                    0,
-                                    1,
-                                );
-                            }
-                            if self.units[unit].shields.is_empty() && hp_drain_bp > 0 {
-                                self.apply_prana_siphon(actor, unit, hp_drain_bp, 2);
-                            }
-                        }
-                    }
-                }
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::GuijiFateGamble => {
-                // Roll dice: allies gain 1 beneficial outcome (2 Punchline + 10 energy to first ally),
-                // boss gains remaining dice buffs (+15% DMG for 2 turns, +20% action advance).
-                self.add_punchline(actor, 2);
-                let expires = self.units[actor].normal_turns.saturating_add(2);
-                let state = &mut self.units[actor].enemy_state;
-                state.temp_damage_stacks = state.temp_damage_stacks.saturating_add(1).min(5);
-                state.temp_damage_per_stack_bp = 1_500;
-                state.temp_damage_expires_after_turn =
-                    state.temp_damage_expires_after_turn.max(expires);
-                self.emit(
-                    EventKind::StatusApplied(StatusKind::EnemyEnhanced),
-                    Some(actor),
-                    Some(actor),
-                );
-                self.shift_gauge(actor, actor, gauge_for(2_000), true);
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::GuijiExistenceOrb {
-                element,
-                multiplier_bp,
-                sp_hit_milli,
-                stun_chance_bp,
-            } => {
-                let allies: Vec<_> = self
-                    .allies()
-                    .filter(|&unit| self.can_enemy_target(unit))
-                    .collect();
-                let targets: Vec<_> = allies
-                    .iter()
-                    .map(|&unit| (unit, multiplier_bp, sp_hit_milli))
-                    .collect();
-                if let Some(&(primary, _, _)) = targets.first() {
-                    self.resolve_official_enemy_multi_hit(actor, primary, &targets, element, None);
-                    let living: Vec<_> = allies
-                        .into_iter()
-                        .filter(|&u| self.units[u].hp > 0)
-                        .collect();
-                    if !living.is_empty() {
-                        let pick =
-                            usize::try_from(self.rng.below(living.len() as u64)).unwrap_or(0);
-                        let victim = living[pick];
-                        if self.roll_status(actor, victim, stun_chance_bp, true) {
-                            self.apply_debuff(actor, victim, DebuffKind::StrongReverberation, 0, 1);
-                        }
-                    }
-                }
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::GuijiShowtimeUltimate {
-                element,
-                multiplier_bp,
-                sp_hit_milli,
-                hp_drain_bp,
-            } => {
-                self.guiji_cast_showtime_ultimate(
-                    actor,
-                    element,
-                    multiplier_bp,
-                    sp_hit_milli,
-                    hp_drain_bp,
-                );
                 EnemyTurnFlow::Continue
             }
             EnemySkillAction::GuijiComedianStrike {
@@ -5748,459 +4617,8 @@ impl Battle<'_> {
                 );
                 EnemyTurnFlow::Continue
             }
-            EnemySkillAction::SparkleConOpenPk { main_dr_bp } => {
-                self.sparkle_con_open_pk(actor, main_dr_bp);
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::SparkleConPushStream {
-                advance_bp,
-                dmg_boost_bp,
-                turns,
-            } => {
-                self.sparkle_con_push_stream(actor, advance_bp, dmg_boost_bp, turns);
-                EnemyTurnFlow::Continue
-            }
             EnemySkillAction::SparkleConOutputNodeAct { is_ally_node } => {
                 self.sparkle_con_output_node_act(actor, is_ally_node);
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::PomPomKingSteamWash {
-                dmg_boost_bp,
-                stacks,
-                dr_bp,
-            } => {
-                let state = &mut self.units[actor].enemy_state;
-                state.pom_pom_king_steam_active = true;
-                state.pom_pom_king_antibacterial_stacks = stacks;
-                state.enhanced_state = true;
-                state.enhanced_damage_bonus_bp = dmg_boost_bp;
-                state.damage_reduction_bp = dr_bp;
-                self.emit(
-                    EventKind::StatusApplied(StatusKind::EnemyEnhanced),
-                    Some(actor),
-                    Some(actor),
-                );
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::PomPomKingAoEPunchline {
-                element,
-                multiplier_bp,
-                sp_hit_milli,
-                punchline,
-            } => {
-                let targets: Vec<_> = self
-                    .party_units()
-                    .filter(|&unit| self.can_enemy_target(unit))
-                    .map(|unit| (unit, multiplier_bp, sp_hit_milli))
-                    .collect();
-                if let Some(&(primary, _, _)) = targets.first() {
-                    self.resolve_official_enemy_multi_hit(actor, primary, &targets, element, None);
-                }
-                self.grant_punchline_from_enemy(actor, punchline);
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::PomPomKingSoapBubbles {
-                element,
-                multiplier_bp,
-                sp_hit_milli,
-                punchline,
-                labor_turns,
-            } => {
-                let targets: Vec<_> = self
-                    .party_units()
-                    .filter(|&unit| self.can_enemy_target(unit))
-                    .map(|unit| (unit, multiplier_bp, sp_hit_milli))
-                    .collect();
-                if let Some(&(primary, _, _)) = targets.first() {
-                    self.resolve_official_enemy_multi_hit(actor, primary, &targets, element, None);
-                }
-                for unit in self.party_units() {
-                    if self.units[unit].hp > 0 && self.can_enemy_target(unit) {
-                        self.units[unit].pom_pom_king_labor_joy_turns = labor_turns.max(1);
-                    }
-                }
-                self.grant_punchline_from_enemy(actor, punchline);
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::PomPomKingPrepareDuty => {
-                let state = &mut self.units[actor].enemy_state;
-                state.pom_pom_king_charged = true;
-                state.toughness_locked = true;
-                self.emit(
-                    EventKind::StatusApplied(StatusKind::EnemyEnhanced),
-                    Some(actor),
-                    Some(actor),
-                );
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::PomPomKingSaturatedClean {
-                element,
-                multiplier_bp,
-                sp_hit_milli,
-                punchline,
-            } => {
-                let was_charged = std::mem::replace(
-                    &mut self.units[actor].enemy_state.pom_pom_king_charged,
-                    false,
-                );
-                self.units[actor].enemy_state.toughness_locked = false;
-                if was_charged {
-                    self.emit(
-                        EventKind::StatusExpired(StatusKind::EnemyEnhanced),
-                        Some(actor),
-                        Some(actor),
-                    );
-                }
-                let targets: Vec<_> = self
-                    .party_units()
-                    .filter(|&unit| self.can_enemy_target(unit))
-                    .map(|unit| (unit, multiplier_bp, sp_hit_milli))
-                    .collect();
-                if let Some(&(primary, _, _)) = targets.first() {
-                    self.resolve_official_enemy_multi_hit(actor, primary, &targets, element, None);
-                }
-                self.grant_punchline_from_enemy(actor, punchline);
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::MurataPainterEmberSingle {
-                multiplier_bp,
-                sp_hit_milli,
-            } => {
-                self.notify_active_ability(actor);
-                if let Some(target) = self.select_official_enemy_target(actor) {
-                    let hits = [(target, multiplier_bp, sp_hit_milli)];
-                    self.resolve_official_enemy_multi_hit(
-                        actor,
-                        target,
-                        &hits,
-                        Element::Fire,
-                        None,
-                    );
-                }
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::MurataPainterInfernoSingle {
-                multiplier_bp,
-                inferno_turns,
-                inferno_chance_bp,
-                sp_hit_milli,
-            } => {
-                self.notify_active_ability(actor);
-                if let Some(target) = self.select_official_enemy_target(actor) {
-                    let hits = [(target, multiplier_bp, sp_hit_milli)];
-                    self.resolve_official_enemy_multi_hit(
-                        actor,
-                        target,
-                        &hits,
-                        Element::Fire,
-                        None,
-                    );
-                    self.murata_painter_apply_inferno(
-                        actor,
-                        target,
-                        inferno_turns,
-                        inferno_chance_bp,
-                    );
-                }
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::MurataPainterInfernoDual {
-                multiplier_bp,
-                inferno_turns,
-                inferno_chance_bp,
-                sp_hit_milli,
-            } => {
-                self.notify_active_ability(actor);
-                let mut candidates: Vec<_> = self
-                    .party_units()
-                    .filter(|&unit| self.can_enemy_target(unit))
-                    .collect();
-                let mut chosen = Vec::new();
-                while !candidates.is_empty() && chosen.len() < 2 {
-                    let idx = self.rng.below(candidates.len() as u64) as usize;
-                    chosen.push(candidates.swap_remove(idx));
-                }
-                if let Some(&primary) = chosen.first() {
-                    let hits: Vec<_> = chosen
-                        .iter()
-                        .map(|&unit| (unit, multiplier_bp, sp_hit_milli))
-                        .collect();
-                    self.resolve_official_enemy_multi_hit(
-                        actor,
-                        primary,
-                        &hits,
-                        Element::Fire,
-                        None,
-                    );
-                    for &unit in &chosen {
-                        self.murata_painter_apply_inferno(
-                            actor,
-                            unit,
-                            inferno_turns,
-                            inferno_chance_bp,
-                        );
-                    }
-                }
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::MurataPainterSummonEnhance {
-                hp_per_stack_bp,
-                dmg_per_stack_bp,
-                death_boss_hp_bp,
-                death_sp_gain,
-            } => {
-                self.notify_active_ability(actor);
-                self.summon_specific_enemy(actor, "502302001", None);
-                let summons: Vec<_> = self
-                    .enemies()
-                    .filter(|&unit| {
-                        self.units[unit].hp > 0
-                            && self.units[unit].enemy_state.summon_owner == Some(actor)
-                            && self.is_official_enemy_id(unit, "502302001")
-                    })
-                    .collect();
-                for summon in summons {
-                    let (new_stacks, old_max_hp) = {
-                        let old_max = self.effective_max_hp(summon);
-                        let state = &mut self.units[summon].enemy_state;
-                        state.murata_painter_enhance_stacks =
-                            state.murata_painter_enhance_stacks.saturating_add(1).min(9);
-                        state.murata_painter_enhance_hp_bp = hp_per_stack_bp;
-                        state.murata_painter_enhance_dmg_bp = dmg_per_stack_bp;
-                        state.murata_painter_enhance_death_boss_hp_bp = death_boss_hp_bp;
-                        state.murata_painter_enhance_death_sp = death_sp_gain;
-                        state.max_hp_scale_bp = 10_000_u32.saturating_add(
-                            u32::from(state.murata_painter_enhance_stacks)
-                                .saturating_mul(hp_per_stack_bp),
-                        );
-                        (state.murata_painter_enhance_stacks, old_max)
-                    };
-                    let new_max = self.effective_max_hp(summon);
-                    let hp_gain = new_max.saturating_sub(old_max_hp);
-                    if hp_gain > 0 {
-                        let after_hp = self.units[summon].hp.saturating_add(hp_gain).min(new_max);
-                        self.units[summon].hp = after_hp;
-                    }
-                    self.emit(
-                        EventKind::StatusApplied(StatusKind::EnemyEnhanced),
-                        Some(actor),
-                        Some(summon),
-                    );
-                    if new_stacks >= 2 {
-                        self.advance_ally_immediate(actor, summon);
-                    }
-                }
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::MurataPainterSkyTowerAoe {
-                multiplier_bp,
-                inferno_turns,
-                inferno_chance_bp,
-                sp_hit_milli,
-            } => {
-                self.notify_active_ability(actor);
-                let targets: Vec<_> = self
-                    .party_units()
-                    .filter(|&unit| self.can_enemy_target(unit))
-                    .collect();
-                if let Some(&primary) = targets.first() {
-                    let hits: Vec<_> = targets
-                        .iter()
-                        .map(|&unit| (unit, multiplier_bp, sp_hit_milli))
-                        .collect();
-                    self.resolve_official_enemy_multi_hit(
-                        actor,
-                        primary,
-                        &hits,
-                        Element::Fire,
-                        None,
-                    );
-                    for &unit in &targets {
-                        self.murata_painter_apply_inferno(
-                            actor,
-                            unit,
-                            inferno_turns,
-                            inferno_chance_bp,
-                        );
-                    }
-                }
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::EvilLotusSpikeSingle {
-                multiplier_bp,
-                sp_hit_milli,
-            } => {
-                self.notify_active_ability(actor);
-                if let Some(target) = self.select_official_enemy_target(actor) {
-                    let hits = [(target, multiplier_bp, sp_hit_milli)];
-                    self.resolve_official_enemy_multi_hit(
-                        actor,
-                        target,
-                        &hits,
-                        Element::Thunder,
-                        None,
-                    );
-                }
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::EvilLotusDrainAoe {
-                drain_max_hp_bp,
-                boss_heal_max_hp_bp,
-                sp_hit_milli,
-            } => {
-                self.notify_active_ability(actor);
-                let afflicted: Vec<_> = self
-                    .party_units()
-                    .filter(|&unit| {
-                        self.can_enemy_target(unit)
-                            && (self.units[unit].evil_lotus_happiness_stacks > 0
-                                || self.units[unit].evil_lotus_puppet_turns > 0)
-                    })
-                    .collect();
-                let mut total_heal = 0_u32;
-                let boss_max_hp = self.effective_max_hp(actor);
-                for unit in afflicted {
-                    let drain = percentage_of(self.effective_max_hp(unit), drain_max_hp_bp).max(1);
-                    let before = self.units[unit].hp;
-                    let after = before.saturating_sub(drain);
-                    let dealt = before.saturating_sub(after);
-                    self.units[unit].hp = after;
-                    if dealt > 0 {
-                        self.emit(
-                            EventKind::Damage {
-                                kind: DamageKind::Direct,
-                                amount: dealt,
-                                hp_loss: dealt,
-                                absorbed: 0,
-                                critical: false,
-                            },
-                            Some(actor),
-                            Some(unit),
-                        );
-                    }
-                    if sp_hit_milli > 0 && self.units[unit].hp > 0 {
-                        self.gain_energy(actor, unit, sp_hit_milli);
-                    }
-                    if after == 0 {
-                        self.confirm_defeat(actor, unit);
-                    }
-                    let heal_piece = percentage_of(boss_max_hp, boss_heal_max_hp_bp).max(1);
-                    total_heal = total_heal.saturating_add(heal_piece);
-                }
-                if total_heal > 0 && self.units[actor].hp > 0 {
-                    self.heal_unit(actor, actor, total_heal);
-                }
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::EvilLotusScatterPetals {
-                multiplier_bp,
-                puppet_threshold,
-                init_stacks,
-                turn_start_stacks,
-                target_count,
-                crit_punchline_chance_bp,
-                severance_crit_dmg_bp,
-                severance_turns,
-                puppet_turns,
-                sp_hit_milli,
-            } => {
-                self.notify_active_ability(actor);
-                let mut candidates: Vec<_> = self
-                    .party_units()
-                    .filter(|&unit| self.can_enemy_target(unit))
-                    .collect();
-                candidates.sort_by_key(|&unit| {
-                    (
-                        self.units[unit].evil_lotus_puppet_turns > 0,
-                        self.units[unit].evil_lotus_happiness_stacks > 0,
-                    )
-                });
-                let count = usize::from(target_count.max(1)).min(candidates.len());
-                let chosen = candidates[..count].to_vec();
-                if let Some(&primary) = chosen.first() {
-                    let hits: Vec<_> = chosen
-                        .iter()
-                        .map(|&unit| (unit, multiplier_bp, sp_hit_milli))
-                        .collect();
-                    self.resolve_official_enemy_multi_hit(
-                        actor,
-                        primary,
-                        &hits,
-                        Element::Thunder,
-                        None,
-                    );
-                    for &unit in &chosen {
-                        if self.units[unit].hp > 0 && self.units[unit].evil_lotus_puppet_turns == 0
-                        {
-                            let state = &mut self.units[unit];
-                            state.evil_lotus_happiness_stacks = state
-                                .evil_lotus_happiness_stacks
-                                .saturating_add(init_stacks);
-                            state.evil_lotus_happiness_threshold = puppet_threshold.max(1);
-                            state.evil_lotus_happiness_turn_gain = turn_start_stacks;
-                            state.evil_lotus_crit_punchline_chance_bp = crit_punchline_chance_bp;
-                            state.evil_lotus_severance_crit_dmg_bp = severance_crit_dmg_bp;
-                            state.evil_lotus_severance_duration = severance_turns.max(1);
-                            state.evil_lotus_puppet_duration = puppet_turns.max(1);
-                            self.emit(
-                                EventKind::StatusApplied(StatusKind::TargetLock),
-                                Some(actor),
-                                Some(unit),
-                            );
-                        }
-                    }
-                }
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::EvilLotusCharge => {
-                self.notify_active_ability(actor);
-                let state = &mut self.units[actor].enemy_state;
-                state.toughness_locked = true;
-                self.emit(
-                    EventKind::StatusApplied(StatusKind::EnemyEnhanced),
-                    Some(actor),
-                    Some(actor),
-                );
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::EvilLotusEmbraceAoe {
-                multiplier_bp,
-                puppet_turns,
-                sp_hit_milli,
-            } => {
-                self.notify_active_ability(actor);
-                let had_lock = self.units[actor].enemy_state.toughness_locked;
-                self.units[actor].enemy_state.toughness_locked = false;
-                if had_lock {
-                    self.emit(
-                        EventKind::StatusExpired(StatusKind::EnemyEnhanced),
-                        Some(actor),
-                        Some(actor),
-                    );
-                }
-                let has_smile = self.units[actor].enemy_state.evil_lotus_smile_stacks > 0;
-                let targets: Vec<_> = self
-                    .party_units()
-                    .filter(|&unit| self.can_enemy_target(unit))
-                    .collect();
-                if let Some(&primary) = targets.first() {
-                    let hits: Vec<_> = targets
-                        .iter()
-                        .map(|&unit| (unit, multiplier_bp, sp_hit_milli))
-                        .collect();
-                    self.resolve_official_enemy_multi_hit(
-                        actor,
-                        primary,
-                        &hits,
-                        Element::Thunder,
-                        None,
-                    );
-                    if has_smile {
-                        for &unit in &targets {
-                            self.evil_lotus_apply_puppet(actor, unit, puppet_turns.max(1));
-                        }
-                    }
-                }
                 EnemyTurnFlow::Continue
             }
             EnemySkillAction::EvilLotusBudBloom => {
@@ -7427,12 +5845,14 @@ impl Battle<'_> {
             let sweep = match &self.plan.units[caster].kit {
                 Kit::OfficialEnemy(kit) => {
                     kit.skills.first().and_then(|skill| match skill.action {
-                        EnemySkillAction::RockRebelSweep {
-                            element,
-                            multiplier_bp,
-                            sp_hit_milli,
-                            ..
-                        } => Some((element, multiplier_bp, sp_hit_milli)),
+                        EnemySkillAction::Erxiang(super::enemy::erxiang::Skill::ElitesA(
+                            super::enemy::erxiang::elites_a::Skill::RockRebelSweep {
+                                element,
+                                multiplier_bp,
+                                sp_hit_milli,
+                                ..
+                            },
+                        )) => Some((element, multiplier_bp, sp_hit_milli)),
                         _ => None,
                     })
                 }
@@ -7630,7 +6050,7 @@ impl Battle<'_> {
         }
     }
 
-    fn resolve_rock_rebel_sweep(
+    pub(super) fn resolve_rock_rebel_sweep(
         &mut self,
         actor: usize,
         from_right: bool,
@@ -7661,7 +6081,7 @@ impl Battle<'_> {
         }
     }
 
-    fn resolve_peacock_color_followup(
+    pub(super) fn resolve_peacock_color_followup(
         &mut self,
         actor: usize,
         targets: &[usize],
@@ -7992,7 +6412,7 @@ impl Battle<'_> {
         }
     }
 
-    fn enemy_damage_hit(
+    pub(super) fn enemy_damage_hit(
         &mut self,
         actor: usize,
         target: usize,
@@ -8076,7 +6496,7 @@ impl Battle<'_> {
             .any(|unit| self.can_enemy_target(unit) && !self.is_ally_devoured_by_eater(unit))
     }
 
-    fn select_eater_devour_target(&mut self, actor: usize) -> Option<usize> {
+    pub(super) fn select_eater_devour_target(&mut self, actor: usize) -> Option<usize> {
         // Skill02 AllowEnemyServant=Forbidden, excludes allies already holding Ate.
         if let Some(taunter) = self.taunted_enemy_source(actor) {
             if self.allies().contains(&taunter)
@@ -8187,7 +6607,7 @@ impl Battle<'_> {
         None
     }
 
-    fn sync_beacon_charge_buffs(&mut self, beacon: usize) {
+    pub(super) fn sync_beacon_charge_buffs(&mut self, beacon: usize) {
         let dr_per_layer_bp = match &self.plan.units[beacon].kit {
             Kit::OfficialEnemy(kit) => match kit.passive {
                 EnemyPassiveKind::W4ClaymoreBeacon {
@@ -8208,7 +6628,7 @@ impl Battle<'_> {
         }
     }
 
-    fn clear_beacon_charge_state(&mut self, beacon: usize) {
+    pub(super) fn clear_beacon_charge_state(&mut self, beacon: usize) {
         let had_charge = self.units[beacon].enemy_state.enhanced_state
             || self.units[beacon].enemy_state.beacon_honor_layers > 0;
         self.units[beacon].enemy_state.enhanced_state = false;
@@ -11270,7 +9690,9 @@ impl Battle<'_> {
                 had_enhanced = state.enhanced_state;
                 state.enhanced_state = false;
             }
-            Some(EliteAiKind::CivilianMech) => {
+            Some(EliteAiKind::Erxiang(super::enemy::erxiang::Ai::Minions(
+                super::enemy::erxiang::minions::Ai::CivilianMech,
+            ))) => {
                 // Monster_W3_Clock_03_Initiate_02: OnBeingBreak clears Charge, Is_BeingAttacked, Is_Traitor, resets AIFlag = 1.
                 had_enhanced = state.enhanced_state;
                 state.enhanced_state = false;
@@ -11338,7 +9760,9 @@ impl Battle<'_> {
             ))) => {
                 // OnBeingBreak during Gestation triggers Skill05_Insert (handled below).
             }
-            Some(EliteAiKind::RockRebel) => {
+            Some(EliteAiKind::Erxiang(super::enemy::erxiang::Ai::ElitesA(
+                super::enemy::erxiang::elites_a::Ai::RockRebel,
+            ))) => {
                 // MModifier_Monster_W4_Claymore_02_Skill03_Aim: OnBeingBreak removes charge,
                 // resets AIFlag = 2, restores OneMorePerTurn.
                 if state.enhanced_state {
@@ -11348,7 +9772,9 @@ impl Battle<'_> {
                     state.extra_action_enabled = true;
                 }
             }
-            Some(EliteAiKind::PalettePeacock) => {
+            Some(EliteAiKind::Erxiang(super::enemy::erxiang::Ai::ElitesA(
+                super::enemy::erxiang::elites_a::Ai::PalettePeacock,
+            ))) => {
                 // ColorStateController OnBeingBreak removes +40% AllRes; RemoveOneMore removes OneMorePerTurn.
                 state.all_res_bonus_bp = 0;
                 state.extra_action_enabled = false;
@@ -11364,7 +9790,9 @@ impl Battle<'_> {
                     }
                 }
             }
-            Some(EliteAiKind::DawnRanger) => {
+            Some(EliteAiKind::Erxiang(super::enemy::erxiang::Ai::ElitesA(
+                super::enemy::erxiang::elites_a::Ai::DawnRanger,
+            ))) => {
                 // MMonster_W5_Ranger_00_BreakListener + Shield OnBeingBreak:
                 // clears Shield, restores OneMorePerTurn, resets AIFlag = 1.
                 had_enhanced = state.enhanced_state;
@@ -11375,7 +9803,9 @@ impl Battle<'_> {
                 state.ai_flag = 1;
                 state.extra_action_enabled = true;
             }
-            Some(EliteAiKind::XpElite0203) => {
+            Some(EliteAiKind::Erxiang(super::enemy::erxiang::Ai::ElitesB(
+                super::enemy::erxiang::elites_b::Ai::XpElite0203,
+            ))) => {
                 // Monster_XP_Elite02_03_PhaseControl + ChargeEffect: OnBeingBreak clears Charge;
                 // if AIFlag == 5, resets AIFlag = 7.
                 had_enhanced = state.enhanced_state;
@@ -11384,17 +9814,26 @@ impl Battle<'_> {
                     state.ai_flag = 7;
                 }
             }
-            Some(EliteAiKind::W5Eater) => {
+            Some(EliteAiKind::Erxiang(super::enemy::erxiang::Ai::ElitesB(
+                super::enemy::erxiang::elites_b::Ai::W5Eater,
+            ))) => {
                 // MMonster_W5_Eater_00_Skill02_Eater: OnBeingBreak releases devour & grants Skill03 buff (handled below).
             }
-            Some(EliteAiKind::W5Snakeman) => {
+            Some(EliteAiKind::Erxiang(super::enemy::erxiang::Ai::ElitesB(
+                super::enemy::erxiang::elites_b::Ai::W5Snakeman,
+            ))) => {
                 // MMonster_W5_Snakeman_00_Break + ChargeEffect: OnBeingBreak resets AIFlag = 1, clears Charge,
                 // and removes Fossil01 from all allies with 100% action advance (handled below).
                 had_enhanced = state.enhanced_state;
                 state.enhanced_state = false;
                 state.ai_flag = 1;
             }
-            Some(EliteAiKind::W4Claymore04 | EliteAiKind::W5Guardian) => {
+            Some(
+                EliteAiKind::Erxiang(super::enemy::erxiang::Ai::ElitesB(
+                    super::enemy::erxiang::elites_b::Ai::W4Claymore04,
+                ))
+                | EliteAiKind::W5Guardian,
+            ) => {
                 // Beacon uses Honor depletion (not Break) to exit Charge; Guardian does not reset on Break.
             }
             Some(EliteAiKind::Amphoreus(super::enemy::amphoreus::Ai::ElitesB(
@@ -14977,7 +13416,7 @@ impl Battle<'_> {
         }
     }
 
-    fn random_enemy_target(&mut self) -> Option<usize> {
+    pub(super) fn random_enemy_target(&mut self) -> Option<usize> {
         let mut weighted = self
             .party_units()
             .filter(|&unit| self.can_enemy_target(unit))
@@ -17951,10 +16390,14 @@ impl Battle<'_> {
             ))) => {
                 self.units[target].enemy_state.svarog_arm_summon_cd = 0;
             }
-            Some(EliteAiKind::MurataPainterBoss) => {
+            Some(EliteAiKind::Erxiang(super::enemy::erxiang::Ai::BossesA(
+                super::enemy::erxiang::bosses_a::Ai::MurataPainter,
+            ))) => {
                 self.units[target].enemy_state.ai_flag = 1;
             }
-            Some(EliteAiKind::EvilLotusBoss) => {
+            Some(EliteAiKind::Erxiang(super::enemy::erxiang::Ai::BossesB(
+                super::enemy::erxiang::bosses_b::Ai::EvilLotus,
+            ))) => {
                 self.units[target].enemy_state.ai_flag = 1;
                 self.units[target].enemy_state.toughness_locked = false;
                 if new_phase >= 2 {
@@ -21630,7 +20073,7 @@ impl Battle<'_> {
     // Batch 29: 5014010 火花大会@Official (SparkleCon) & 5014020 合金机铠•帕姆王 (PomPomKing)
     // -------------------------------------------------------------------------
 
-    fn sparkle_con_open_pk(&mut self, boss: usize, main_dr_bp: u32) {
+    pub(super) fn sparkle_con_open_pk(&mut self, boss: usize, main_dr_bp: u32) {
         if self.units[boss].enemy_state.sparkle_con_pk_active {
             return;
         }
@@ -21665,7 +20108,7 @@ impl Battle<'_> {
         });
     }
 
-    fn sparkle_con_push_stream(
+    pub(super) fn sparkle_con_push_stream(
         &mut self,
         boss: usize,
         advance_bp: u16,
@@ -22177,7 +20620,7 @@ impl Battle<'_> {
         }
     }
 
-    fn murata_painter_apply_inferno(
+    pub(super) fn murata_painter_apply_inferno(
         &mut self,
         caster: usize,
         target: usize,
@@ -22395,7 +20838,7 @@ impl Battle<'_> {
         );
     }
 
-    fn evil_lotus_apply_puppet(&mut self, caster: usize, target: usize, turns: u8) {
+    pub(super) fn evil_lotus_apply_puppet(&mut self, caster: usize, target: usize, turns: u8) {
         if self.units[target].hp == 0 || self.units[target].evil_lotus_severance_turns > 0 {
             return;
         }
@@ -22818,7 +21261,7 @@ impl Battle<'_> {
         }
     }
 
-    fn apoli_apply_decay_stack(
+    pub(super) fn apoli_apply_decay_stack(
         &mut self,
         source: usize,
         target: usize,
@@ -22845,7 +21288,7 @@ impl Battle<'_> {
         }
     }
 
-    fn apoli_cast_all_in_me(
+    pub(super) fn apoli_cast_all_in_me(
         &mut self,
         actor: usize,
         element: Element,
@@ -22958,7 +21401,7 @@ impl Battle<'_> {
         }
     }
 
-    fn guiji_cast_showtime_ultimate(
+    pub(super) fn guiji_cast_showtime_ultimate(
         &mut self,
         actor: usize,
         element: Element,
