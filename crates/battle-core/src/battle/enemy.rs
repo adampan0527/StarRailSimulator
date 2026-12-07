@@ -304,6 +304,20 @@ pub(super) struct EnemyRuntimeState {
     pub as_cocolia_suppressed_weaknesses: [bool; Element::COUNT],
     pub as_cocolia_gepard_guard_active: bool,
     pub as_cocolia_phase2_imaginary: bool,
+    pub as_kafka_ai_flag_wait: u8,
+    pub as_kafka_steadfast_broken: bool,
+    pub as_kafka_summon_frenzy: bool,
+    pub as_kafka_summon_madness: bool,
+    pub as_immortal_steadfast_broken: bool,
+    pub as_immortal_ultra_charge: u8,
+    pub as_immortal_can_use_ultra: bool,
+    pub as_immortal_lieutenant: bool,
+    pub as_immortal_summon_cursor: u8,
+    pub as_hoolay_steadfast_broken: bool,
+    pub as_hoolay_bloodthirst: u8,
+    pub as_hoolay_fury: u8,
+    pub as_hoolay_duel_ally: Option<usize>,
+    pub as_hoolay_summon_cursor: u8,
 }
 
 impl EnemyRuntimeState {
@@ -1128,6 +1142,50 @@ pub(super) enum EnemyPassiveKind {
         is_first: bool,
         tenacity_base_dr_bp: u32,
         tenacity_per_weak_bp: u32,
+    },
+    AsKafkaDominator {
+        steadfast_dr_bp: u32,
+        steadfast_broken_vuln_bp: u32,
+        steadfast_break_delay_bp: u16,
+        pursuit_multiplier_bp: u32,
+        pursuit_sp_hit_milli: u32,
+        per_summon_dr_bp: u32,
+        summon_death_toughness_dmg: u16,
+        summon_break_delay_bp: u16,
+        bloodshot_vuln_bp: u32,
+        bloodshot_speed_bp: u32,
+    },
+    AsImmortalDeer {
+        steadfast_dr_bp: u32,
+        steadfast_broken_vuln_bp: u32,
+        steadfast_break_delay_bp: u16,
+        stance_layers: u8,
+        p2_lieutenant_dr_bp: u32,
+        minion_death_toughness_dmg: u16,
+        minion_death_hp_bp: u32,
+        lieutenant_death_toughness_dmg: u16,
+        lieutenant_death_hp_bp: u32,
+        nourish_dmg_bp: u32,
+        aura_outrage_dr_bp: u32,
+        aura_advance_bp: u16,
+        aura_heal_bp: u32,
+        ultra_charge_max: u8,
+    },
+    AsHoolayAlpha {
+        steadfast_dr_bp: u32,
+        steadfast_broken_vuln_bp: u32,
+        steadfast_break_delay_bp: u16,
+        p1_bloodthirst_threshold: u8,
+        p2_bloodthirst_threshold: u8,
+        max_fury: u8,
+        rage_dr_bp: u32,
+        wolf_death_toughness_dmg: u16,
+        wolf_death_hp_bp: u32,
+        duel_damage_bonus_bp: u32,
+        duel_toughness_per_surge: u16,
+        duel_heal_bp_per_surge: u32,
+        fervor_dmg_bp_per_surge: u32,
+        fervor_be_bp_per_surge: u32,
     },
 }
 
@@ -2827,6 +2885,27 @@ pub(super) enum EnemySkillAction {
         multiplier_bp: u32,
         sp_hit_milli: u32,
     },
+    AsKafkaWhisperOfDead {
+        element: Element,
+        single_multiplier_bp: u32,
+        shocked_aoe_multiplier_bp: u32,
+        sp_hit_milli: u32,
+        shock_chance_bp: u32,
+        shock_turns: u32,
+        shock_dot_bp: u16,
+    },
+    AsKafkaPsychSuggestion {
+        turns: u32,
+        damage_ratio_bp: u32,
+        chance_bp: u32,
+    },
+    AsImmortalRejuvenate {
+        heal_boss_max_hp_bp: u32,
+    },
+    AsHoolaySoloDuel {
+        element: Element,
+        multiplier_bp: u32,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -2950,6 +3029,9 @@ pub(super) enum EliteAiKind {
     AsCocoliaBoss,
     AsCocoliaGepard,
     AsCocoliaIceEdge,
+    AsKafkaBoss,
+    AsImmortalBoss,
+    AsHoolayBoss,
 }
 
 #[derive(Clone, Debug)]
@@ -3092,6 +3174,15 @@ impl OfficialEnemyKit {
                     unbroken_dr_bp,
                     ..
                 } => (false, 0, unbroken_dr_bp),
+                EnemyPassiveKind::AsKafkaDominator {
+                    steadfast_dr_bp, ..
+                }
+                | EnemyPassiveKind::AsImmortalDeer {
+                    steadfast_dr_bp, ..
+                }
+                | EnemyPassiveKind::AsHoolayAlpha {
+                    steadfast_dr_bp, ..
+                } => (false, 0, steadfast_dr_bp),
                 _ => (false, 0, 0),
             };
         let (war_armor_layers, war_armor_base_max) = match self.passive {
@@ -3163,7 +3254,9 @@ impl OfficialEnemyKit {
             summon_owner: None,
             toughness_locked: matches!(
                 self.passive,
-                EnemyPassiveKind::AventurineDice | EnemyPassiveKind::SamSecondaryCombustion { .. }
+                EnemyPassiveKind::AventurineDice
+                    | EnemyPassiveKind::SamSecondaryCombustion { .. }
+                    | EnemyPassiveKind::AsHoolayAlpha { .. }
             ),
             vanity_crown: None,
             vanity_attack_damage: 0,
@@ -3245,6 +3338,7 @@ impl OfficialEnemyKit {
                     max_triggers_per_turn,
                     ..
                 } => max_triggers_per_turn,
+                EnemyPassiveKind::AsKafkaDominator { .. } => 1,
                 _ => 0,
             },
             yanqing_sword_formation_active: false,
@@ -3258,14 +3352,16 @@ impl OfficialEnemyKit {
             sam_break_vuln_active: false,
             toughness_layers_remaining: match self.passive {
                 EnemyPassiveKind::SundayChoir { p12_layers, .. } => p12_layers,
-                EnemyPassiveKind::JudgeOfOblivionPassive { stance_layers, .. } => stance_layers,
+                EnemyPassiveKind::JudgeOfOblivionPassive { stance_layers, .. }
+                | EnemyPassiveKind::AsImmortalDeer { stance_layers, .. } => stance_layers,
                 EnemyPassiveKind::AsStarcrusherBoss { stance_layers, .. } => stance_layers,
                 _ => 0,
             },
             layer_max_toughness: match self.passive {
                 EnemyPassiveKind::SundayChoir { .. }
                 | EnemyPassiveKind::JudgeOfOblivionPassive { .. }
-                | EnemyPassiveKind::AsStarcrusherBoss { .. } => self.max_toughness,
+                | EnemyPassiveKind::AsStarcrusherBoss { .. }
+                | EnemyPassiveKind::AsImmortalDeer { .. } => self.max_toughness,
                 _ => 0,
             },
             sunday_time_pause_active: false,
@@ -3384,6 +3480,20 @@ impl OfficialEnemyKit {
             as_cocolia_suppressed_weaknesses: [false; Element::COUNT],
             as_cocolia_gepard_guard_active: false,
             as_cocolia_phase2_imaginary: false,
+            as_kafka_ai_flag_wait: 1,
+            as_kafka_steadfast_broken: false,
+            as_kafka_summon_frenzy: false,
+            as_kafka_summon_madness: false,
+            as_immortal_steadfast_broken: false,
+            as_immortal_ultra_charge: 0,
+            as_immortal_can_use_ultra: false,
+            as_immortal_lieutenant: false,
+            as_immortal_summon_cursor: 0,
+            as_hoolay_steadfast_broken: false,
+            as_hoolay_bloodthirst: 0,
+            as_hoolay_fury: 0,
+            as_hoolay_duel_ally: None,
+            as_hoolay_summon_cursor: 0,
         }
     }
 
@@ -7288,6 +7398,172 @@ fn select_elite_skill(
         }
         // 1002015 / 1002016 冰锋 (AS): Skill04 冰风
         EliteAiKind::AsCocoliaIceEdge => Some(0),
+        // 2004014 勾魂摄魄的支配者 (Monster_W2_Kafka_00_IF03_AI.json):
+        // Solo fallback (no other living enemies): alternates Skill03 (2) and Skill02 (1) via as_kafka_ai_flag_wait.
+        // With summons:
+        //   Phase 1: 1->2 Skill01 (0); 2->3 Skill02 (1); 3->1 Skill05 (3).
+        //   Phase 2: 1->2 Skill04 (4); 2->3 Skill02 (1); 3->4 Skill07 (5); 4->1 Skill02 (1).
+        EliteAiKind::AsKafkaBoss => {
+            if ctx.living_teammates == 0 {
+                if state.as_kafka_ai_flag_wait <= 1 {
+                    state.as_kafka_ai_flag_wait = 2;
+                    Some(2) // Skill03 缄默厉声嘲笑
+                } else {
+                    state.as_kafka_ai_flag_wait = 1;
+                    Some(1) // Skill02 月光摩挲连绵
+                }
+            } else if state.boss_phase <= 1 {
+                match state.ai_flag {
+                    1 => {
+                        state.ai_flag = 2;
+                        Some(0) // Skill01 夜间喧嚣不止
+                    }
+                    2 => {
+                        state.ai_flag = 3;
+                        Some(1) // Skill02 月光摩挲连绵
+                    }
+                    _ => {
+                        state.ai_flag = 1;
+                        Some(3) // Skill05 言灵
+                    }
+                }
+            } else {
+                match state.ai_flag {
+                    1 => {
+                        state.ai_flag = 2;
+                        Some(4) // Skill04 亡者切齿呢喃
+                    }
+                    2 => {
+                        state.ai_flag = 3;
+                        Some(1) // Skill02 月光摩挲连绵
+                    }
+                    3 => {
+                        state.ai_flag = 4;
+                        Some(5) // Skill07 心理暗示
+                    }
+                    _ => {
+                        state.ai_flag = 1;
+                        Some(1) // Skill02 月光摩挲连绵
+                    }
+                }
+            }
+        }
+        // 2024016 弗有垂暮的不老仙 (Monster_W2_Xuanlu_00_AI_IF.json):
+        // Phase 2 Ultra override: as_immortal_can_use_ultra -> Skill08 (3).
+        // Standard rotation (Phase 1 & Phase 2): 1->Skill05(0), 2->Skill06(1), 3->Skill05(0),
+        // 4->Skill07(2), 5->Skill06(1), 6->Skill09(4) -> 1.
+        EliteAiKind::AsImmortalBoss => {
+            if state.boss_phase >= 2 && state.as_immortal_can_use_ultra {
+                state.as_immortal_can_use_ultra = false;
+                state.as_immortal_ultra_charge = 0;
+                return Some(3); // Skill08 斑龙触
+            }
+            match state.ai_flag {
+                1 => {
+                    state.ai_flag = 2;
+                    Some(0) // Skill05 呦鸣
+                }
+                2 => {
+                    state.ai_flag = 3;
+                    Some(1) // Skill06 绾风
+                }
+                3 => {
+                    state.ai_flag = 4;
+                    Some(0) // Skill05 呦鸣
+                }
+                4 => {
+                    state.ai_flag = 5;
+                    Some(2) // Skill07 蕉覆
+                }
+                5 => {
+                    state.ai_flag = 6;
+                    Some(1) // Skill06 绾风
+                }
+                _ => {
+                    state.ai_flag = 1;
+                    Some(4) // Skill09 回生
+                }
+            }
+        }
+        // 2034014 雷奔云谲的恶狼主 (Monster_W2_LycanKing_00_AI_IF.json):
+        // ai_flag == 0 -> Skill08 孤战 (5), ai_flag = 2.
+        // !moon_rage:
+        //   1->2: P1 Skill02(1), P2 Skill04(3)
+        //   2->3: Skill03(2)
+        //   3->4: P1 Skill01(0), P2 Skill04(3)
+        //   4->1: Skill03(2)
+        // moon_rage:
+        //   2->3: Skill01(0)
+        //   3->4: Skill02(1)
+        //   4->1: P1 Skill05(4), P2 Skill03(2)
+        //   1: P1->2 Skill03(2), P2->5 Skill01(0)
+        //   5->1: Skill05(4)
+        EliteAiKind::AsHoolayBoss => {
+            if state.ai_flag == 0 {
+                state.ai_flag = 2;
+                return Some(5); // Skill08 孤战
+            }
+            if !state.moon_rage {
+                match state.ai_flag {
+                    1 => {
+                        state.ai_flag = 2;
+                        if state.boss_phase <= 1 {
+                            Some(1) // Skill02 斩铁成爪
+                        } else {
+                            Some(3) // Skill04 裂地三舍，寸草不留
+                        }
+                    }
+                    2 => {
+                        state.ai_flag = 3;
+                        Some(2) // Skill03 雷动风咆，摧枯灭朽
+                    }
+                    3 => {
+                        state.ai_flag = 4;
+                        if state.boss_phase <= 1 {
+                            Some(0) // Skill01 碎剑为牙
+                        } else {
+                            Some(3) // Skill04 裂地三舍，寸草不留
+                        }
+                    }
+                    _ => {
+                        state.ai_flag = 1;
+                        Some(2) // Skill03 雷动风咆，摧枯灭朽
+                    }
+                }
+            } else {
+                match state.ai_flag {
+                    2 => {
+                        state.ai_flag = 3;
+                        Some(0) // Skill01 碎剑为牙
+                    }
+                    3 => {
+                        state.ai_flag = 4;
+                        Some(1) // Skill02 斩铁成爪
+                    }
+                    4 => {
+                        state.ai_flag = 1;
+                        if state.boss_phase <= 1 {
+                            Some(4) // Skill05 贪狼逐驰，血色临照
+                        } else {
+                            Some(2) // Skill03 雷动风咆，摧枯灭朽
+                        }
+                    }
+                    5 => {
+                        state.ai_flag = 1;
+                        Some(4) // Skill05 贪狼逐驰，血色临照
+                    }
+                    _ => {
+                        if state.boss_phase <= 1 {
+                            state.ai_flag = 2;
+                            Some(2) // Skill03 雷动风咆，摧枯灭朽
+                        } else {
+                            state.ai_flag = 5;
+                            Some(0) // Skill01 碎剑为牙
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -7402,7 +7678,7 @@ fn catalog() -> Result<&'static EnemyCatalog, BattleError> {
 /// Xianzhou regular units + Batch 10 of 5 Jarilo-VI / Xianzhou Elites & IPC Performance Point team)
 /// whose AI state machines, skill multipliers, hit splits, passive hooks, and secondary effects
 /// have been verified against `ConfigAI`, `ConfigCharacter`, and `ConfigAbility`.
-const VERIFIED_OFFICIAL_ENEMIES: [&str; 144] = [
+const VERIFIED_OFFICIAL_ENEMIES: [&str; 147] = [
     "8001010", // 炎华造物
     "8001020", // 霜晶造物
     "1002040", // 银鬃近卫
@@ -7568,6 +7844,10 @@ const VERIFIED_OFFICIAL_ENEMIES: [&str; 144] = [
     "8015012", // 诛尽杀绝的灭星兽
     "8025011", // 遮天蔽日的噬星蠹
     "1004014", // 无望冽风的幻灭者
+    // Batch 33: Apocalyptic Shadow Xianzhou Luofu First-Half Bosses
+    "2004014", // 勾魂摄魄的支配者
+    "2024016", // 弗有垂暮的不老仙
+    "2034014", // 雷奔云谲的恶狼主
 ];
 
 pub fn supports_official_enemy(enemy_id: &str) -> bool {
@@ -18245,6 +18525,366 @@ fn build_verified_elite_kit(raw: &RawEnemy) -> Result<Option<EliteKitSpec>, Batt
                     tenacity_base_dr_bp: param_bp(ex4, 0)?,
                     tenacity_per_weak_bp: param_bp(ex4, 1)?,
                     freeze_dmg_bonus_bp: param_bp(sp1, 5)?,
+                },
+                skills,
+            }))
+        }
+        // 2004014 勾魂摄魄的支配者 (Apocalyptic Shadow Kafka): 2-phase Boss, 2 actions/turn.
+        // Verified against Monster_W2_Kafka_00_IF03_AI.json & MonsterSkillConfig.json:
+        // Skill01 (200401401): Single Thunder 250%, SP 10, 100% Shock (3t, 50% ATK) + detonate.
+        // Skill02 (200401402): Blast Thunder 250%/175%, SP 10, prioritizes Shocked, spreads & detonates.
+        // Skill03 (200401403): AoE Thunder 300%, SP 15, detonates Shock.
+        // Skill05 (200401404): Dominated 120% (1t, 250% ATK) + 100% AA, SP 15.
+        // Skill04 (200401405): Phase 2 Single Thunder 250% + Shock + 120% AoE Thunder to all Shocked, SP 10.
+        // Skill07 (200401406): Phase 2 Psychological Suggestion + Reveal countdown -> Dominated (1t, 150% ATK, 120%).
+        // Skill06 (200401408): Pursuit FUA 100% Thunder, SP 10 + detonate.
+        // SkillEX01 (200401410): Steadfast Safeguard (-50% DR unbroken, +100% vuln & +150% break delay broken).
+        // SkillEX02 (200401411): Summons 2 Elites (P1: 8003020/8003010; P2: 3003010/3013010), shared HP loss,
+        //   240 Toughness dmg on summon defeat, weakness transfer & Bloodshot Eyes (+50% vuln, +50% SPD).
+        // SkillEX03 (200401412): +25% DR per living summon.
+        "2004014" => {
+            let s1 = find_skill("200401401")?; // params=[2.5, 1, 3, 0.5], spHit=10
+            let s2 = find_skill("200401402")?; // params=[2.5, 1.75], spHit=10
+            let s3 = find_skill("200401403")?; // params=[3], spHit=15
+            let s5 = find_skill("200401404")?; // params=[1, 2.5, 1.5, 0.5, 1.2], spHit=15
+            let s4 = find_skill("200401405")?; // params=[2.5, 1.2], spHit=10
+            let s7 = find_skill("200401406")?; // params=[1.5, 1, 1.2]
+            let s6 = find_skill("200401408")?; // params=[1], spHit=10
+            let ex1 = find_skill("200401410")?; // params=[0.5, 1, 1.5, 0, 0, 0]
+            let ex2 = find_skill("200401411")?; // params=[240, 0, 1, 0.5, 0.5, 0]
+            let ex3 = find_skill("200401412")?; // params=[0.25]
+            let shock_dot_bp = u16::try_from(param_bp(s1, 3)?).map_err(|_| {
+                BattleError::InvalidInput("enemy 2004014 shock dot overflow".into())
+            })?;
+            let shock_turns = param_u32(s1, 2)?;
+            let steadfast_break_delay_bp = u16::try_from(param_bp(ex1, 2)?).map_err(|_| {
+                BattleError::InvalidInput("enemy 2004014 break delay overflow".into())
+            })?;
+            let summon_death_toughness_dmg = u16::try_from(param_u32(ex2, 0)?).map_err(|_| {
+                BattleError::InvalidInput("enemy 2004014 summon toughness dmg overflow".into())
+            })?;
+            let summon_break_delay_bp = u16::try_from(param_bp(ex2, 3)?).map_err(|_| {
+                BattleError::InvalidInput("enemy 2004014 summon break delay overflow".into())
+            })?;
+            let skills = vec![
+                EnemySkillPlan {
+                    id: s1.id.clone(),
+                    action: EnemySkillAction::KafkaSingleShock {
+                        element: Element::Thunder,
+                        multiplier_bp: param_bp(s1, 0)?,
+                        sp_hit_milli: sp_milli(s1)?,
+                        shock_chance_bp: param_bp(s1, 1)?,
+                        shock_turns,
+                        shock_dot_bp,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s2.id.clone(),
+                    action: EnemySkillAction::KafkaBlastShockSpread {
+                        element: Element::Thunder,
+                        main_multiplier_bp: param_bp(s2, 0)?,
+                        adjacent_multiplier_bp: param_bp(s2, 1)?,
+                        sp_hit_milli: sp_milli(s2)?,
+                        shock_turns,
+                        shock_dot_bp,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s3.id.clone(),
+                    action: EnemySkillAction::KafkaAoEDetonate {
+                        element: Element::Thunder,
+                        multiplier_bp: param_bp(s3, 0)?,
+                        sp_hit_milli: sp_milli(s3)?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s5.id.clone(),
+                    action: EnemySkillAction::KafkaSpiritWhisper {
+                        chance_bp: param_bp(s5, 4)?,
+                        turns: param_u32(s5, 0)?,
+                        damage_ratio_bp: param_bp(s5, 1)?,
+                        sp_hit_milli: sp_milli(s5)?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s4.id.clone(),
+                    action: EnemySkillAction::AsKafkaWhisperOfDead {
+                        element: Element::Thunder,
+                        single_multiplier_bp: param_bp(s4, 0)?,
+                        shocked_aoe_multiplier_bp: param_bp(s4, 1)?,
+                        sp_hit_milli: sp_milli(s4)?,
+                        shock_chance_bp: param_bp(s1, 1)?,
+                        shock_turns,
+                        shock_dot_bp,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s7.id.clone(),
+                    action: EnemySkillAction::AsKafkaPsychSuggestion {
+                        turns: param_u32(s7, 1)?,
+                        damage_ratio_bp: param_bp(s7, 0)?,
+                        chance_bp: param_bp(s7, 2)?,
+                    },
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::AsKafkaBoss),
+                actions_per_turn: 2,
+                summon_specs: vec![
+                    "8003020".into(),
+                    "8003010".into(),
+                    "3003010".into(),
+                    "3013010".into(),
+                ],
+                passive: EnemyPassiveKind::AsKafkaDominator {
+                    steadfast_dr_bp: param_bp(ex1, 0)?,
+                    steadfast_broken_vuln_bp: param_bp(ex1, 1)?,
+                    steadfast_break_delay_bp,
+                    pursuit_multiplier_bp: param_bp(s6, 0)?,
+                    pursuit_sp_hit_milli: sp_milli(s6)?,
+                    per_summon_dr_bp: param_bp(ex3, 0)?,
+                    summon_death_toughness_dmg,
+                    summon_break_delay_bp,
+                    bloodshot_vuln_bp: param_bp(ex2, 3)?,
+                    bloodshot_speed_bp: param_bp(ex2, 4)?,
+                },
+                skills,
+            }))
+        }
+        // 2024016 弗有垂暮的不老仙 (Apocalyptic Shadow Abundant Ebon Deer): 2-phase Boss, 2 actions/turn, 3 toughness layers.
+        // Verified against Monster_W2_Xuanlu_00_AI_IF.json & MonsterSkillConfig.json:
+        // Skill05 (202401605): Single Thunder 350%, SP 20.
+        // Skill06 (202401606): AoE Wind 280%, SP 15.
+        // Skill07 (202401607): +200% DEF & Weakness Lock for 1t.
+        // Skill08 (202401608): Phase 2 Ultra AoE Thunder 400% * (1 + alive_twigs * 20%), SP 20, ForceKills Twigs (3 charges).
+        // Skill09 (202401609): Heals all living summons by 1.5% of boss Max HP.
+        // SkillP01 (202401610): Summon death -> 60 Toughness + 0.8% HP (normal) / 480 Toughness + 8% HP (Lieutenant) + re-summon.
+        // SkillP02 (202401611): Phase 2 summons 2 Lieutenants (2023010, 2023030), -45% DMG taken per living Lieutenant.
+        // SkillP03 (202401612): Twig auras (70% Outrage DR / 6% AA on hit / 5% turn-start heal).
+        // SkillP04 (202401613): Defeating a Twig grants killer +10% DMG stack (滋养之力).
+        // SkillEX01 (202401614): Steadfast Safeguard (-50% DR unbroken, +100% vuln & +150% break delay broken).
+        "2024016" => {
+            let s5 = find_skill("202401605")?; // params=[3.5], spHit=20
+            let s6 = find_skill("202401606")?; // params=[2.8], spHit=15
+            let s7 = find_skill("202401607")?; // params=[2, 1]
+            let s8 = find_skill("202401608")?; // params=[4, 0.2, 3], spHit=20
+            let s9 = find_skill("202401609")?; // params=[0.015]
+            let sp1 = find_skill("202401610")?; // params=[..., 60, 0.008, 480, 0.08, 0.5]
+            let sp2 = find_skill("202401611")?; // params=[0.45]
+            let sp3 = find_skill("202401612")?; // params=[0.7, 0.06, 0.05]
+            let sp4 = find_skill("202401613")?; // params=[0.1]
+            let ex1 = find_skill("202401614")?; // params=[0.5, 1, 1.5]
+            let steadfast_break_delay_bp = u16::try_from(param_bp(ex1, 2)?).map_err(|_| {
+                BattleError::InvalidInput("enemy 2024016 break delay overflow".into())
+            })?;
+            let minion_death_toughness_dmg = u16::try_from(param_u32(sp1, 8)?).map_err(|_| {
+                BattleError::InvalidInput("enemy 2024016 minion toughness dmg overflow".into())
+            })?;
+            let lieutenant_death_toughness_dmg =
+                u16::try_from(param_u32(sp1, 10)?).map_err(|_| {
+                    BattleError::InvalidInput(
+                        "enemy 2024016 lieutenant toughness dmg overflow".into(),
+                    )
+                })?;
+            let aura_advance_bp = u16::try_from(param_bp(sp3, 1)?).map_err(|_| {
+                BattleError::InvalidInput("enemy 2024016 aura advance overflow".into())
+            })?;
+            let ultra_charge_max = u8::try_from(param_u32(s8, 2)?).map_err(|_| {
+                BattleError::InvalidInput("enemy 2024016 ultra charge max overflow".into())
+            })?;
+            let skills = vec![
+                EnemySkillPlan {
+                    id: s5.id.clone(),
+                    action: EnemySkillAction::SingleAttack {
+                        element: Element::Thunder,
+                        multiplier_bp: param_bp(s5, 0)?,
+                        sp_hit_milli: sp_milli(s5)?,
+                        on_hit: None,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s6.id.clone(),
+                    action: EnemySkillAction::AllAttack {
+                        element: Element::Wind,
+                        multiplier_bp: param_bp(s6, 0)?,
+                        sp_hit_milli: sp_milli(s6)?,
+                        on_hit: None,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s7.id.clone(),
+                    action: EnemySkillAction::XuanluDefenseLock {
+                        def_bonus_bp: param_bp(s7, 0)?,
+                        turns: param_u32(s7, 1)?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s8.id.clone(),
+                    action: EnemySkillAction::XuanluFlamboyantGore {
+                        base_multiplier_bp: param_bp(s8, 0)?,
+                        per_minion_bonus_bp: param_bp(s8, 1)?,
+                        sp_hit_milli: sp_milli(s8)?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s9.id.clone(),
+                    action: EnemySkillAction::AsImmortalRejuvenate {
+                        heal_boss_max_hp_bp: param_bp(s9, 0)?,
+                    },
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::AsImmortalBoss),
+                actions_per_turn: 2,
+                summon_specs: vec![
+                    "2022010".into(),
+                    "2022060".into(),
+                    "2022070".into(),
+                    "2022080".into(),
+                    "2022090".into(),
+                    "2022100".into(),
+                    "2023010".into(),
+                    "2023030".into(),
+                ],
+                passive: EnemyPassiveKind::AsImmortalDeer {
+                    steadfast_dr_bp: param_bp(ex1, 0)?,
+                    steadfast_broken_vuln_bp: param_bp(ex1, 1)?,
+                    steadfast_break_delay_bp,
+                    stance_layers: 3,
+                    p2_lieutenant_dr_bp: param_bp(sp2, 0)?,
+                    minion_death_toughness_dmg,
+                    minion_death_hp_bp: param_bp(sp1, 9)?,
+                    lieutenant_death_toughness_dmg,
+                    lieutenant_death_hp_bp: param_bp(sp1, 11)?,
+                    nourish_dmg_bp: param_bp(sp4, 0)?,
+                    aura_outrage_dr_bp: param_bp(sp3, 0)?,
+                    aura_advance_bp,
+                    aura_heal_bp: param_bp(sp3, 2)?,
+                    ultra_charge_max,
+                },
+                skills,
+            }))
+        }
+        // 2034014 雷奔云谲的恶狼主 (Apocalyptic Shadow Hoolay): 2-phase Boss, 2 actions/turn.
+        // Verified against Monster_W2_LycanKing_00_AI_IF.json & MonsterSkillConfig.json:
+        // Skill01 (203401401): Single Thunder 320%, SP 10.
+        // Skill02 (203401402): Blast Thunder 240%/160%, SP 10.
+        // Skill03 (203401404): AoE Thunder 260%, SP 10.
+        // Skill04 (203401403): Delays allies 20% & enemy teammates 30%, 220% Thunder AoE to allies & 3000% to teammates.
+        // Skill05 (203401405): Single Thunder 600%, SP 15.
+        // Skill08 (203401409): Solo Duel (孤战) 200% Thunder single + departs other allies/enemies, grants SP/HP/ATK/Battle Fervor.
+        // SkillP01 (203401406): Toughness locked before Moon Rage; enemy attacks grant Bloodthirst (P1:4, P2:5 -> Moon Rage + Solo Duel).
+        // SkillP02 (203401407): Moon Rage unlocks Toughness, 4 Fury (decays 1/turn end -> exits Moon Rage & Solo Duel), 60% DR.
+        // SkillP03 (203401408): Wolf defeat -> 90 Toughness & 3% Max HP to Hoolay, +1 Blood Surge to allies, +1 Bloodthirst, re-summon wolf.
+        // SkillEX01 (203401410): Steadfast Safeguard (-50% DR unbroken, +100% vuln & +150% break delay broken).
+        "2034014" => {
+            let s1 = find_skill("203401401")?; // params=[3.2], spHit=10
+            let s2 = find_skill("203401402")?; // params=[2.4, 1.6], spHit=10
+            let s3 = find_skill("203401404")?; // params=[2.6], spHit=10
+            let s4 = find_skill("203401403")?; // params=[0.2, 0.3, 2.2, 30], spHit=10
+            let s5 = find_skill("203401405")?; // params=[6, 2], spHit=15
+            let s8 = find_skill("203401409")?; // params=[2, 0.15, 5, 5, 0.05, 0.05]
+            let sp1 = find_skill("203401406")?; // params=[4, 4, 5, 4]
+            let sp2 = find_skill("203401407")?; // params=[4, 4, 3, 0.06, 2, 0.6]
+            let sp3 = find_skill("203401408")?; // params=[0, 1.15, 1.33, 90, 0.03]
+            let ex1 = find_skill("203401410")?; // params=[0.5, 1, 1.5]
+            let steadfast_break_delay_bp = u16::try_from(param_bp(ex1, 2)?).map_err(|_| {
+                BattleError::InvalidInput("enemy 2034014 break delay overflow".into())
+            })?;
+            let p1_bloodthirst_threshold = u8::try_from(param_u32(sp1, 0)?).map_err(|_| {
+                BattleError::InvalidInput("enemy 2034014 p1 bloodthirst overflow".into())
+            })?;
+            let p2_bloodthirst_threshold = u8::try_from(param_u32(sp1, 2)?).map_err(|_| {
+                BattleError::InvalidInput("enemy 2034014 p2 bloodthirst overflow".into())
+            })?;
+            let max_fury = u8::try_from(param_u32(sp2, 0)?)
+                .map_err(|_| BattleError::InvalidInput("enemy 2034014 max fury overflow".into()))?;
+            let wolf_death_toughness_dmg = u16::try_from(param_u32(sp3, 3)?).map_err(|_| {
+                BattleError::InvalidInput("enemy 2034014 wolf toughness dmg overflow".into())
+            })?;
+            let duel_toughness_per_surge = u16::try_from(param_u32(s8, 2)?).map_err(|_| {
+                BattleError::InvalidInput("enemy 2034014 duel toughness overflow".into())
+            })?;
+            let skills = vec![
+                EnemySkillPlan {
+                    id: s1.id.clone(),
+                    action: EnemySkillAction::SingleAttack {
+                        element: Element::Thunder,
+                        multiplier_bp: param_bp(s1, 0)?,
+                        sp_hit_milli: sp_milli(s1)?,
+                        on_hit: None,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s2.id.clone(),
+                    action: EnemySkillAction::BlastAttack {
+                        element: Element::Thunder,
+                        main_multiplier_bp: param_bp(s2, 0)?,
+                        adjacent_multiplier_bp: param_bp(s2, 1)?,
+                        sp_hit_milli: sp_milli(s2)?,
+                        adjacent_sp_hit_milli: sp_milli(s2)?,
+                        on_hit: None,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s3.id.clone(),
+                    action: EnemySkillAction::AllAttack {
+                        element: Element::Thunder,
+                        multiplier_bp: param_bp(s3, 0)?,
+                        sp_hit_milli: sp_milli(s3)?,
+                        on_hit: None,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s4.id.clone(),
+                    action: EnemySkillAction::HoolayDevastation {
+                        ally_delay_bp: param_bp(s4, 0)?,
+                        enemy_delay_bp: param_bp(s4, 1)?,
+                        ally_multiplier_bp: param_bp(s4, 2)?,
+                        enemy_multiplier_bp: param_bp(s4, 3)?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s5.id.clone(),
+                    action: EnemySkillAction::SingleAttack {
+                        element: Element::Thunder,
+                        multiplier_bp: param_bp(s5, 0)?,
+                        sp_hit_milli: sp_milli(s5)?,
+                        on_hit: None,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s8.id.clone(),
+                    action: EnemySkillAction::AsHoolaySoloDuel {
+                        element: Element::Thunder,
+                        multiplier_bp: param_bp(s8, 0)?,
+                    },
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::AsHoolayBoss),
+                actions_per_turn: 2,
+                summon_specs: vec![
+                    "2032010".into(),
+                    "2032020".into(),
+                    "2032010".into(),
+                    "2032020".into(),
+                ],
+                passive: EnemyPassiveKind::AsHoolayAlpha {
+                    steadfast_dr_bp: param_bp(ex1, 0)?,
+                    steadfast_broken_vuln_bp: param_bp(ex1, 1)?,
+                    steadfast_break_delay_bp,
+                    p1_bloodthirst_threshold,
+                    p2_bloodthirst_threshold,
+                    max_fury,
+                    rage_dr_bp: param_bp(sp2, 5)?,
+                    wolf_death_toughness_dmg,
+                    wolf_death_hp_bp: param_bp(sp3, 4)?,
+                    duel_damage_bonus_bp: param_bp(s8, 1)?,
+                    duel_toughness_per_surge,
+                    duel_heal_bp_per_surge: param_bp(s8, 4)?,
+                    fervor_dmg_bp_per_surge: param_bp(s8, 4)?,
+                    fervor_be_bp_per_surge: param_bp(s8, 5)?,
                 },
                 skills,
             }))

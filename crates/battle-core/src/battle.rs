@@ -99,6 +99,7 @@ enum TurnSlot {
     EnemyApoliInstabilityCountdown,
     EnemyGuijiGuestCountdown,
     EnemyGuijiShowtimeCountdown,
+    EnemyAsKafkaRevealCountdown,
     Aha,
 }
 
@@ -295,6 +296,12 @@ struct UnitState {
     as_doomsday_quantum_enchant: bool,
     as_doomsday_imaginary_enchant: bool,
     as_cocolia_locked_by: Option<usize>,
+    as_kafka_suggestion: bool,
+    as_immortal_nourish_stacks: u8,
+    as_hoolay_blood_surge_stacks: u8,
+    as_hoolay_battle_fervor_stacks: u8,
+    as_hoolay_duel_hp_bonus: u32,
+    as_hoolay_duel_atk_bonus: u32,
     enemy_state: enemy::EnemyRuntimeState,
 }
 
@@ -371,6 +378,7 @@ pub struct Battle<'a> {
     enemy_apoli_instability_countdown: Option<SummonTurn>,
     enemy_guiji_guest_countdown: Option<SummonTurn>,
     enemy_guiji_showtime_countdown: Option<SummonTurn>,
+    enemy_as_kafka_reveal_countdown: Option<SummonTurn>,
     manta_passive_up_threshold_reduction: u8,
     manta_passive_up_transfer_bp: u32,
     manta_passive_up_virus_turns: u32,
@@ -575,6 +583,12 @@ impl<'a> Battle<'a> {
                     as_doomsday_quantum_enchant: false,
                     as_doomsday_imaginary_enchant: false,
                     as_cocolia_locked_by: None,
+                    as_kafka_suggestion: false,
+                    as_immortal_nourish_stacks: 0,
+                    as_hoolay_blood_surge_stacks: 0,
+                    as_hoolay_battle_fervor_stacks: 0,
+                    as_hoolay_duel_hp_bonus: 0,
+                    as_hoolay_duel_atk_bonus: 0,
                     enemy_state: match &unit.kit {
                         Kit::OfficialEnemy(kit) => kit.init_runtime_state(),
                         _ => enemy::EnemyRuntimeState::default(),
@@ -658,6 +672,7 @@ impl<'a> Battle<'a> {
             enemy_apoli_instability_countdown: None,
             enemy_guiji_guest_countdown: None,
             enemy_guiji_showtime_countdown: None,
+            enemy_as_kafka_reveal_countdown: None,
             manta_passive_up_threshold_reduction: 0,
             manta_passive_up_transfer_bp: 0,
             manta_passive_up_virus_turns: 0,
@@ -1114,6 +1129,10 @@ impl<'a> Battle<'a> {
                     }
                     TurnSlot::EnemyGuijiShowtimeCountdown => {
                         let countdown = self.enemy_guiji_showtime_countdown?;
+                        format!("countdown:{}", countdown.name)
+                    }
+                    TurnSlot::EnemyAsKafkaRevealCountdown => {
+                        let countdown = self.enemy_as_kafka_reveal_countdown?;
                         format!("countdown:{}", countdown.name)
                     }
                 };
@@ -1731,6 +1750,14 @@ impl<'a> Battle<'a> {
                 TurnSlot::EnemyGuijiShowtimeCountdown,
             )
         });
+        let enemy_as_kafka_reveal_countdown =
+            self.enemy_as_kafka_reveal_countdown.map(|countdown| {
+                (
+                    countdown.gauge_quanta.div_ceil(countdown.speed_micros),
+                    !countdown.advanced_to_front,
+                    TurnSlot::EnemyAsKafkaRevealCountdown,
+                )
+            });
         let aha = self
             .aha
             .as_ref()
@@ -1748,6 +1775,7 @@ impl<'a> Battle<'a> {
             .chain(enemy_apoli_instability_countdown)
             .chain(enemy_guiji_guest_countdown)
             .chain(enemy_guiji_showtime_countdown)
+            .chain(enemy_as_kafka_reveal_countdown)
             .chain(aha)
     }
 
@@ -1827,6 +1855,11 @@ impl<'a> Battle<'a> {
                     .saturating_sub(delta * countdown.speed_micros);
             }
             if let Some(countdown) = &mut self.enemy_guiji_showtime_countdown {
+                countdown.gauge_quanta = countdown
+                    .gauge_quanta
+                    .saturating_sub(delta * countdown.speed_micros);
+            }
+            if let Some(countdown) = &mut self.enemy_as_kafka_reveal_countdown {
                 countdown.gauge_quanta = countdown
                     .gauge_quanta
                     .saturating_sub(delta * countdown.speed_micros);
@@ -1921,6 +1954,11 @@ impl<'a> Battle<'a> {
                 }
                 TurnSlot::EnemyGuijiShowtimeCountdown => {
                     self.resolve_guiji_showtime_turn();
+                    self.resolve_wave_or_end();
+                    continue;
+                }
+                TurnSlot::EnemyAsKafkaRevealCountdown => {
+                    self.as_kafka_resolve_reveal_turn();
                     self.resolve_wave_or_end();
                     continue;
                 }
@@ -2195,6 +2233,7 @@ impl<'a> Battle<'a> {
             self.enemy_apoli_instability_countdown = None;
             self.enemy_guiji_guest_countdown = None;
             self.enemy_guiji_showtime_countdown = None;
+            self.enemy_as_kafka_reveal_countdown = None;
             self.manta_passive_up_threshold_reduction = 0;
             self.manta_passive_up_transfer_bp = 0;
             self.manta_passive_up_virus_turns = 0;
@@ -2350,6 +2389,36 @@ impl<'a> Battle<'a> {
                 )
             {
                 self.as_cocolia_init_wave(enemy);
+            }
+            if self.units[enemy].hp > 0
+                && matches!(
+                    &self.plan.units[enemy].kit,
+                    Kit::OfficialEnemy(kit)
+                        if matches!(
+                            kit.passive,
+                            enemy::EnemyPassiveKind::AsKafkaDominator { .. }
+                        )
+                )
+            {
+                self.as_kafka_init_wave(enemy);
+            }
+            if self.units[enemy].hp > 0
+                && matches!(
+                    &self.plan.units[enemy].kit,
+                    Kit::OfficialEnemy(kit)
+                        if matches!(kit.passive, enemy::EnemyPassiveKind::AsImmortalDeer { .. })
+                )
+            {
+                self.as_immortal_init_wave(enemy);
+            }
+            if self.units[enemy].hp > 0
+                && matches!(
+                    &self.plan.units[enemy].kit,
+                    Kit::OfficialEnemy(kit)
+                        if matches!(kit.passive, enemy::EnemyPassiveKind::AsHoolayAlpha { .. })
+                )
+            {
+                self.as_hoolay_init_wave(enemy);
             }
         }
         self.activate_initial_war_armor_halos();

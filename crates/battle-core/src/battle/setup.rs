@@ -252,6 +252,12 @@ impl PreparedBattle {
                         | "5012120"
                         | "8022031"
                         | "8022021"
+                        | "2022070"
+                        | "2022080"
+                        | "2022090"
+                        | "2022100"
+                        | "2023010"
+                        | "2023030"
                 );
                 if !is_typed_pool_summon {
                     if normal_slots_used >= remaining_slots {
