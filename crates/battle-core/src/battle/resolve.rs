@@ -2076,6 +2076,18 @@ impl Battle<'_> {
                 && (self.units[unit].evil_lotus_happiness_stacks > 0
                     || self.units[unit].evil_lotus_puppet_turns > 0)
         });
+        let as_cocolia_any_ally_frozen = self
+            .party_units()
+            .any(|unit| self.units[unit].hp > 0 && self.is_frozen(unit));
+        let as_cocolia_living_ice_edges = self
+            .enemies()
+            .filter(|&unit| {
+                self.units[unit].hp > 0
+                    && self.units[unit].enemy_state.summon_owner == Some(actor)
+                    && (self.is_official_enemy_id(unit, "1002015")
+                        || self.is_official_enemy_id(unit, "1002016"))
+            })
+            .count();
         let Some(skill_index) = kit.select_next_skill(
             &mut self.units[actor].enemy_state,
             EnemySelectContext {
@@ -2114,6 +2126,8 @@ impl Battle<'_> {
                 has_unsoulfreed_statue,
                 aventurine_has_gamble_losers,
                 evil_lotus_any_ally_happy_or_puppet,
+                as_cocolia_any_ally_frozen,
+                as_cocolia_living_ice_edges,
             },
             &mut self.rng,
         ) else {
@@ -11435,6 +11449,619 @@ impl Battle<'_> {
                 }
                 EnemyTurnFlow::Continue
             }
+            EnemySkillAction::AsDoomsdayCoreRecover => {
+                self.notify_active_ability(actor);
+                self.as_doomsday_revive_parts(actor);
+                EnemyTurnFlow::EndTurn
+            }
+            EnemySkillAction::AsDoomsdayRightHandAttack {
+                multiplier_bp,
+                sp_hit_milli,
+                enchant_count,
+            } => {
+                self.notify_active_ability(actor);
+                let allies: Vec<_> = self
+                    .allies()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .collect();
+                let targets: Vec<_> = allies
+                    .iter()
+                    .map(|&unit| (unit, multiplier_bp, sp_hit_milli))
+                    .collect();
+                if let Some(&(primary, _, _)) = targets.first() {
+                    self.resolve_official_enemy_multi_hit(
+                        actor,
+                        primary,
+                        &targets,
+                        Element::Imaginary,
+                        None,
+                    );
+                }
+                if enchant_count > 0 {
+                    for unit in allies.into_iter().take(usize::from(enchant_count)) {
+                        if self.units[unit].hp > 0 {
+                            self.as_doomsday_apply_enchant(actor, unit, false);
+                        }
+                    }
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::AsDoomsdayLeftHandAttack {
+                multiplier_bp,
+                sp_hit_milli,
+                inflict_enchant,
+            } => {
+                self.notify_active_ability(actor);
+                if let Some(target) = self.select_official_enemy_target(actor) {
+                    self.resolve_official_enemy_single_hit(
+                        actor,
+                        target,
+                        Element::Quantum,
+                        multiplier_bp,
+                        sp_hit_milli,
+                        None,
+                    );
+                    if inflict_enchant && self.units[target].hp > 0 {
+                        self.as_doomsday_apply_enchant(actor, target, true);
+                    }
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::AsDoomsdayEngineBuff {
+                target_right,
+                target_left,
+            } => {
+                self.notify_active_ability(actor);
+                let candidates: Vec<_> = self
+                    .enemies()
+                    .filter(|&unit| {
+                        self.units[unit].hp > 0
+                            && ((target_right && self.is_official_enemy_id(unit, "8012146"))
+                                || (target_left && self.is_official_enemy_id(unit, "8012147")))
+                    })
+                    .collect();
+                for unit in candidates {
+                    let lv = &mut self.units[unit].enemy_state.as_doomsday_enhance_level;
+                    *lv = (*lv).saturating_add(1).min(2);
+                    self.emit(
+                        EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                        Some(actor),
+                        Some(unit),
+                    );
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::AsDoomsdayEngineCurse => {
+                self.notify_active_ability(actor);
+                let allies: Vec<_> = self
+                    .allies()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .collect();
+                for unit in allies {
+                    if self.units[unit].hp > 0 {
+                        let quantum = self.rng.below(2) == 0;
+                        self.as_doomsday_apply_enchant(actor, unit, quantum);
+                    }
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::AsDoomsdayEngineSingle {
+                multiplier_bp,
+                sp_hit_milli,
+            } => {
+                self.notify_active_ability(actor);
+                if let Some(target) = self.select_official_enemy_target(actor) {
+                    let half = multiplier_bp / 2;
+                    let half_sp = sp_hit_milli / 2;
+                    self.resolve_official_enemy_single_hit(
+                        actor,
+                        target,
+                        Element::Quantum,
+                        half,
+                        half_sp,
+                        None,
+                    );
+                    if self.units[target].hp > 0 {
+                        self.resolve_official_enemy_single_hit(
+                            actor,
+                            target,
+                            Element::Imaginary,
+                            multiplier_bp - half,
+                            sp_hit_milli - half_sp,
+                            None,
+                        );
+                    }
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::AsDoomsdayEngineCharge => {
+                self.notify_active_ability(actor);
+                self.units[actor].enemy_state.as_doomsday_charged = true;
+                self.emit(
+                    EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                    Some(actor),
+                    Some(actor),
+                );
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::AsDoomsdayEngineAoe {
+                multiplier_bp,
+                sp_hit_milli,
+                inflict_curse,
+            } => {
+                self.notify_active_ability(actor);
+                let allies: Vec<_> = self
+                    .allies()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .collect();
+                let half = multiplier_bp / 2;
+                let half_sp = sp_hit_milli / 2;
+                let q_targets: Vec<_> = allies.iter().map(|&u| (u, half, half_sp)).collect();
+                if let Some(&(primary, _, _)) = q_targets.first() {
+                    self.resolve_official_enemy_multi_hit(
+                        actor,
+                        primary,
+                        &q_targets,
+                        Element::Quantum,
+                        None,
+                    );
+                }
+                let i_targets: Vec<_> = allies
+                    .iter()
+                    .filter(|&&u| self.units[u].hp > 0)
+                    .map(|&u| (u, multiplier_bp - half, sp_hit_milli - half_sp))
+                    .collect();
+                if let Some(&(primary, _, _)) = i_targets.first() {
+                    self.resolve_official_enemy_multi_hit(
+                        actor,
+                        primary,
+                        &i_targets,
+                        Element::Imaginary,
+                        None,
+                    );
+                }
+                if inflict_curse {
+                    for unit in allies {
+                        if self.units[unit].hp > 0 {
+                            let quantum = self.rng.below(2) == 0;
+                            self.as_doomsday_apply_enchant(actor, unit, quantum);
+                        }
+                    }
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::AsStarcrusherRadiantVenom {
+                multiplier_bp,
+                sp_hit_milli,
+                entangle_delay_bp,
+                entangle_dot_bp,
+            } => {
+                self.notify_active_ability(actor);
+                let target = self
+                    .random_party_target_matching(|battle, unit| {
+                        battle.units[unit].entanglement.is_none()
+                    })
+                    .or_else(|| self.select_official_enemy_target(actor));
+                if let Some(target) = target {
+                    self.resolve_official_enemy_single_hit(
+                        actor,
+                        target,
+                        Element::Quantum,
+                        multiplier_bp,
+                        sp_hit_milli,
+                        Some(EnemyOnHit::Entanglement {
+                            base_chance_bp: 10_000,
+                            delay_bp: entangle_delay_bp,
+                            damage_multiplier_bp: entangle_dot_bp,
+                        }),
+                    );
+                }
+                self.summon_specific_enemy(actor, "8022031", None);
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::AsStarcrusherCannibalism { growth_atk_bp } => {
+                self.notify_active_ability(actor);
+                if self.units[actor].enemy_state.as_starcrusher_eggs > 0 {
+                    self.units[actor].enemy_state.as_starcrusher_eggs -= 1;
+                }
+                let minions: Vec<_> = self
+                    .enemies()
+                    .filter(|&unit| {
+                        self.units[unit].hp > 0
+                            && (self.is_official_enemy_id(unit, "8022031")
+                                || self.is_official_enemy_id(unit, "8022021"))
+                    })
+                    .collect();
+                for minion in minions {
+                    let reached_max = {
+                        let st = &mut self.units[minion].enemy_state;
+                        let prev = st.as_starcrusher_growth_stacks;
+                        st.as_starcrusher_growth_stacks = prev.saturating_add(1).min(3);
+                        st.as_starcrusher_growth_atk_bp = growth_atk_bp;
+                        st.attack_bonus_bp = u32::from(st.as_starcrusher_growth_stacks)
+                            .saturating_mul(growth_atk_bp);
+                        prev < 3 && st.as_starcrusher_growth_stacks == 3
+                    };
+                    self.emit(
+                        EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                        Some(actor),
+                        Some(minion),
+                    );
+                    if reached_max && self.is_official_enemy_id(minion, "8022021") {
+                        self.shift_gauge(actor, minion, 0, true);
+                    }
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::AsStarcrusherNestCharge {
+                eggs_gain,
+                next_turn_delay_ratio_bp,
+            } => {
+                self.notify_active_ability(actor);
+                let max_eggs = match kit.passive {
+                    EnemyPassiveKind::AsStarcrusherBoss { max_eggs, .. } => max_eggs,
+                    _ => 7,
+                };
+                let state = &mut self.units[actor].enemy_state;
+                state.as_starcrusher_charged = true;
+                state.toughness_locked = true;
+                state.as_starcrusher_eggs = state
+                    .as_starcrusher_eggs
+                    .saturating_add(eggs_gain)
+                    .min(max_eggs);
+                state.next_turn_delay_ratio_bp = Some(next_turn_delay_ratio_bp);
+                self.emit(
+                    EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                    Some(actor),
+                    Some(actor),
+                );
+                EnemyTurnFlow::EndTurn
+            }
+            EnemySkillAction::AsStarcrusherCollapseAoe {
+                multiplier_bp,
+                sp_hit_milli,
+            } => {
+                self.notify_active_ability(actor);
+                self.units[actor].enemy_state.as_starcrusher_charged = false;
+                self.units[actor].enemy_state.toughness_locked = false;
+                let allies: Vec<_> = self
+                    .allies()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .collect();
+                let targets: Vec<_> = allies
+                    .iter()
+                    .map(|&unit| (unit, multiplier_bp, sp_hit_milli))
+                    .collect();
+                if let Some(&(primary, _, _)) = targets.first() {
+                    self.resolve_official_enemy_multi_hit(
+                        actor,
+                        primary,
+                        &targets,
+                        Element::Quantum,
+                        None,
+                    );
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::AsStarcrusherGnawAttack {
+                multiplier_bp,
+                sp_hit_milli,
+                entangle_delay_bp,
+                entangle_dot_bp,
+            } => {
+                self.notify_active_ability(actor);
+                let target = self
+                    .random_party_target_matching(|battle, unit| {
+                        battle.units[unit].entanglement.is_some()
+                    })
+                    .or_else(|| self.select_official_enemy_target(actor));
+                if let Some(target) = target {
+                    let already_entangled = self.units[target].entanglement.is_some();
+                    let growth_maxed =
+                        self.units[actor].enemy_state.as_starcrusher_growth_stacks >= 3;
+                    let on_hit = if !already_entangled && growth_maxed {
+                        Some(EnemyOnHit::Entanglement {
+                            base_chance_bp: 10_000,
+                            delay_bp: entangle_delay_bp,
+                            damage_multiplier_bp: entangle_dot_bp,
+                        })
+                    } else {
+                        None
+                    };
+                    self.resolve_official_enemy_single_hit(
+                        actor,
+                        target,
+                        Element::Quantum,
+                        multiplier_bp,
+                        sp_hit_milli,
+                        on_hit,
+                    );
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::AsStarcrusherLesserCharge => {
+                self.notify_active_ability(actor);
+                self.emit(
+                    EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                    Some(actor),
+                    Some(actor),
+                );
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::AsStarcrusherLesserDetonate {
+                main_multiplier_bp,
+                adjacent_multiplier_bp,
+                sp_hit_milli,
+                outrage_turns,
+            } => {
+                self.notify_active_ability(actor);
+                if let Some(primary) = self.select_official_enemy_target(actor) {
+                    let mut targets = vec![(primary, main_multiplier_bp, sp_hit_milli)];
+                    for adj in self.as_adjacent_allies(primary) {
+                        targets.push((adj, adjacent_multiplier_bp, sp_hit_milli));
+                    }
+                    self.resolve_official_enemy_multi_hit(
+                        actor,
+                        primary,
+                        &targets,
+                        Element::Wind,
+                        Some(EnemyOnHit::Outrage {
+                            base_chance_bp: 10_000,
+                            turns: outrage_turns,
+                        }),
+                    );
+                }
+                if self.units[actor].hp > 0 {
+                    self.units[actor].hp = 0;
+                    self.confirm_defeat(actor, actor);
+                }
+                EnemyTurnFlow::EndTurn
+            }
+            EnemySkillAction::AsCocoliaSingleWithExtra {
+                element,
+                multiplier_bp,
+                sp_hit_milli,
+                freeze_chance_bp,
+                freeze_turns,
+                freeze_dot_bp,
+                imprison_chance_bp,
+                imprison_delay_bp,
+                imprison_slow_bp,
+            } => {
+                self.notify_active_ability(actor);
+                let target = self
+                    .random_party_target_matching(|battle, unit| {
+                        battle.units[unit].as_cocolia_locked_by.is_none()
+                    })
+                    .or_else(|| self.select_official_enemy_target(actor));
+                let on_hit = if freeze_chance_bp > 0 {
+                    Some(EnemyOnHit::Freeze {
+                        base_chance_bp: freeze_chance_bp,
+                        damage_multiplier_bp: freeze_dot_bp,
+                        turns: freeze_turns,
+                    })
+                } else if imprison_chance_bp > 0 {
+                    Some(EnemyOnHit::Imprisonment {
+                        base_chance_bp: imprison_chance_bp,
+                        delay_bp: imprison_delay_bp,
+                        slow_bp: u32::from(imprison_slow_bp),
+                    })
+                } else {
+                    None
+                };
+                let bonus_bp = self.as_cocolia_freeze_dmg_bonus_bp(actor);
+                let prev_bonus = self.units[actor].enemy_state.enhanced_damage_bonus_bp;
+                self.units[actor].enemy_state.enhanced_damage_bonus_bp =
+                    prev_bonus.saturating_add(bonus_bp);
+                if let Some(target) = target {
+                    self.resolve_official_enemy_single_hit(
+                        actor,
+                        target,
+                        element,
+                        multiplier_bp,
+                        sp_hit_milli,
+                        on_hit,
+                    );
+                }
+                // 逃无可逃: extra-cast on every ally locked by an active unbroken Ice Edge.
+                let locked_allies: Vec<_> = self
+                    .allies()
+                    .filter(|&unit| {
+                        self.can_enemy_target(unit)
+                            && self.units[unit].as_cocolia_locked_by.is_some_and(|edge| {
+                                self.units[edge].hp > 0 && self.units[edge].toughness > 0
+                            })
+                    })
+                    .collect();
+                for locked in locked_allies {
+                    if self.units[locked].hp > 0 {
+                        self.resolve_official_enemy_single_hit(
+                            actor,
+                            locked,
+                            element,
+                            multiplier_bp,
+                            sp_hit_milli,
+                            on_hit,
+                        );
+                    }
+                }
+                self.units[actor].enemy_state.enhanced_damage_bonus_bp = prev_bonus;
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::AsCocoliaSummonIceEdges => {
+                self.notify_active_ability(actor);
+                self.as_cocolia_summon_ice_edges(actor);
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::AsCocoliaShatterBlast {
+                main_multiplier_bp,
+                adjacent_multiplier_bp,
+                sp_hit_milli,
+            } => {
+                self.notify_active_ability(actor);
+                let primary = self
+                    .random_party_target_matching(|battle, unit| battle.is_frozen(unit))
+                    .or_else(|| self.select_official_enemy_target(actor));
+                if let Some(primary) = primary {
+                    let bonus_bp = self.as_cocolia_freeze_dmg_bonus_bp(actor);
+                    let prev_bonus = self.units[actor].enemy_state.enhanced_damage_bonus_bp;
+                    self.units[actor].enemy_state.enhanced_damage_bonus_bp =
+                        prev_bonus.saturating_add(bonus_bp);
+                    let adjs = self.as_adjacent_allies(primary);
+                    let adj_was_frozen = adjs.iter().any(|&u| self.is_frozen(u));
+                    let mut targets = vec![(primary, main_multiplier_bp, sp_hit_milli)];
+                    for &adj in &adjs {
+                        targets.push((adj, adjacent_multiplier_bp, sp_hit_milli));
+                    }
+                    self.resolve_official_enemy_multi_hit(
+                        actor,
+                        primary,
+                        &targets,
+                        Element::Ice,
+                        None,
+                    );
+                    if self.units[primary].frozen.take().is_some() {
+                        self.emit(
+                            EventKind::StatusExpired(StatusKind::Frozen),
+                            Some(actor),
+                            Some(primary),
+                        );
+                    }
+                    if adj_was_frozen && self.units[primary].hp > 0 {
+                        let repeat_targets: Vec<_> =
+                            std::iter::once((primary, main_multiplier_bp, sp_hit_milli))
+                                .chain(
+                                    adjs.into_iter()
+                                        .filter(|&u| self.units[u].hp > 0)
+                                        .map(|u| (u, adjacent_multiplier_bp, sp_hit_milli)),
+                                )
+                                .collect();
+                        self.resolve_official_enemy_multi_hit(
+                            actor,
+                            primary,
+                            &repeat_targets,
+                            Element::Ice,
+                            None,
+                        );
+                    }
+                    self.units[actor].enemy_state.enhanced_damage_bonus_bp = prev_bonus;
+                }
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::AsCocoliaCharge { damage_bonus_bp } => {
+                self.notify_active_ability(actor);
+                let state = &mut self.units[actor].enemy_state;
+                state.as_cocolia_charged = true;
+                state.as_cocolia_charge_dmg_bp = damage_bonus_bp;
+                state.enhanced_damage_bonus_bp = state
+                    .enhanced_damage_bonus_bp
+                    .saturating_add(damage_bonus_bp);
+                self.emit(
+                    EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                    Some(actor),
+                    Some(actor),
+                );
+                EnemyTurnFlow::EndTurn
+            }
+            EnemySkillAction::AsCocoliaUltimateAoe {
+                element,
+                multiplier_bp,
+                sp_hit_milli,
+            } => {
+                self.notify_active_ability(actor);
+                let bonus_bp = self.as_cocolia_freeze_dmg_bonus_bp(actor);
+                let prev_bonus = self.units[actor].enemy_state.enhanced_damage_bonus_bp;
+                self.units[actor].enemy_state.enhanced_damage_bonus_bp =
+                    prev_bonus.saturating_add(bonus_bp);
+                let allies: Vec<_> = self
+                    .allies()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .collect();
+                let targets: Vec<_> = allies
+                    .iter()
+                    .map(|&unit| (unit, multiplier_bp, sp_hit_milli))
+                    .collect();
+                if let Some(&(primary, _, _)) = targets.first() {
+                    self.resolve_official_enemy_multi_hit(actor, primary, &targets, element, None);
+                }
+                let state = &mut self.units[actor].enemy_state;
+                let charge_bp = state.as_cocolia_charge_dmg_bp;
+                state.as_cocolia_charged = false;
+                state.as_cocolia_charge_dmg_bp = 0;
+                state.enhanced_damage_bonus_bp = prev_bonus.saturating_sub(charge_bp);
+                EnemyTurnFlow::EndTurn
+            }
+            EnemySkillAction::AsCocoliaGepardGuard { shield_ratio_bp } => {
+                self.notify_active_ability(actor);
+                let shield_amount = percentage_of(self.effective_max_hp(actor), shield_ratio_bp);
+                let mates: Vec<_> = self
+                    .enemies()
+                    .filter(|&unit| self.units[unit].hp > 0 && !self.units[unit].departed)
+                    .collect();
+                self.units[actor].enemy_state.as_cocolia_gepard_guard_active = true;
+                for mate in mates {
+                    if shield_amount > 0 {
+                        self.apply_official_shield(actor, mate, shield_amount, 2, None);
+                    }
+                    if mate != actor {
+                        self.units[mate].enemy_state.toughness_locked = true;
+                    }
+                }
+                self.emit(
+                    EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                    Some(actor),
+                    Some(actor),
+                );
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::AsCocoliaGepardCounter {
+                multiplier_bp,
+                sp_hit_milli,
+            } => {
+                self.notify_active_ability(actor);
+                let state = &mut self.units[actor].enemy_state;
+                state.counter_stance = true;
+                state.counter_attack = Some(EnemyCounterSpec {
+                    element: Element::Ice,
+                    multiplier_bp,
+                    sp_hit_milli,
+                });
+                self.emit(
+                    EventKind::StatusApplied(StatusKind::EnemyEnhanced),
+                    Some(actor),
+                    Some(actor),
+                );
+                EnemyTurnFlow::Continue
+            }
+            EnemySkillAction::AsCocoliaIceEdgeAoe {
+                multiplier_bp,
+                sp_hit_milli,
+            } => {
+                self.notify_active_ability(actor);
+                let bonus_bp = self.as_cocolia_freeze_dmg_bonus_bp(actor);
+                let prev_bonus = self.units[actor].enemy_state.enhanced_damage_bonus_bp;
+                self.units[actor].enemy_state.enhanced_damage_bonus_bp =
+                    prev_bonus.saturating_add(bonus_bp);
+                let allies: Vec<_> = self
+                    .allies()
+                    .filter(|&unit| self.can_enemy_target(unit))
+                    .collect();
+                let targets: Vec<_> = allies
+                    .iter()
+                    .map(|&unit| (unit, multiplier_bp, sp_hit_milli))
+                    .collect();
+                if let Some(&(primary, _, _)) = targets.first() {
+                    self.resolve_official_enemy_multi_hit(
+                        actor,
+                        primary,
+                        &targets,
+                        Element::Ice,
+                        None,
+                    );
+                }
+                self.units[actor].enemy_state.enhanced_damage_bonus_bp = prev_bonus;
+                EnemyTurnFlow::Continue
+            }
         };
         if nikador_should_clear_glory {
             let war_armor_dr = match kit.passive {
@@ -12439,6 +13066,20 @@ impl Battle<'_> {
                 Some(actor),
                 Some(actor),
             );
+        }
+        if let EnemyPassiveKind::AsStarcrusherBoss {
+            turn_end_eggs,
+            max_eggs,
+            ..
+        } = kit.passive
+            && self.units[actor].hp > 0
+            && self.units[actor].toughness > 0
+        {
+            let state = &mut self.units[actor].enemy_state;
+            state.as_starcrusher_eggs = state
+                .as_starcrusher_eggs
+                .saturating_add(turn_end_eggs)
+                .min(max_eggs);
         }
         if let EnemyPassiveKind::JuvenileStingSplit {
             split_delay_ratio_bp,
@@ -15012,6 +15653,63 @@ impl Battle<'_> {
                     }
                 }
             }
+            Some(EliteAiKind::AsDoomsdayRightHand | EliteAiKind::AsDoomsdayLeftHand) => {
+                if let Kit::OfficialEnemy(kit) = &self.plan.units[actor].kit
+                    && let EnemyPassiveKind::AsDoomsdayPart {
+                        has_safeguard: true,
+                        unbroken_dr_bp,
+                        broken_vuln_bp,
+                        ..
+                    } = kit.passive
+                {
+                    let state = &mut self.units[actor].enemy_state;
+                    state.damage_reduction_bp = unbroken_dr_bp;
+                    if state.as_doomsday_broken_vuln_active {
+                        state.as_doomsday_broken_vuln_active = false;
+                        state.incoming_vulnerability_bp = state
+                            .incoming_vulnerability_bp
+                            .saturating_sub(broken_vuln_bp);
+                    }
+                }
+            }
+            Some(EliteAiKind::AsStarcrusherBoss) => {
+                if let Kit::OfficialEnemy(kit) = &self.plan.units[actor].kit
+                    && let EnemyPassiveKind::AsStarcrusherBoss {
+                        stance_layers,
+                        unbroken_dr_bp,
+                        broken_vuln_bp,
+                        ..
+                    } = kit.passive
+                {
+                    let state = &mut self.units[actor].enemy_state;
+                    state.toughness_layers_remaining = stance_layers;
+                    state.damage_reduction_bp = unbroken_dr_bp;
+                    if state.as_starcrusher_broken_vuln_active {
+                        state.as_starcrusher_broken_vuln_active = false;
+                        state.incoming_vulnerability_bp = state
+                            .incoming_vulnerability_bp
+                            .saturating_sub(broken_vuln_bp);
+                    }
+                }
+            }
+            Some(EliteAiKind::AsCocoliaBoss) => {
+                if let Kit::OfficialEnemy(kit) = &self.plan.units[actor].kit
+                    && let EnemyPassiveKind::AsCocoliaBoss {
+                        unbroken_dr_bp,
+                        broken_vuln_bp,
+                        ..
+                    } = kit.passive
+                {
+                    let state = &mut self.units[actor].enemy_state;
+                    state.damage_reduction_bp = unbroken_dr_bp;
+                    if state.as_cocolia_broken_vuln_active {
+                        state.as_cocolia_broken_vuln_active = false;
+                        state.incoming_vulnerability_bp = state
+                            .incoming_vulnerability_bp
+                            .saturating_sub(broken_vuln_bp);
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -16032,6 +16730,128 @@ impl Battle<'_> {
                     }
                 }
             }
+        }
+        if let EnemyPassiveKind::AsDoomsdayPart {
+            has_safeguard: true,
+            broken_vuln_bp,
+            broken_delay_bp,
+            ..
+        } = passive
+        {
+            {
+                let state = &mut self.units[target].enemy_state;
+                state.damage_reduction_bp = 0;
+                if !state.as_doomsday_broken_vuln_active {
+                    state.as_doomsday_broken_vuln_active = true;
+                    state.incoming_vulnerability_bp = state
+                        .incoming_vulnerability_bp
+                        .saturating_add(broken_vuln_bp);
+                }
+            }
+            if self.units[target].hp > 0 && broken_delay_bp > 0 {
+                let delayed = self.units[target]
+                    .gauge_quanta
+                    .saturating_add(gauge_for(broken_delay_bp.min(u32::from(u16::MAX)) as u16));
+                self.shift_gauge(actor, target, delayed, false);
+            }
+        }
+        if let EnemyPassiveKind::AsStarcrusherBoss {
+            broken_vuln_bp,
+            broken_delay_bp,
+            break_vuln_stacks,
+            break_vuln_per_stack_bp,
+            break_vuln_max_stacks,
+            break_vuln_turns,
+            ..
+        } = passive
+            && self.units[target].enemy_state.toughness_layers_remaining <= 1
+        {
+            {
+                let state = &mut self.units[target].enemy_state;
+                state.damage_reduction_bp = 0;
+                state.as_starcrusher_charged = false;
+                state.toughness_locked = false;
+                if !state.as_starcrusher_broken_vuln_active {
+                    state.as_starcrusher_broken_vuln_active = true;
+                    state.incoming_vulnerability_bp = state
+                        .incoming_vulnerability_bp
+                        .saturating_add(broken_vuln_bp);
+                }
+            }
+            if self.units[target].hp > 0 && broken_delay_bp > 0 {
+                let delayed = self.units[target]
+                    .gauge_quanta
+                    .saturating_add(gauge_for(broken_delay_bp.min(u32::from(u16::MAX)) as u16));
+                self.shift_gauge(actor, target, delayed, false);
+            }
+            self.as_grant_break_party_reward(target);
+            // 虫海吞噬: on Break, deals Quantum DMG, applies Vuln, and breaks all other enemies.
+            let mates: Vec<_> = self
+                .enemies()
+                .filter(|&unit| unit != target && self.is_targetable(unit))
+                .collect();
+            for mate in mates {
+                if self.units[mate].hp == 0 {
+                    continue;
+                }
+                self.apply_swarm_vulnerability(
+                    target,
+                    mate,
+                    break_vuln_stacks,
+                    break_vuln_per_stack_bp,
+                    break_vuln_max_stacks,
+                    break_vuln_turns,
+                );
+                let cur_t = self.units[mate].toughness;
+                if cur_t > 0 && !self.units[mate].enemy_state.toughness_locked {
+                    self.set_toughness(actor, mate, 0);
+                    self.resolve_weakness_break(
+                        actor,
+                        mate,
+                        Element::Quantum,
+                        None,
+                        self.plan.units[actor].stats,
+                    );
+                }
+            }
+        }
+        if let EnemyPassiveKind::AsCocoliaBoss {
+            broken_vuln_bp,
+            broken_delay_bp,
+            ..
+        } = passive
+        {
+            {
+                let state = &mut self.units[target].enemy_state;
+                state.damage_reduction_bp = 0;
+                state.as_cocolia_charged = false;
+                if !state.as_cocolia_broken_vuln_active {
+                    state.as_cocolia_broken_vuln_active = true;
+                    state.incoming_vulnerability_bp = state
+                        .incoming_vulnerability_bp
+                        .saturating_add(broken_vuln_bp);
+                }
+            }
+            if self.units[target].hp > 0 && broken_delay_bp > 0 {
+                let delayed = self.units[target]
+                    .gauge_quanta
+                    .saturating_add(gauge_for(broken_delay_bp.min(u32::from(u16::MAX)) as u16));
+                self.shift_gauge(actor, target, delayed, false);
+            }
+            self.as_grant_break_party_reward(target);
+        }
+        if matches!(passive, EnemyPassiveKind::AsCocoliaGepard { .. })
+            && self.units[target]
+                .enemy_state
+                .as_cocolia_gepard_guard_active
+        {
+            self.units[target]
+                .enemy_state
+                .as_cocolia_gepard_guard_active = false;
+            self.as_cocolia_unlock_boss_toughness(target);
+        }
+        if matches!(passive, EnemyPassiveKind::AsCocoliaIceEdge { .. }) {
+            self.as_cocolia_clear_edge_lock(target);
         }
         if let EnemyPassiveKind::SundayChoir {
             p3_break_delay_bp,
@@ -17117,6 +17937,124 @@ impl Battle<'_> {
                         );
                     }
                 }
+            }
+            EnemyPassiveKind::AsDoomsdayPart { .. } => {
+                if let Some(owner) = self.units[dead_enemy].enemy_state.summon_owner
+                    && self.units[owner].hp > 0
+                {
+                    let any_part_alive = self.enemies().any(|unit| {
+                        unit != dead_enemy
+                            && self.units[unit].hp > 0
+                            && self.units[unit].enemy_state.summon_owner == Some(owner)
+                            && matches!(
+                                &self.plan.units[unit].kit,
+                                Kit::OfficialEnemy(k)
+                                    if matches!(k.passive, EnemyPassiveKind::AsDoomsdayPart { .. })
+                            )
+                    });
+                    if !any_part_alive {
+                        self.as_doomsday_expose_core(killer, owner);
+                    }
+                }
+            }
+            EnemyPassiveKind::AsStarcrusherBoss {
+                deathrattle_max_hp_ratio_bp,
+                deathrattle_toughness,
+                deathrattle_vuln_stacks,
+                deathrattle_vuln_per_stack_bp,
+                deathrattle_vuln_max_stacks,
+                deathrattle_vuln_turns,
+                ..
+            } => {
+                self.units[dead_enemy].enemy_state.deathrattle_triggered = true;
+                let teammates: Vec<_> = self
+                    .enemies()
+                    .filter(|&unit| unit != dead_enemy && self.is_targetable(unit))
+                    .collect();
+                for mate in teammates {
+                    if self.units[mate].hp == 0 {
+                        continue;
+                    }
+                    self.strike(
+                        dead_enemy,
+                        mate,
+                        DamageKind::Direct,
+                        Hit {
+                            element: Element::Quantum,
+                            multiplier_bp: deathrattle_max_hp_ratio_bp,
+                            toughness: deathrattle_toughness,
+                            origin: None,
+                            scale: DamageScale::MaxHp,
+                        },
+                    );
+                    if self.units[mate].hp > 0 {
+                        self.apply_swarm_vulnerability(
+                            dead_enemy,
+                            mate,
+                            deathrattle_vuln_stacks,
+                            deathrattle_vuln_per_stack_bp,
+                            deathrattle_vuln_max_stacks,
+                            deathrattle_vuln_turns,
+                        );
+                    }
+                }
+            }
+            EnemyPassiveKind::AsStarcrusherGnawSting {
+                death_hp_ratio_bp,
+                death_vuln_per_stack_bp,
+                death_vuln_turns,
+                death_vuln_max_stacks,
+                death_party_heal_bp,
+            } => {
+                self.units[dead_enemy].enemy_state.deathrattle_triggered = true;
+                self.as_starcrusher_minion_deathrattle(
+                    dead_enemy,
+                    Element::Quantum,
+                    death_hp_ratio_bp,
+                    death_vuln_per_stack_bp,
+                    death_vuln_turns,
+                    death_vuln_max_stacks,
+                );
+                let allies: Vec<_> = self
+                    .allies()
+                    .filter(|&unit| self.units[unit].hp > 0)
+                    .collect();
+                for ally in allies {
+                    let heal = percentage_of(self.effective_max_hp(ally), death_party_heal_bp);
+                    if heal > 0 {
+                        self.heal_unit(dead_enemy, ally, heal);
+                    }
+                }
+            }
+            EnemyPassiveKind::AsStarcrusherLesserSting {
+                death_hp_ratio_bp,
+                death_vuln_per_stack_bp,
+                death_vuln_turns,
+                death_vuln_max_stacks,
+                death_party_sp,
+            } => {
+                self.units[dead_enemy].enemy_state.deathrattle_triggered = true;
+                self.as_starcrusher_minion_deathrattle(
+                    dead_enemy,
+                    Element::Wind,
+                    death_hp_ratio_bp,
+                    death_vuln_per_stack_bp,
+                    death_vuln_turns,
+                    death_vuln_max_stacks,
+                );
+                if death_party_sp > 0 {
+                    let cap = self.skill_point_cap();
+                    self.skill_points = self.skill_points.saturating_add(death_party_sp).min(cap);
+                }
+            }
+            EnemyPassiveKind::AsCocoliaGepard { .. } => {
+                self.units[dead_enemy]
+                    .enemy_state
+                    .as_cocolia_gepard_guard_active = false;
+                self.as_cocolia_unlock_boss_toughness(dead_enemy);
+            }
+            EnemyPassiveKind::AsCocoliaIceEdge { is_first, .. } => {
+                self.as_cocolia_on_ice_edge_defeated(killer, dead_enemy, is_first);
             }
             EnemyPassiveKind::ArgentiHonoredStatue {
                 deathrattle_dmg_bp,
@@ -19387,7 +20325,8 @@ impl Battle<'_> {
                 matches!(kind, DebuffKind::SwarmVulnerability { .. })
             }))
             .saturating_add(sum(DebuffKind::SeamStitch))
-            .saturating_add(sum(DebuffKind::WoesWhisper));
+            .saturating_add(sum(DebuffKind::WoesWhisper))
+            .saturating_add(self.as_tenacity_vulnerability_bp(target));
         for status in state
             .debuffs
             .iter()
@@ -20114,6 +21053,36 @@ impl Battle<'_> {
                         self.shift_gauge(target, target, 0, true);
                     }
                 }
+                EnemyPassiveKind::AsStarcrusherBoss { .. } => {
+                    let attacker_is_party = self.is_party_unit(actor);
+                    let target_unbroken = self.units[target].toughness > 0;
+                    let summon_id = {
+                        let state = &mut self.units[target].enemy_state;
+                        if attacker_is_party
+                            && target_unbroken
+                            && !matches!(kind, DamageKind::DamageOverTime | DamageKind::Additional)
+                            && state.last_hit_attack_index != self.attack_index
+                        {
+                            state.last_hit_attack_index = self.attack_index;
+                            if state.boss_phase >= 2 {
+                                let next_idx = state.aux_counter;
+                                state.aux_counter = state.aux_counter.wrapping_add(1);
+                                Some(if next_idx.is_multiple_of(2) {
+                                    "8022031"
+                                } else {
+                                    "8022021"
+                                })
+                            } else {
+                                Some("8022031")
+                            }
+                        } else {
+                            None
+                        }
+                    };
+                    if let Some(enemy_id) = summon_id {
+                        self.summon_specific_enemy(target, enemy_id, None);
+                    }
+                }
                 EnemyPassiveKind::StarcrusherCarapace { .. } => {
                     let attacker_is_party = self.is_party_unit(actor);
                     let target_unbroken = self.units[target].toughness > 0;
@@ -20241,7 +21210,26 @@ impl Battle<'_> {
                 .memosprite_owner(actor)
                 .and_then(|owner| self.mechanics(owner))
                 .is_some_and(|rules| rules.memosprite_ignores_weakness());
-        let mut personal_toughness_bp = 0;
+        let mut personal_toughness_bp: u32 = 0;
+        if toughness > 0
+            && self.is_party_unit(actor)
+            && let Kit::OfficialEnemy(tkit) = &self.plan.units[target].kit
+            && let EnemyPassiveKind::AsDoomsdayPart {
+                is_quantum_mark,
+                is_imaginary_mark,
+                ..
+            } = tkit.passive
+        {
+            if is_quantum_mark && self.units[actor].as_doomsday_quantum_enchant {
+                hit_weakness = true;
+                personal_toughness_bp = personal_toughness_bp.saturating_add(5_000);
+                self.units[actor].as_doomsday_quantum_enchant = false;
+            } else if is_imaginary_mark && self.units[actor].as_doomsday_imaginary_enchant {
+                hit_weakness = true;
+                personal_toughness_bp = personal_toughness_bp.saturating_add(5_000);
+                self.units[actor].as_doomsday_imaginary_enchant = false;
+            }
+        }
         if let Some(mechanics) = &mechanics {
             if toughness > 0 {
                 hit_weakness |= mechanics.ignores_weakness(origin, kind)
@@ -21458,6 +22446,10 @@ impl Battle<'_> {
         if beacon_dr > 0 {
             remaining_bp = remaining_bp * 10_000_u32.saturating_sub(beacon_dr) / 10_000;
         }
+        let tenacity_dr = self.as_tenacity_reduction_bp(target);
+        if tenacity_dr > 0 {
+            remaining_bp = remaining_bp * 10_000_u32.saturating_sub(tenacity_dr) / 10_000;
+        }
         if matches!(kind, DamageKind::Direct | DamageKind::FollowUp) {
             let enemy_direct_red = self.units[target].enemy_state.incoming_direct_reduction_bp;
             if enemy_direct_red > 0 {
@@ -21677,6 +22669,7 @@ impl Battle<'_> {
                         kit.passive,
                         EnemyPassiveKind::AquilaPart { .. }
                             | EnemyPassiveKind::AquilaSunThunderCrow { .. }
+                            | EnemyPassiveKind::AsDoomsdayPart { .. }
                     )
             )
             && let Some(owner) = self.units[target].enemy_state.summon_owner
@@ -22181,6 +23174,40 @@ impl Battle<'_> {
                 if living_enemies < 5 {
                     self.summon_hoolay_wolves(target, wolf_delay_bp);
                 }
+            }
+            EnemyPassiveKind::AsDoomsdayCore { .. } => {
+                self.as_doomsday_revive_parts(target);
+            }
+            EnemyPassiveKind::AsStarcrusherBoss {
+                phase2_max_hp_ratio_bp,
+                stance_layers,
+                unbroken_dr_bp,
+                broken_vuln_bp,
+                ..
+            } if new_phase >= 2 => {
+                let state = &mut self.units[target].enemy_state;
+                if state.as_starcrusher_broken_vuln_active {
+                    state.as_starcrusher_broken_vuln_active = false;
+                    state.incoming_vulnerability_bp = state
+                        .incoming_vulnerability_bp
+                        .saturating_sub(broken_vuln_bp);
+                }
+                state.damage_reduction_bp = unbroken_dr_bp;
+                state.toughness_layers_remaining = stance_layers;
+                state.as_starcrusher_charged = false;
+                state.toughness_locked = false;
+                state.ai_flag = 1;
+                state.aux_counter = 0;
+                state.max_hp_scale_bp = phase2_max_hp_ratio_bp;
+                let scaled_full_hp = self.effective_max_hp(target).max(1);
+                self.units[target].hp = scaled_full_hp;
+            }
+            EnemyPassiveKind::AsCocoliaBoss {
+                unbroken_dr_bp,
+                broken_vuln_bp,
+                ..
+            } if new_phase >= 2 => {
+                self.as_cocolia_on_phase2_transition(target, unbroken_dr_bp, broken_vuln_bp);
             }
             EnemyPassiveKind::StarcrusherCarapace {
                 phase2_max_hp_ratio_bp,
@@ -26941,6 +27968,507 @@ impl Battle<'_> {
                 }
             }
         }
+    }
+
+    // -------------------------------------------------------------------------
+    // Batch 32: Apocalyptic Shadow Bosses (8015012, 8025011, 1004014)
+    // -------------------------------------------------------------------------
+
+    fn as_grant_break_party_reward(&mut self, source: usize) {
+        let cap = self.skill_point_cap();
+        self.skill_points = cap;
+        let allies: Vec<_> = self
+            .allies()
+            .filter(|&unit| self.units[unit].hp > 0)
+            .collect();
+        for ally in allies {
+            let max_energy = self.energy_capacity_milli(ally);
+            if max_energy > 0 && self.units[ally].energy_milli < max_energy {
+                let delta = max_energy - self.units[ally].energy_milli;
+                self.restore_energy_flat(source, ally, delta);
+            }
+        }
+    }
+
+    fn as_adjacent_allies(&self, primary: usize) -> Vec<usize> {
+        let mut out = Vec::new();
+        if let Some(left) = primary.checked_sub(1)
+            && self.can_enemy_target(left)
+        {
+            out.push(left);
+        }
+        if primary + 1 < self.plan.ally_count && self.can_enemy_target(primary + 1) {
+            out.push(primary + 1);
+        }
+        out
+    }
+
+    fn as_tenacity_params(&self, target: usize) -> Option<(u32, u32)> {
+        let Kit::OfficialEnemy(kit) = &self.plan.units[target].kit else {
+            return None;
+        };
+        match kit.passive {
+            EnemyPassiveKind::AsDoomsdayCore {
+                tenacity_base_dr_bp,
+                tenacity_per_weak_bp,
+                ..
+            }
+            | EnemyPassiveKind::AsDoomsdayPart {
+                tenacity_base_dr_bp,
+                tenacity_per_weak_bp,
+                ..
+            }
+            | EnemyPassiveKind::AsCocoliaBoss {
+                tenacity_base_dr_bp,
+                tenacity_per_weak_bp,
+                ..
+            }
+            | EnemyPassiveKind::AsCocoliaGepard {
+                tenacity_base_dr_bp,
+                tenacity_per_weak_bp,
+            }
+            | EnemyPassiveKind::AsCocoliaIceEdge {
+                tenacity_base_dr_bp,
+                tenacity_per_weak_bp,
+                ..
+            } => Some((tenacity_base_dr_bp, tenacity_per_weak_bp)),
+            _ => None,
+        }
+    }
+
+    fn as_tenacity_reduction_bp(&self, target: usize) -> u32 {
+        let Some((base_dr, per_weak)) = self.as_tenacity_params(target) else {
+            return 0;
+        };
+        let bonus = self
+            .count_active_weaknesses(target)
+            .saturating_mul(per_weak);
+        base_dr.saturating_sub(bonus)
+    }
+
+    fn as_tenacity_vulnerability_bp(&self, target: usize) -> u32 {
+        let Some((base_dr, per_weak)) = self.as_tenacity_params(target) else {
+            return 0;
+        };
+        let bonus = self
+            .count_active_weaknesses(target)
+            .saturating_mul(per_weak);
+        bonus.saturating_sub(base_dr)
+    }
+
+    pub(super) fn as_doomsday_init_wave(&mut self, boss: usize) {
+        self.units[boss].departed = true;
+        self.summon_specific_enemy(boss, "8012146", None);
+        self.summon_specific_enemy(boss, "8013145", None);
+        self.summon_specific_enemy(boss, "8012147", None);
+    }
+
+    fn as_doomsday_revive_parts(&mut self, boss: usize) {
+        let boss_phase = self.units[boss].enemy_state.boss_phase;
+        let (unbroken_dr_bp, broken_vuln_bp) = match &self.plan.units[boss].kit {
+            Kit::OfficialEnemy(kit) => match kit.passive {
+                EnemyPassiveKind::AsDoomsdayCore {
+                    unbroken_dr_bp,
+                    broken_vuln_bp,
+                    ..
+                } => (unbroken_dr_bp, broken_vuln_bp),
+                _ => (0, 0),
+            },
+            _ => (0, 0),
+        };
+        self.units[boss].departed = true;
+        {
+            let state = &mut self.units[boss].enemy_state;
+            state.damage_reduction_bp = unbroken_dr_bp;
+            if state.as_doomsday_broken_vuln_active {
+                state.as_doomsday_broken_vuln_active = false;
+                state.incoming_vulnerability_bp = state
+                    .incoming_vulnerability_bp
+                    .saturating_sub(broken_vuln_bp);
+            }
+        }
+        for part_id in ["8012146", "8013145", "8012147"] {
+            let existing = self.enemies().find(|&unit| {
+                self.is_official_enemy_id(unit, part_id)
+                    && self.units[unit].enemy_state.summon_owner == Some(boss)
+            });
+            if let Some(slot) = existing {
+                let max_hp = self.effective_max_hp(slot).max(1);
+                let max_t = self.plan.units[slot].kit.max_toughness();
+                self.units[slot].hp = max_hp;
+                self.units[slot].toughness = max_t;
+                self.units[slot].departed = false;
+                self.units[slot].enemy_state.dormant_summon = false;
+                self.units[slot].enemy_state.boss_phase = boss_phase;
+                self.units[slot].enemy_state.ai_flag = 1;
+                self.units[slot].enemy_state.as_doomsday_enhance_level = 0;
+                self.units[slot].enemy_state.as_doomsday_charged = false;
+                if let Kit::OfficialEnemy(pkit) = &self.plan.units[slot].kit
+                    && let EnemyPassiveKind::AsDoomsdayPart {
+                        has_safeguard: true,
+                        unbroken_dr_bp: part_dr,
+                        broken_vuln_bp: part_vuln,
+                        ..
+                    } = pkit.passive
+                {
+                    let st = &mut self.units[slot].enemy_state;
+                    st.damage_reduction_bp = part_dr;
+                    if st.as_doomsday_broken_vuln_active {
+                        st.as_doomsday_broken_vuln_active = false;
+                        st.incoming_vulnerability_bp =
+                            st.incoming_vulnerability_bp.saturating_sub(part_vuln);
+                    }
+                }
+            } else {
+                self.summon_specific_enemy(boss, part_id, None);
+            }
+        }
+    }
+
+    fn as_doomsday_expose_core(&mut self, killer: usize, boss: usize) {
+        let (broken_vuln_bp, broken_delay_bp) = match &self.plan.units[boss].kit {
+            Kit::OfficialEnemy(kit) => match kit.passive {
+                EnemyPassiveKind::AsDoomsdayCore {
+                    broken_vuln_bp,
+                    broken_delay_bp,
+                    ..
+                } => (broken_vuln_bp, broken_delay_bp),
+                _ => (0, 0),
+            },
+            _ => (0, 0),
+        };
+        self.units[boss].departed = false;
+        self.units[boss].toughness = 0;
+        {
+            let state = &mut self.units[boss].enemy_state;
+            state.damage_reduction_bp = 0;
+            if !state.as_doomsday_broken_vuln_active {
+                state.as_doomsday_broken_vuln_active = true;
+                state.incoming_vulnerability_bp = state
+                    .incoming_vulnerability_bp
+                    .saturating_add(broken_vuln_bp);
+            }
+        }
+        if broken_delay_bp > 0 {
+            let delayed = self.units[boss]
+                .gauge_quanta
+                .saturating_add(gauge_for(broken_delay_bp.min(u32::from(u16::MAX)) as u16));
+            self.shift_gauge(killer, boss, delayed, false);
+        }
+        self.as_grant_break_party_reward(boss);
+    }
+
+    fn as_doomsday_apply_enchant(&mut self, actor: usize, target: usize, quantum: bool) {
+        if quantum {
+            self.units[target].as_doomsday_quantum_enchant = true;
+        } else {
+            self.units[target].as_doomsday_imaginary_enchant = true;
+        }
+        // 湮灭碰撞: having both Quantum & Imaginary Enchant simultaneously triggers collision!
+        if self.units[target].as_doomsday_quantum_enchant
+            && self.units[target].as_doomsday_imaginary_enchant
+        {
+            self.units[target].as_doomsday_quantum_enchant = false;
+            self.units[target].as_doomsday_imaginary_enchant = false;
+            let (mult_bp, delay_bp, dot_bp) = match &self.plan.units[actor].kit {
+                Kit::OfficialEnemy(kit) => match kit.passive {
+                    EnemyPassiveKind::AsDoomsdayPart {
+                        collision_mult_bp,
+                        collision_delay_bp,
+                        collision_dot_bp,
+                        ..
+                    }
+                    | EnemyPassiveKind::AsDoomsdayCore {
+                        collision_mult_bp,
+                        collision_delay_bp,
+                        collision_dot_bp,
+                        ..
+                    } => (collision_mult_bp, collision_delay_bp, collision_dot_bp),
+                    _ => (12_000, 5_000, 6_000),
+                },
+                _ => (12_000, 5_000, 6_000),
+            };
+            self.resolve_official_enemy_single_hit(
+                actor,
+                target,
+                Element::Quantum,
+                mult_bp / 2,
+                0,
+                Some(EnemyOnHit::Entanglement {
+                    base_chance_bp: 10_000,
+                    delay_bp,
+                    damage_multiplier_bp: dot_bp,
+                }),
+            );
+            if self.units[target].hp > 0 {
+                self.resolve_official_enemy_single_hit(
+                    actor,
+                    target,
+                    Element::Imaginary,
+                    mult_bp - mult_bp / 2,
+                    0,
+                    None,
+                );
+            }
+        }
+    }
+
+    pub(super) fn as_starcrusher_init_wave(&mut self, boss: usize) {
+        let (init_eggs, max_eggs) = match &self.plan.units[boss].kit {
+            Kit::OfficialEnemy(kit) => match kit.passive {
+                EnemyPassiveKind::AsStarcrusherBoss {
+                    turn_end_eggs,
+                    max_eggs,
+                    ..
+                } => (turn_end_eggs, max_eggs),
+                _ => (3, 7),
+            },
+            _ => (3, 7),
+        };
+        self.units[boss].enemy_state.as_starcrusher_eggs = init_eggs.min(max_eggs);
+    }
+
+    fn as_starcrusher_minion_deathrattle(
+        &mut self,
+        dead_enemy: usize,
+        element: Element,
+        death_hp_ratio_bp: u32,
+        death_vuln_per_stack_bp: u32,
+        death_vuln_turns: u32,
+        death_vuln_max_stacks: u8,
+    ) {
+        let teammates: Vec<_> = self
+            .enemies()
+            .filter(|&unit| unit != dead_enemy && self.is_targetable(unit))
+            .collect();
+        for mate in teammates {
+            if self.units[mate].hp == 0 {
+                continue;
+            }
+            self.strike(
+                dead_enemy,
+                mate,
+                DamageKind::Direct,
+                Hit {
+                    element,
+                    multiplier_bp: death_hp_ratio_bp,
+                    toughness: 10,
+                    origin: None,
+                    scale: DamageScale::MaxHp,
+                },
+            );
+            if self.units[mate].hp > 0 {
+                self.apply_swarm_vulnerability(
+                    dead_enemy,
+                    mate,
+                    1,
+                    death_vuln_per_stack_bp,
+                    death_vuln_max_stacks,
+                    death_vuln_turns,
+                );
+                if matches!(
+                    &self.plan.units[mate].kit,
+                    Kit::OfficialEnemy(k)
+                        if matches!(k.passive, EnemyPassiveKind::AsStarcrusherBoss { .. })
+                ) {
+                    let st = &mut self.units[mate].enemy_state;
+                    st.as_starcrusher_eggs = st.as_starcrusher_eggs.saturating_sub(1);
+                    if st.as_starcrusher_eggs == 0 && st.as_starcrusher_charged {
+                        st.toughness_locked = false;
+                    }
+                }
+            }
+        }
+    }
+
+    pub(super) fn as_cocolia_init_wave(&mut self, boss: usize) {
+        // 雪国后盾: Gepard (1004026) joins the battle at wave start.
+        self.summon_specific_enemy(boss, "1004026", None);
+    }
+
+    fn as_cocolia_freeze_dmg_bonus_bp(&self, actor: usize) -> u32 {
+        let boss = if matches!(
+            &self.plan.units[actor].kit,
+            Kit::OfficialEnemy(k) if matches!(k.passive, EnemyPassiveKind::AsCocoliaBoss { .. })
+        ) {
+            Some(actor)
+        } else {
+            self.units[actor].enemy_state.summon_owner
+        };
+        let Some(boss) = boss else {
+            return 0;
+        };
+        let per_ally = match &self.plan.units[boss].kit {
+            Kit::OfficialEnemy(kit) => match kit.passive {
+                EnemyPassiveKind::AsCocoliaBoss {
+                    freeze_dmg_bonus_bp,
+                    ..
+                } => freeze_dmg_bonus_bp,
+                _ => 0,
+            },
+            _ => 0,
+        };
+        let count = self
+            .allies()
+            .filter(|&unit| {
+                self.units[unit].hp > 0
+                    && (self.is_frozen(unit)
+                        || self.units[unit].debuffs.iter().any(|d| {
+                            matches!(
+                                d.kind,
+                                DebuffKind::SkillImprisonment | DebuffKind::BreakImprisonment
+                            )
+                        }))
+            })
+            .count() as u32;
+        count.saturating_mul(per_ally)
+    }
+
+    fn as_cocolia_summon_ice_edges(&mut self, boss: usize) {
+        for (edge_id, is_first) in [("1002015", true), ("1002016", false)] {
+            let already_alive = self.enemies().any(|unit| {
+                self.units[unit].hp > 0
+                    && self.is_official_enemy_id(unit, edge_id)
+                    && self.units[unit].enemy_state.summon_owner == Some(boss)
+            });
+            if already_alive {
+                continue;
+            }
+            self.summon_specific_enemy(boss, edge_id, None);
+            if let Some(edge) = self.enemies().find(|&unit| {
+                self.units[unit].hp > 0
+                    && self.is_official_enemy_id(unit, edge_id)
+                    && self.units[unit].enemy_state.summon_owner == Some(boss)
+            }) {
+                // 无望冽风: transfer weaknesses from Cocolia to Ice Edge.
+                let sup = &mut self.units[boss]
+                    .enemy_state
+                    .as_cocolia_suppressed_weaknesses;
+                if is_first {
+                    sup[Element::Thunder.index()] = true;
+                    sup[Element::Wind.index()] = true;
+                } else {
+                    sup[Element::Fire.index()] = true;
+                    sup[Element::Quantum.index()] = true;
+                }
+                // 冰冷凝视: lock onto a distinct alive ally.
+                let target = self
+                    .allies()
+                    .find(|&u| {
+                        self.can_enemy_target(u) && self.units[u].as_cocolia_locked_by.is_none()
+                    })
+                    .or_else(|| self.allies().find(|&u| self.can_enemy_target(u)));
+                if let Some(ally) = target {
+                    self.units[ally].as_cocolia_locked_by = Some(edge);
+                }
+            }
+        }
+    }
+
+    fn as_cocolia_clear_edge_lock(&mut self, edge: usize) {
+        for ally in self.allies() {
+            if self.units[ally].as_cocolia_locked_by == Some(edge) {
+                self.units[ally].as_cocolia_locked_by = None;
+            }
+        }
+    }
+
+    fn as_cocolia_on_ice_edge_defeated(&mut self, killer: usize, edge: usize, is_first: bool) {
+        self.as_cocolia_clear_edge_lock(edge);
+        let Some(boss) = self.units[edge].enemy_state.summon_owner else {
+            return;
+        };
+        if self.units[boss].hp == 0 {
+            return;
+        }
+        // Return transferred weaknesses to Cocolia.
+        {
+            let sup = &mut self.units[boss]
+                .enemy_state
+                .as_cocolia_suppressed_weaknesses;
+            if is_first {
+                sup[Element::Thunder.index()] = false;
+                sup[Element::Wind.index()] = false;
+            } else {
+                sup[Element::Fire.index()] = false;
+                sup[Element::Quantum.index()] = false;
+            }
+        }
+        // 无望冽风: Ice Edge death deals extra toughness damage to Cocolia.
+        let toughness_dmg = match &self.plan.units[boss].kit {
+            Kit::OfficialEnemy(kit) => match kit.passive {
+                EnemyPassiveKind::AsCocoliaBoss {
+                    ice_edge_death_toughness,
+                    ..
+                } => ice_edge_death_toughness,
+                _ => 0,
+            },
+            _ => 0,
+        };
+        if toughness_dmg > 0
+            && self.units[boss].toughness > 0
+            && !self.units[boss].enemy_state.toughness_locked
+        {
+            let after = self.units[boss].toughness.saturating_sub(toughness_dmg);
+            self.set_toughness(killer, boss, after);
+            if after == 0 {
+                self.resolve_weakness_break(
+                    killer,
+                    boss,
+                    Element::Ice,
+                    None,
+                    self.plan.units[killer].stats,
+                );
+            }
+        }
+    }
+
+    fn as_cocolia_unlock_boss_toughness(&mut self, gepard: usize) {
+        let Some(boss) = self.units[gepard].enemy_state.summon_owner else {
+            return;
+        };
+        if self.units[boss].hp > 0 {
+            self.units[boss].enemy_state.toughness_locked = false;
+        }
+    }
+
+    fn as_cocolia_on_phase2_transition(
+        &mut self,
+        boss: usize,
+        unbroken_dr_bp: u32,
+        broken_vuln_bp: u32,
+    ) {
+        // Dismiss Phase 1 summons (Gepard & Ice Edges), return weaknesses, clear locks.
+        let summons: Vec<_> = self
+            .enemies()
+            .filter(|&unit| unit != boss && self.units[unit].enemy_state.summon_owner == Some(boss))
+            .collect();
+        for summon in summons {
+            self.as_cocolia_clear_edge_lock(summon);
+            self.units[summon].hp = 0;
+            self.units[summon].departed = true;
+            self.units[summon].enemy_state.dormant_summon = true;
+            self.units[summon]
+                .enemy_state
+                .as_cocolia_gepard_guard_active = false;
+        }
+        let state = &mut self.units[boss].enemy_state;
+        if state.as_cocolia_broken_vuln_active {
+            state.as_cocolia_broken_vuln_active = false;
+            state.incoming_vulnerability_bp = state
+                .incoming_vulnerability_bp
+                .saturating_sub(broken_vuln_bp);
+        }
+        state.damage_reduction_bp = unbroken_dr_bp;
+        state.toughness_locked = false;
+        state.as_cocolia_charged = false;
+        state.as_cocolia_charge_dmg_bp = 0;
+        state.as_cocolia_suppressed_weaknesses = [false; Element::COUNT];
+        state.as_cocolia_phase2_imaginary = true;
+        // 创世者的决意: +10% SPD, +20% DMG in Phase 2.
+        state.speed_ratio_bonus_bp = state.speed_ratio_bonus_bp.saturating_add(1_000);
+        state.enhanced_damage_bonus_bp = 2_000;
+        state.ai_flag = 1;
     }
 }
 
