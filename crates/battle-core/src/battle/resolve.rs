@@ -3636,6 +3636,9 @@ impl Battle<'_> {
             }
             EnemySkillAction::Amphoreus(skill) => self.resolve_amphoreus_skill(actor, kit, skill),
             EnemySkillAction::Erxiang(skill) => self.resolve_erxiang_skill(actor, kit, skill),
+            EnemySkillAction::ApocalypticShadow(skill) => {
+                self.resolve_apocalyptic_shadow_skill(actor, kit, skill)
+            }
             EnemySkillAction::SvarogArmCapture {
                 max_hp_ratio_bp,
                 sp_hit_milli,
@@ -3878,115 +3881,6 @@ impl Battle<'_> {
                         Some(boss),
                     );
                 }
-                self.finish_enemy_action();
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::AsKafkaWhisperOfDead {
-                element,
-                single_multiplier_bp,
-                shocked_aoe_multiplier_bp,
-                sp_hit_milli,
-                shock_chance_bp,
-                shock_turns,
-                shock_dot_bp,
-            } => {
-                if let Some(target) = self.select_official_enemy_target(actor) {
-                    let had_shock = self.unit_has_shock(target);
-                    self.resolve_official_enemy_ratio_split_single(
-                        actor,
-                        target,
-                        element,
-                        &[5_000, 5_000],
-                        single_multiplier_bp,
-                        sp_hit_milli,
-                        Some(EnemyOnHit::Dot {
-                            element: Element::Thunder,
-                            scale: EnemyDotScale::Attack(shock_dot_bp),
-                            base_chance_bp: shock_chance_bp,
-                            turns: shock_turns,
-                        }),
-                    );
-                    if had_shock && self.units[target].hp > 0 {
-                        self.detonate_dots(actor, target, element, 10_000, Action::Skill);
-                    }
-                    let shocked_allies: Vec<_> = self
-                        .allies()
-                        .filter(|&unit| self.can_enemy_target(unit) && self.unit_has_shock(unit))
-                        .collect();
-                    if let Some(&primary) = shocked_allies.first() {
-                        let hits: Vec<_> = shocked_allies
-                            .iter()
-                            .map(|&unit| (unit, shocked_aoe_multiplier_bp, 0))
-                            .collect();
-                        self.resolve_official_enemy_multi_hit(actor, primary, &hits, element, None);
-                        for ally in shocked_allies {
-                            if self.units[ally].hp > 0 && self.unit_has_shock(ally) {
-                                self.detonate_dots(actor, ally, element, 10_000, Action::Skill);
-                            }
-                        }
-                    }
-                }
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::AsKafkaPsychSuggestion {
-                turns,
-                damage_ratio_bp,
-                chance_bp,
-            } => {
-                self.notify_active_ability(actor);
-                let candidates: Vec<_> = self
-                    .allies()
-                    .filter(|&unit| {
-                        self.can_enemy_target(unit) && !self.units[unit].as_kafka_suggestion
-                    })
-                    .take(2)
-                    .collect();
-                let mut applied_any = false;
-                for ally in candidates {
-                    if self.roll_status(actor, ally, chance_bp, false) {
-                        self.units[ally].as_kafka_suggestion = true;
-                        applied_any = true;
-                        self.emit(
-                            EventKind::StatusApplied(StatusKind::Befog),
-                            Some(actor),
-                            Some(ally),
-                        );
-                    }
-                }
-                if applied_any && self.enemy_as_kafka_reveal_countdown.is_none() {
-                    self.enemy_as_kafka_reveal_countdown = Some(SummonTurn {
-                        name: "as_kafka_reveal",
-                        speed_micros: 100 * 1_000_000,
-                        gauge_quanta: GAUGE_FULL,
-                        can_advance: false,
-                        advanced_to_front: false,
-                    });
-                }
-                let _ = (turns, damage_ratio_bp);
-                self.finish_enemy_action();
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::AsImmortalRejuvenate {
-                heal_boss_max_hp_bp,
-            } => {
-                self.notify_active_ability(actor);
-                let heal_amount =
-                    percentage_of(self.effective_max_hp(actor), heal_boss_max_hp_bp).max(1);
-                let summons: Vec<_> = self
-                    .enemies()
-                    .filter(|&unit| unit != actor && self.units[unit].hp > 0)
-                    .collect();
-                for summon in summons {
-                    self.heal_unit(actor, summon, heal_amount);
-                }
-                self.finish_enemy_action();
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::AsHoolaySoloDuel {
-                element,
-                multiplier_bp,
-            } => {
-                self.as_hoolay_enter_solo_duel(actor, element, multiplier_bp);
                 self.finish_enemy_action();
                 EnemyTurnFlow::Continue
             }
@@ -4441,68 +4335,6 @@ impl Battle<'_> {
                 }
                 EnemyTurnFlow::Continue
             }
-            EnemySkillAction::AsFeixiaoSingleStrike {
-                element,
-                multiplier_bp,
-                sp_hit_milli,
-                weaken_chance_bp,
-                weaken_bp,
-                weaken_turns,
-            } => {
-                let on_hit = if weaken_chance_bp > 0 && weaken_bp > 0 && weaken_turns > 0 {
-                    Some(EnemyOnHit::Debuff {
-                        kind: EnemyDebuffKind::Weaken,
-                        base_chance_bp: weaken_chance_bp,
-                        magnitude_bp: weaken_bp,
-                        turns: weaken_turns,
-                    })
-                } else {
-                    None
-                };
-                if let Some(target) = self.select_official_enemy_target(actor) {
-                    self.resolve_official_enemy_single_hit(
-                        actor,
-                        target,
-                        element,
-                        multiplier_bp,
-                        sp_hit_milli,
-                        on_hit,
-                    );
-                }
-                self.units[actor].enemy_state.extra_action_enabled = false;
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::AsFeixiaoEnhanceResonate { delay_ratio_bp } => {
-                self.as_feixiao_enhance_resonate(actor, delay_ratio_bp);
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::AsFeixiaoChargeAllParts { delay_ratio_bp } => {
-                self.as_feixiao_charge_all_parts(actor, delay_ratio_bp);
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::AsFeixiaoTempestUltimate {
-                element,
-                base_multiplier_bp,
-                per_part_multiplier_bp,
-                sp_hit_milli,
-            } => {
-                self.as_feixiao_tempest_ultimate(
-                    actor,
-                    element,
-                    base_multiplier_bp,
-                    per_part_multiplier_bp,
-                    sp_hit_milli,
-                );
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::AsFeixiaoWolfCurse {
-                element,
-                multiplier_bp,
-                sp_hit_milli,
-            } => {
-                self.as_feixiao_wolf_curse(actor, element, multiplier_bp, sp_hit_milli);
-                EnemyTurnFlow::Continue
-            }
             EnemySkillAction::AsFeixiaoPartAttack {
                 part_kind,
                 element,
@@ -4518,79 +4350,6 @@ impl Battle<'_> {
                     normal_mult_bp,
                     resonant_mult_bp,
                     blast,
-                    sp_hit_milli,
-                );
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::AsInstigatorSummonLotuses { phase2 } => {
-                self.as_instigator_summon_lotuses(actor, phase2);
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::AsInstigatorSingleDelayTrigger {
-                element,
-                multiplier_bp,
-                sp_hit_milli,
-                delay_bp,
-                trigger_destruction,
-            } => {
-                self.as_instigator_single_delay_trigger(
-                    actor,
-                    element,
-                    multiplier_bp,
-                    sp_hit_milli,
-                    delay_bp,
-                    trigger_destruction,
-                );
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::AsInstigatorFormShiftAoe {
-                element,
-                multiplier_bp,
-                sp_hit_milli,
-                next_form,
-            } => {
-                let allies: Vec<_> = self
-                    .allies()
-                    .filter(|&unit| self.can_enemy_target(unit))
-                    .collect();
-                let targets: Vec<_> = allies
-                    .iter()
-                    .map(|&unit| (unit, multiplier_bp, sp_hit_milli))
-                    .collect();
-                if let Some(&(primary, _, _)) = targets.first() {
-                    self.resolve_official_enemy_multi_hit(actor, primary, &targets, element, None);
-                }
-                self.units[actor].enemy_state.as_instigator_form = next_form;
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::AsInstigatorPhase2AllDelayTrigger {
-                element,
-                multiplier_bp,
-                delay_bp,
-            } => {
-                self.as_instigator_phase2_all_delay_trigger(
-                    actor,
-                    element,
-                    multiplier_bp,
-                    delay_bp,
-                );
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::AsInstigatorLockAllies => {
-                self.as_instigator_lock_allies(actor);
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::AsInstigatorCalamityUltimate {
-                element,
-                low_mult_bp,
-                high_mult_bp,
-                sp_hit_milli,
-            } => {
-                self.as_instigator_calamity_ultimate(
-                    actor,
-                    element,
-                    low_mult_bp,
-                    high_mult_bp,
                     sp_hit_milli,
                 );
                 EnemyTurnFlow::Continue
@@ -4647,11 +4406,6 @@ impl Battle<'_> {
                     );
                 }
                 EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::AsDoomsdayCoreRecover => {
-                self.notify_active_ability(actor);
-                self.as_doomsday_revive_parts(actor);
-                EnemyTurnFlow::EndTurn
             }
             EnemySkillAction::AsDoomsdayRightHandAttack {
                 multiplier_bp,
@@ -4829,119 +4583,6 @@ impl Battle<'_> {
                 }
                 EnemyTurnFlow::Continue
             }
-            EnemySkillAction::AsStarcrusherRadiantVenom {
-                multiplier_bp,
-                sp_hit_milli,
-                entangle_delay_bp,
-                entangle_dot_bp,
-            } => {
-                self.notify_active_ability(actor);
-                let target = self
-                    .random_party_target_matching(|battle, unit| {
-                        battle.units[unit].entanglement.is_none()
-                    })
-                    .or_else(|| self.select_official_enemy_target(actor));
-                if let Some(target) = target {
-                    self.resolve_official_enemy_single_hit(
-                        actor,
-                        target,
-                        Element::Quantum,
-                        multiplier_bp,
-                        sp_hit_milli,
-                        Some(EnemyOnHit::Entanglement {
-                            base_chance_bp: 10_000,
-                            delay_bp: entangle_delay_bp,
-                            damage_multiplier_bp: entangle_dot_bp,
-                        }),
-                    );
-                }
-                self.summon_specific_enemy(actor, "8022031", None);
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::AsStarcrusherCannibalism { growth_atk_bp } => {
-                self.notify_active_ability(actor);
-                if self.units[actor].enemy_state.as_starcrusher_eggs > 0 {
-                    self.units[actor].enemy_state.as_starcrusher_eggs -= 1;
-                }
-                let minions: Vec<_> = self
-                    .enemies()
-                    .filter(|&unit| {
-                        self.units[unit].hp > 0
-                            && (self.is_official_enemy_id(unit, "8022031")
-                                || self.is_official_enemy_id(unit, "8022021"))
-                    })
-                    .collect();
-                for minion in minions {
-                    let reached_max = {
-                        let st = &mut self.units[minion].enemy_state;
-                        let prev = st.as_starcrusher_growth_stacks;
-                        st.as_starcrusher_growth_stacks = prev.saturating_add(1).min(3);
-                        st.as_starcrusher_growth_atk_bp = growth_atk_bp;
-                        st.attack_bonus_bp = u32::from(st.as_starcrusher_growth_stacks)
-                            .saturating_mul(growth_atk_bp);
-                        prev < 3 && st.as_starcrusher_growth_stacks == 3
-                    };
-                    self.emit(
-                        EventKind::StatusApplied(StatusKind::EnemyEnhanced),
-                        Some(actor),
-                        Some(minion),
-                    );
-                    if reached_max && self.is_official_enemy_id(minion, "8022021") {
-                        self.shift_gauge(actor, minion, 0, true);
-                    }
-                }
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::AsStarcrusherNestCharge {
-                eggs_gain,
-                next_turn_delay_ratio_bp,
-            } => {
-                self.notify_active_ability(actor);
-                let max_eggs = match kit.passive {
-                    EnemyPassiveKind::AsStarcrusherBoss { max_eggs, .. } => max_eggs,
-                    _ => 7,
-                };
-                let state = &mut self.units[actor].enemy_state;
-                state.as_starcrusher_charged = true;
-                state.toughness_locked = true;
-                state.as_starcrusher_eggs = state
-                    .as_starcrusher_eggs
-                    .saturating_add(eggs_gain)
-                    .min(max_eggs);
-                state.next_turn_delay_ratio_bp = Some(next_turn_delay_ratio_bp);
-                self.emit(
-                    EventKind::StatusApplied(StatusKind::EnemyEnhanced),
-                    Some(actor),
-                    Some(actor),
-                );
-                EnemyTurnFlow::EndTurn
-            }
-            EnemySkillAction::AsStarcrusherCollapseAoe {
-                multiplier_bp,
-                sp_hit_milli,
-            } => {
-                self.notify_active_ability(actor);
-                self.units[actor].enemy_state.as_starcrusher_charged = false;
-                self.units[actor].enemy_state.toughness_locked = false;
-                let allies: Vec<_> = self
-                    .allies()
-                    .filter(|&unit| self.can_enemy_target(unit))
-                    .collect();
-                let targets: Vec<_> = allies
-                    .iter()
-                    .map(|&unit| (unit, multiplier_bp, sp_hit_milli))
-                    .collect();
-                if let Some(&(primary, _, _)) = targets.first() {
-                    self.resolve_official_enemy_multi_hit(
-                        actor,
-                        primary,
-                        &targets,
-                        Element::Quantum,
-                        None,
-                    );
-                }
-                EnemyTurnFlow::Continue
-            }
             EnemySkillAction::AsStarcrusherGnawAttack {
                 multiplier_bp,
                 sp_hit_milli,
@@ -5014,180 +4655,6 @@ impl Battle<'_> {
                     self.units[actor].hp = 0;
                     self.confirm_defeat(actor, actor);
                 }
-                EnemyTurnFlow::EndTurn
-            }
-            EnemySkillAction::AsCocoliaSingleWithExtra {
-                element,
-                multiplier_bp,
-                sp_hit_milli,
-                freeze_chance_bp,
-                freeze_turns,
-                freeze_dot_bp,
-                imprison_chance_bp,
-                imprison_delay_bp,
-                imprison_slow_bp,
-            } => {
-                self.notify_active_ability(actor);
-                let target = self
-                    .random_party_target_matching(|battle, unit| {
-                        battle.units[unit].as_cocolia_locked_by.is_none()
-                    })
-                    .or_else(|| self.select_official_enemy_target(actor));
-                let on_hit = if freeze_chance_bp > 0 {
-                    Some(EnemyOnHit::Freeze {
-                        base_chance_bp: freeze_chance_bp,
-                        damage_multiplier_bp: freeze_dot_bp,
-                        turns: freeze_turns,
-                    })
-                } else if imprison_chance_bp > 0 {
-                    Some(EnemyOnHit::Imprisonment {
-                        base_chance_bp: imprison_chance_bp,
-                        delay_bp: imprison_delay_bp,
-                        slow_bp: u32::from(imprison_slow_bp),
-                    })
-                } else {
-                    None
-                };
-                let bonus_bp = self.as_cocolia_freeze_dmg_bonus_bp(actor);
-                let prev_bonus = self.units[actor].enemy_state.enhanced_damage_bonus_bp;
-                self.units[actor].enemy_state.enhanced_damage_bonus_bp =
-                    prev_bonus.saturating_add(bonus_bp);
-                if let Some(target) = target {
-                    self.resolve_official_enemy_single_hit(
-                        actor,
-                        target,
-                        element,
-                        multiplier_bp,
-                        sp_hit_milli,
-                        on_hit,
-                    );
-                }
-                // 逃无可逃: extra-cast on every ally locked by an active unbroken Ice Edge.
-                let locked_allies: Vec<_> = self
-                    .allies()
-                    .filter(|&unit| {
-                        self.can_enemy_target(unit)
-                            && self.units[unit].as_cocolia_locked_by.is_some_and(|edge| {
-                                self.units[edge].hp > 0 && self.units[edge].toughness > 0
-                            })
-                    })
-                    .collect();
-                for locked in locked_allies {
-                    if self.units[locked].hp > 0 {
-                        self.resolve_official_enemy_single_hit(
-                            actor,
-                            locked,
-                            element,
-                            multiplier_bp,
-                            sp_hit_milli,
-                            on_hit,
-                        );
-                    }
-                }
-                self.units[actor].enemy_state.enhanced_damage_bonus_bp = prev_bonus;
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::AsCocoliaSummonIceEdges => {
-                self.notify_active_ability(actor);
-                self.as_cocolia_summon_ice_edges(actor);
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::AsCocoliaShatterBlast {
-                main_multiplier_bp,
-                adjacent_multiplier_bp,
-                sp_hit_milli,
-            } => {
-                self.notify_active_ability(actor);
-                let primary = self
-                    .random_party_target_matching(|battle, unit| battle.is_frozen(unit))
-                    .or_else(|| self.select_official_enemy_target(actor));
-                if let Some(primary) = primary {
-                    let bonus_bp = self.as_cocolia_freeze_dmg_bonus_bp(actor);
-                    let prev_bonus = self.units[actor].enemy_state.enhanced_damage_bonus_bp;
-                    self.units[actor].enemy_state.enhanced_damage_bonus_bp =
-                        prev_bonus.saturating_add(bonus_bp);
-                    let adjs = self.as_adjacent_allies(primary);
-                    let adj_was_frozen = adjs.iter().any(|&u| self.is_frozen(u));
-                    let mut targets = vec![(primary, main_multiplier_bp, sp_hit_milli)];
-                    for &adj in &adjs {
-                        targets.push((adj, adjacent_multiplier_bp, sp_hit_milli));
-                    }
-                    self.resolve_official_enemy_multi_hit(
-                        actor,
-                        primary,
-                        &targets,
-                        Element::Ice,
-                        None,
-                    );
-                    if self.units[primary].frozen.take().is_some() {
-                        self.emit(
-                            EventKind::StatusExpired(StatusKind::Frozen),
-                            Some(actor),
-                            Some(primary),
-                        );
-                    }
-                    if adj_was_frozen && self.units[primary].hp > 0 {
-                        let repeat_targets: Vec<_> =
-                            std::iter::once((primary, main_multiplier_bp, sp_hit_milli))
-                                .chain(
-                                    adjs.into_iter()
-                                        .filter(|&u| self.units[u].hp > 0)
-                                        .map(|u| (u, adjacent_multiplier_bp, sp_hit_milli)),
-                                )
-                                .collect();
-                        self.resolve_official_enemy_multi_hit(
-                            actor,
-                            primary,
-                            &repeat_targets,
-                            Element::Ice,
-                            None,
-                        );
-                    }
-                    self.units[actor].enemy_state.enhanced_damage_bonus_bp = prev_bonus;
-                }
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::AsCocoliaCharge { damage_bonus_bp } => {
-                self.notify_active_ability(actor);
-                let state = &mut self.units[actor].enemy_state;
-                state.as_cocolia_charged = true;
-                state.as_cocolia_charge_dmg_bp = damage_bonus_bp;
-                state.enhanced_damage_bonus_bp = state
-                    .enhanced_damage_bonus_bp
-                    .saturating_add(damage_bonus_bp);
-                self.emit(
-                    EventKind::StatusApplied(StatusKind::EnemyEnhanced),
-                    Some(actor),
-                    Some(actor),
-                );
-                EnemyTurnFlow::EndTurn
-            }
-            EnemySkillAction::AsCocoliaUltimateAoe {
-                element,
-                multiplier_bp,
-                sp_hit_milli,
-            } => {
-                self.notify_active_ability(actor);
-                let bonus_bp = self.as_cocolia_freeze_dmg_bonus_bp(actor);
-                let prev_bonus = self.units[actor].enemy_state.enhanced_damage_bonus_bp;
-                self.units[actor].enemy_state.enhanced_damage_bonus_bp =
-                    prev_bonus.saturating_add(bonus_bp);
-                let allies: Vec<_> = self
-                    .allies()
-                    .filter(|&unit| self.can_enemy_target(unit))
-                    .collect();
-                let targets: Vec<_> = allies
-                    .iter()
-                    .map(|&unit| (unit, multiplier_bp, sp_hit_milli))
-                    .collect();
-                if let Some(&(primary, _, _)) = targets.first() {
-                    self.resolve_official_enemy_multi_hit(actor, primary, &targets, element, None);
-                }
-                let state = &mut self.units[actor].enemy_state;
-                let charge_bp = state.as_cocolia_charge_dmg_bp;
-                state.as_cocolia_charged = false;
-                state.as_cocolia_charge_dmg_bp = 0;
-                state.enhanced_damage_bonus_bp = prev_bonus.saturating_sub(charge_bp);
                 EnemyTurnFlow::EndTurn
             }
             EnemySkillAction::AsCocoliaGepardGuard { shield_ratio_bp } => {
@@ -8992,7 +8459,7 @@ impl Battle<'_> {
                     }
                 }
             }
-            Some(EliteAiKind::AsStarcrusherBoss) => {
+            Some(EliteAiKind::ApocalypticShadow(super::enemy::apocalyptic_shadow::Ai::BossesA(super::enemy::apocalyptic_shadow::bosses_a::Ai::Starcrusher))) => {
                 if let Kit::OfficialEnemy(kit) = &self.plan.units[actor].kit
                     && let EnemyPassiveKind::AsStarcrusherBoss {
                         stance_layers,
@@ -9012,7 +8479,7 @@ impl Battle<'_> {
                     }
                 }
             }
-            Some(EliteAiKind::AsCocoliaBoss) => {
+            Some(EliteAiKind::ApocalypticShadow(super::enemy::apocalyptic_shadow::Ai::BossesA(super::enemy::apocalyptic_shadow::bosses_a::Ai::Cocolia))) => {
                 if let Kit::OfficialEnemy(kit) = &self.plan.units[actor].kit
                     && let EnemyPassiveKind::AsCocoliaBoss {
                         unbroken_dr_bp,
@@ -9030,13 +8497,13 @@ impl Battle<'_> {
                     }
                 }
             }
-            Some(EliteAiKind::AsKafkaBoss) => {
+            Some(EliteAiKind::ApocalypticShadow(super::enemy::apocalyptic_shadow::Ai::BossesA(super::enemy::apocalyptic_shadow::bosses_a::Ai::Kafka))) => {
                 self.as_kafka_on_recover_from_break(actor);
             }
-            Some(EliteAiKind::AsImmortalBoss) => {
+            Some(EliteAiKind::ApocalypticShadow(super::enemy::apocalyptic_shadow::Ai::BossesB(super::enemy::apocalyptic_shadow::bosses_b::Ai::Immortal))) => {
                 self.as_immortal_on_recover_from_break(actor);
             }
-            Some(EliteAiKind::AsHoolayBoss) => {
+            Some(EliteAiKind::ApocalypticShadow(super::enemy::apocalyptic_shadow::Ai::BossesB(super::enemy::apocalyptic_shadow::bosses_b::Ai::Hoolay))) => {
                 self.as_hoolay_on_recover_from_break(actor);
             }
             _ => {}
@@ -21449,7 +20916,7 @@ impl Battle<'_> {
         }
     }
 
-    fn as_adjacent_allies(&self, primary: usize) -> Vec<usize> {
+    pub(super) fn as_adjacent_allies(&self, primary: usize) -> Vec<usize> {
         let mut out = Vec::new();
         if let Some(left) = primary.checked_sub(1)
             && self.can_enemy_target(left)
@@ -21522,7 +20989,7 @@ impl Battle<'_> {
         self.summon_specific_enemy(boss, "8012147", None);
     }
 
-    fn as_doomsday_revive_parts(&mut self, boss: usize) {
+    pub(super) fn as_doomsday_revive_parts(&mut self, boss: usize) {
         let boss_phase = self.units[boss].enemy_state.boss_phase;
         let (unbroken_dr_bp, broken_vuln_bp) = match &self.plan.units[boss].kit {
             Kit::OfficialEnemy(kit) => match kit.passive {
@@ -21745,7 +21212,7 @@ impl Battle<'_> {
         self.summon_specific_enemy(boss, "1004026", None);
     }
 
-    fn as_cocolia_freeze_dmg_bonus_bp(&self, actor: usize) -> u32 {
+    pub(super) fn as_cocolia_freeze_dmg_bonus_bp(&self, actor: usize) -> u32 {
         let boss = if matches!(
             &self.plan.units[actor].kit,
             Kit::OfficialEnemy(k) if matches!(k.passive, EnemyPassiveKind::AsCocoliaBoss { .. })
@@ -21783,7 +21250,7 @@ impl Battle<'_> {
         count.saturating_mul(per_ally)
     }
 
-    fn as_cocolia_summon_ice_edges(&mut self, boss: usize) {
+    pub(super) fn as_cocolia_summon_ice_edges(&mut self, boss: usize) {
         for (edge_id, is_first) in [("1002015", true), ("1002016", false)] {
             let already_alive = self.enemies().any(|unit| {
                 self.units[unit].hp > 0
@@ -22804,7 +22271,12 @@ impl Battle<'_> {
         }
     }
 
-    fn as_hoolay_enter_solo_duel(&mut self, boss: usize, element: Element, multiplier_bp: u32) {
+    pub(super) fn as_hoolay_enter_solo_duel(
+        &mut self,
+        boss: usize,
+        element: Element,
+        multiplier_bp: u32,
+    ) {
         let (duel_dmg_bp, fervor_dmg_bp) = match &self.plan.units[boss].kit {
             Kit::OfficialEnemy(kit) => match kit.passive {
                 EnemyPassiveKind::AsHoolayAlpha {
@@ -23165,7 +22637,7 @@ impl Battle<'_> {
         }
     }
 
-    fn as_feixiao_enhance_resonate(&mut self, actor: usize, delay_ratio_bp: u32) {
+    pub(super) fn as_feixiao_enhance_resonate(&mut self, actor: usize, delay_ratio_bp: u32) {
         self.units[actor].enemy_state.extra_action_enabled = true;
         self.units[actor].enemy_state.next_turn_delay_ratio_bp = Some(delay_ratio_bp);
         let cursor = self.units[actor].enemy_state.as_feixiao_resonance_cursor % 3;
@@ -23194,7 +22666,7 @@ impl Battle<'_> {
         }
     }
 
-    fn as_feixiao_charge_all_parts(&mut self, actor: usize, delay_ratio_bp: u32) {
+    pub(super) fn as_feixiao_charge_all_parts(&mut self, actor: usize, delay_ratio_bp: u32) {
         self.units[actor].enemy_state.as_feixiao_charging = true;
         self.units[actor].enemy_state.extra_action_enabled = false;
         self.units[actor].enemy_state.next_turn_delay_ratio_bp = Some(delay_ratio_bp);
@@ -23220,7 +22692,7 @@ impl Battle<'_> {
         }
     }
 
-    fn as_feixiao_tempest_ultimate(
+    pub(super) fn as_feixiao_tempest_ultimate(
         &mut self,
         actor: usize,
         element: Element,
@@ -23278,7 +22750,7 @@ impl Battle<'_> {
         }
     }
 
-    fn as_feixiao_wolf_curse(
+    pub(super) fn as_feixiao_wolf_curse(
         &mut self,
         actor: usize,
         element: Element,
@@ -23507,7 +22979,7 @@ impl Battle<'_> {
         }
     }
 
-    fn as_instigator_summon_lotuses(&mut self, actor: usize, phase2: bool) {
+    pub(super) fn as_instigator_summon_lotuses(&mut self, actor: usize, phase2: bool) {
         let abundance_id = if phase2 { "8012205" } else { "8012204" };
         self.summon_specific_enemy(actor, abundance_id, None);
         self.summon_specific_enemy(actor, abundance_id, None);
@@ -23524,7 +22996,7 @@ impl Battle<'_> {
         self.as_instigator_recompute_lotus_dr(actor);
     }
 
-    fn as_instigator_single_delay_trigger(
+    pub(super) fn as_instigator_single_delay_trigger(
         &mut self,
         actor: usize,
         element: Element,
@@ -23574,7 +23046,7 @@ impl Battle<'_> {
         }
     }
 
-    fn as_instigator_phase2_all_delay_trigger(
+    pub(super) fn as_instigator_phase2_all_delay_trigger(
         &mut self,
         actor: usize,
         element: Element,
@@ -23621,7 +23093,7 @@ impl Battle<'_> {
         }
     }
 
-    fn as_instigator_lock_allies(&mut self, actor: usize) {
+    pub(super) fn as_instigator_lock_allies(&mut self, actor: usize) {
         let allies: Vec<_> = self
             .allies()
             .filter(|&unit| self.can_enemy_target(unit))
@@ -23637,7 +23109,7 @@ impl Battle<'_> {
         }
     }
 
-    fn as_instigator_calamity_ultimate(
+    pub(super) fn as_instigator_calamity_ultimate(
         &mut self,
         actor: usize,
         element: Element,
