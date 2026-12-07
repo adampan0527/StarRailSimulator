@@ -1,7 +1,7 @@
 {
   "crates/battle-core/src/battle.rs": 2563,
   "crates/battle-core/src/battle/combat_status.rs": 1666,
-  "crates/battle-core/src/battle/enemy.rs": 5251,
+  "crates/battle-core/src/battle/enemy.rs": 4064,
   "crates/battle-core/src/battle/official.rs": 2045,
   "crates/battle-core/src/battle/official/cyrene.rs": 1018,
   "crates/battle-core/src/battle/official/phainon.rs": 827,

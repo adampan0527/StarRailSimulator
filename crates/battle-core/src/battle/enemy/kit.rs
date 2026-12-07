@@ -1,6 +1,8 @@
 //! Official enemy kit definitions, generic skill selectors, and kit/skill builders.
 //! Does not implement individual elite/boss AI branches or combat skill resolution.
 
+mod init;
+
 use crate::{
     BattleError,
     fixture::{Element, Stats},
