@@ -8,6 +8,7 @@ pub(super) mod jarilo;
 mod kit;
 pub(super) mod luofu;
 mod on_hit;
+pub(super) mod penacony;
 mod runtime;
 
 use crate::{
@@ -38,6 +39,7 @@ use kit::EliteKitSpec;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum EnemyPassiveKind {
     None,
+    ArgentiBoss,
     SearingMelt {
         damage_per_stack_bp: u32,
         max_stacks: u8,
@@ -405,7 +407,6 @@ pub(super) enum EnemyPassiveKind {
     SundayEchoSharedHp {
         break_delay_bp: u16,
     },
-    ArgentiBoss,
     ArgentiHonoredStatue {
         deathrattle_dmg_bp: u32,
         normal_stacks: u8,
@@ -1491,6 +1492,7 @@ pub(super) enum EnemySkillAction {
     MirrorMemeMimicAttack,
     Jarilo(jarilo::Skill),
     Luofu(luofu::Skill),
+    Penacony(penacony::Skill),
     SvarogArmCapture {
         max_hp_ratio_bp: u32,
         sp_hit_milli: u32,
@@ -1514,35 +1516,6 @@ pub(super) enum EnemySkillAction {
     XuanluFruitTwigGrow {
         is_final: bool,
     },
-    SamSingleAttack {
-        element: Element,
-        multiplier_bp: u32,
-        extra_per_sting_bp: u32,
-        sp_hit_milli: u32,
-    },
-    SamBlastAttack {
-        element: Element,
-        main_multiplier_bp: u32,
-        adj_multiplier_bp: u32,
-        extra_per_sting_bp: u32,
-        sp_hit_milli: u32,
-    },
-    SamGeneReplication {
-        speed_ratio_bp: u32,
-        predator_break_bp: u32,
-        summon_count: u8,
-        predator_turns: u32,
-    },
-    SamSwarmApocalypse {
-        element: Element,
-        multiplier_bp: u32,
-        extra_per_sting_bp: u32,
-        sp_hit_milli: u32,
-    },
-    SamPrimalHunger {
-        speed_flat_micros: u64,
-        turns: u32,
-    },
     SamStingAttack {
         element: Element,
         multiplier_bp: u32,
@@ -1550,32 +1523,6 @@ pub(super) enum EnemySkillAction {
         wind_shear_bp: u16,
         wind_shear_turns: u32,
     },
-    SundayCharge {
-        next_is_phase2: bool,
-    },
-    SundayChorusDance {
-        echo_multiplier_bp: u32,
-        failed: bool,
-    },
-    SundayTempest {
-        main_multiplier_bp: u32,
-        echo_multiplier_bp: u32,
-        sp_hit_milli: u32,
-    },
-    SundayInTheLight {
-        shield_max_hp_bp: u32,
-        dmg_bonus_bp: u32,
-        dr_bp: u32,
-    },
-    SundayWordCharge,
-    SundayWordUnleash {
-        multiplier_bp: u32,
-        sp_hit_milli: u32,
-    },
-    ArgentiSummonStatues {
-        count: u8,
-    },
-    ArgentiSoulfree,
     ArgentiHonoredBuff {
         dmg_per_stack_bp: u32,
         normal_stacks: u8,
@@ -1587,29 +1534,6 @@ pub(super) enum EnemySkillAction {
         sp_hit_milli: u32,
     },
     ArgentiShieldBarrier,
-    AventurineBounce {
-        element: Element,
-        multiplier_bp: u32,
-        phase1_hits: u8,
-        phase2_hits: u8,
-        sp_hit_milli: u32,
-    },
-    AventurinePointsFountain {
-        element: Element,
-        multiplier_bp: u32,
-        energy_drain_milli: u32,
-    },
-    AventurineGambleSingle,
-    AventurineGambleAll {
-        next_turn_delay_ratio_bp: u32,
-    },
-    AventurineWinnerTakesAll {
-        element: Element,
-        multiplier_bp: u32,
-        sp_hit_milli: u32,
-        imprison_chance_bp: u32,
-        imprison_delay_bp: u16,
-    },
     ZandarPotentialRealize {
         damage_bp: u32,
         heal_bp: u32,
@@ -1841,31 +1765,7 @@ pub(super) enum EnemySkillAction {
         sp_hit_milli: u32,
         on_hit: Option<EnemyOnHit>,
     },
-    DeathSharpEulogy {
-        damage_bonus_bp: u32,
-        turns: u32,
-    },
-    DeathFadingLight,
-    DeathEnterNightfall,
-    DeathWateryGrave,
     DeathTombIdle,
-    SamEnterSecondaryCombustion,
-    SamCombustionBlastAttack {
-        element: Element,
-        normal_main_bp: u32,
-        normal_adj_bp: u32,
-        enhanced_main_bp: u32,
-        enhanced_adj_bp: u32,
-        sp_hit_milli: u32,
-    },
-    SamSupernovaOverload {
-        element: Element,
-        multiplier_bp: u32,
-        sp_hit_milli: u32,
-        burn_multiplier_bp: u16,
-        burn_turns: u32,
-        burn_chance_bp: u32,
-    },
     AquilaP1SweepAttack {
         base_bp: u32,
         temp_scale_bp: u32,
@@ -2297,16 +2197,11 @@ pub(super) enum EliteAiKind {
     MirrorMeme,
     Jarilo(jarilo::Ai),
     Luofu(luofu::Ai),
+    Penacony(penacony::Ai),
     SvarogArm,
     XuanluYellowTwig,
     XuanluFruitTwig,
-    SamSwarmBoss,
-    SundayBoss,
-    ArgentiBoss,
-    AventurineBoss,
-    DeathMemeBoss,
     DeathTomb,
-    SamBoss,
     AquilaBoss,
     AquilaPart,
     AquilaCrow,
@@ -2404,7 +2299,7 @@ impl OfficialEnemyKit {
                             luofu::aurumaton::Ai::AurumatonGatekeeper
                         ))
                         | EliteAiKind::PalettePeacock
-                        | EliteAiKind::SamBoss
+                        | EliteAiKind::Penacony(penacony::Ai::BossesB(penacony::bosses_b::Ai::Sam))
                         | EliteAiKind::ApoliBoss
                         | EliteAiKind::AsFeixiaoBoss
                 )
@@ -3688,6 +3583,7 @@ fn select_elite_skill(
         // 4->5: Skill04 (Freeze); 5->6: Skill05 (Charge, ends turn); 6->1: Skill03 (Punishment AoE, ends turn).
         EliteAiKind::Jarilo(ai) => jarilo::select_skill(ai, state, ctx, rng),
         EliteAiKind::Luofu(ai) => luofu::select_skill(ai, state, ctx),
+        EliteAiKind::Penacony(ai) => penacony::select_skill(ai, state, ctx, rng),
         // 1012040 辅助机械臂单元: PartDecisionFlag 1 -> Capture (Skill03) if ready & >1 allies & none captured & Svarog active,
         // else Squeeze (Skill04) if holding captured ally, else Wait (Skill02).
         // PartDecisionFlag 2 -> Overload (Skill06) -> 3; PartDecisionFlag 3 -> Self-Destruct (Skill05).
@@ -3755,444 +3651,26 @@ fn select_elite_skill(
         // 3024030 示死祸源：深魇蝗灾 (Monster_W3_Sam_01_AI): 1 phase, 2 actions/turn.
         // AIFlag 1:Skill01Pre->2; 2:Skill04 变身->3; 3:Skill03 超单攻->4; 4:Skill06 提速->5;
         // 5:Skill01 单攻->6; 6:Skill02 扩散->3; 7:Skill05 群攻(死灭本能满)->5.
-        EliteAiKind::SamSwarmBoss => match state.ai_flag {
-            1 => {
-                state.ai_flag = 2;
-                Some(0) // Skill01Pre
-            }
-            2 => {
-                state.ai_flag = 3;
-                Some(4) // Skill04 分裂，腐化，吞吃
-            }
-            3 => {
-                state.ai_flag = 4;
-                Some(3) // Skill03 侵掠，撕碎，进食
-            }
-            4 => {
-                state.ai_flag = 5;
-                Some(6) // Skill06 原始饥饿
-            }
-            5 => {
-                state.ai_flag = 6;
-                Some(1) // Skill01 恶变鞘翅
-            }
-            6 => {
-                state.ai_flag = 3;
-                Some(2) // Skill02 饕虐外肢
-            }
-            7 => {
-                state.ai_flag = 5;
-                Some(5) // Skill05 荒潮到临，蝗灾示死
-            }
-            _ => {
-                state.ai_flag = 2;
-                Some(0)
-            }
-        },
         // 3025010 「齐响诗班」神主日 (Monster_W3_Sunday_00_AI): 3 phases, 2 actions/turn (P1-2), 1/turn (P3).
         // P1: 1:Skill01->2; 2:Skill04 渐快->3; 3:(active_echoes>=1 ? Skill05 : Skill052)->4;
         //     4:Skill02->5; 5:Skill01->6; 6:Skill03 在梦中的->1.
         // P2: 1|8:Skill01->+1; 2:Skill07 渐宽广->3; 9:Skill07->5; 3|5:Skill02->+1; 4:Skill03->5;
         //     6:(OneMore ? Skill02 keep 6 : Skill042 渐强->7); 7:Skill06 暴风骤雨的->1.
         // P3: (!time_pause || counter>=1) -> Skill09 太初有道; else -> Skill10 太初有为 (AIFlag=1).
-        EliteAiKind::SundayBoss => {
-            if state.boss_phase <= 1 {
-                match state.ai_flag {
-                    1 | 5 => {
-                        state.ai_flag = state.ai_flag.saturating_add(1);
-                        Some(0) // Skill01 幽雅的
-                    }
-                    2 => {
-                        state.ai_flag = 3;
-                        Some(3) // Skill04 渐快
-                    }
-                    3 => {
-                        state.ai_flag = 4;
-                        if ctx.sunday_active_echoes >= 1 {
-                            Some(5) // Skill05 翩翩起舞的
-                        } else {
-                            Some(6) // Skill052 施放失败
-                        }
-                    }
-                    4 => {
-                        state.ai_flag = 5;
-                        Some(1) // Skill02 庄严的
-                    }
-                    6 => {
-                        state.ai_flag = 1;
-                        Some(2) // Skill03 在梦中的
-                    }
-                    _ => {
-                        state.ai_flag = 2;
-                        Some(0)
-                    }
-                }
-            } else if state.boss_phase == 2 {
-                match state.ai_flag {
-                    1 | 8 => {
-                        state.ai_flag = state.ai_flag.saturating_add(1);
-                        Some(0) // Skill01 幽雅的
-                    }
-                    2 => {
-                        state.ai_flag = 3;
-                        Some(8) // Skill07 渐宽广
-                    }
-                    9 => {
-                        state.ai_flag = 5;
-                        Some(8) // Skill07 渐宽广
-                    }
-                    3 | 5 => {
-                        state.ai_flag = state.ai_flag.saturating_add(1);
-                        Some(1) // Skill02 庄严的
-                    }
-                    4 => {
-                        state.ai_flag = 5;
-                        Some(2) // Skill03 在梦中的
-                    }
-                    6 => {
-                        if ctx.has_more_actions {
-                            state.ai_flag = 6;
-                            Some(1) // Skill02 庄严的 (OneMore)
-                        } else {
-                            state.ai_flag = 7;
-                            Some(4) // Skill042 渐强
-                        }
-                    }
-                    7 => {
-                        state.ai_flag = 1;
-                        Some(7) // Skill06 暴风骤雨的
-                    }
-                    _ => {
-                        state.ai_flag = 2;
-                        Some(0)
-                    }
-                }
-            } else if !state.sunday_time_pause_active || state.sunday_time_pause_counter >= 1 {
-                Some(9) // Skill09 太初有道
-            } else {
-                state.ai_flag = 1;
-                Some(10) // Skill10 太初有为
-            }
-        }
         // 3024010 银枝: 2 actions/turn, 2 phases (Monster_W2_Argenti_00_AI).
         // Skills: 0=Skill01 虔诚, 1=Skill02 渐臻虔诚, 2=Skill03 枪与盾(P1), 3=Skill04 坚韧灵魂,
         //         4=Skill05 纯美的勇气赞歌, 5=Skill07 枪与盾(P2).
-        EliteAiKind::ArgentiBoss => {
-            if state.boss_phase <= 1 {
-                match state.ai_flag {
-                    1 => {
-                        state.ai_flag = 2;
-                        if ctx.living_teammates >= 4 {
-                            if ctx.has_unsoulfreed_statue {
-                                Some(3) // Skill04 坚韧灵魂
-                            } else {
-                                Some(1) // Skill02 渐臻虔诚
-                            }
-                        } else {
-                            Some(2) // Skill03 枪与盾
-                        }
-                    }
-                    2 => {
-                        state.ai_flag = 3;
-                        Some(0) // Skill01 虔诚
-                    }
-                    3 => {
-                        state.ai_flag = 4;
-                        if ctx.living_teammates < 1 {
-                            Some(1) // Skill02 渐臻虔诚
-                        } else if ctx.has_unsoulfreed_statue {
-                            Some(3) // Skill04 坚韧灵魂
-                        } else {
-                            Some(1) // Skill02 渐臻虔诚
-                        }
-                    }
-                    4 => {
-                        state.ai_flag = 5;
-                        Some(4) // Skill05 纯美的勇气赞歌
-                    }
-                    5 => {
-                        state.ai_flag = 6;
-                        Some(0) // Skill01 虔诚
-                    }
-                    6 => {
-                        state.ai_flag = 7;
-                        Some(1) // Skill02 渐臻虔诚
-                    }
-                    7 => {
-                        state.ai_flag = 8;
-                        if ctx.living_teammates >= 4 {
-                            if ctx.has_unsoulfreed_statue {
-                                Some(3) // Skill04 坚韧灵魂
-                            } else {
-                                Some(1) // Skill02 渐臻虔诚
-                            }
-                        } else {
-                            Some(2) // Skill03 枪与盾
-                        }
-                    }
-                    8 => {
-                        state.ai_flag = 9;
-                        Some(0) // Skill01 虔诚
-                    }
-                    9 => {
-                        state.ai_flag = 10;
-                        if ctx.living_teammates < 1 {
-                            Some(0) // Skill01 虔诚
-                        } else if ctx.has_unsoulfreed_statue {
-                            Some(3) // Skill04 坚韧灵魂
-                        } else {
-                            Some(0) // Skill01 虔诚
-                        }
-                    }
-                    10 => {
-                        state.ai_flag = 11;
-                        Some(1) // Skill02 渐臻虔诚
-                    }
-                    11 => {
-                        state.ai_flag = 12;
-                        Some(0) // Skill01 虔诚
-                    }
-                    _ => {
-                        state.ai_flag = 1;
-                        Some(4) // Skill05 纯美的勇气赞歌
-                    }
-                }
-            } else {
-                match state.ai_flag {
-                    1 => {
-                        state.ai_flag = 2;
-                        if ctx.living_teammates >= 4 {
-                            Some(0) // Skill01 虔诚
-                        } else {
-                            Some(5) // Skill07 枪与盾 (Phase 2)
-                        }
-                    }
-                    2 => {
-                        state.ai_flag = 3;
-                        if ctx.living_teammates < 1 {
-                            Some(0) // Skill01 虔诚
-                        } else if ctx.has_unsoulfreed_statue {
-                            Some(3) // Skill04 坚韧灵魂
-                        } else {
-                            Some(0) // Skill01 虔诚
-                        }
-                    }
-                    3 => {
-                        state.ai_flag = 4;
-                        Some(1) // Skill02 渐臻虔诚
-                    }
-                    4 => {
-                        state.ai_flag = 5;
-                        Some(4) // Skill05 纯美的勇气赞歌
-                    }
-                    5 => {
-                        state.ai_flag = 6;
-                        if ctx.living_teammates < 1 {
-                            Some(0) // Skill01 虔诚
-                        } else if ctx.has_unsoulfreed_statue {
-                            Some(3) // Skill04 坚韧灵魂
-                        } else {
-                            Some(0) // Skill01 虔诚
-                        }
-                    }
-                    _ => {
-                        state.ai_flag = 1;
-                        Some(4) // Skill05 纯美的勇气赞歌
-                    }
-                }
-            }
-        }
         // 8034010 「石心十人」诡弈砂金: 2 actions/turn, 2 phases (Monster_W3_Aventurine_00_AI).
         // Skills: 0=Skill01 押以重注, 1=Skill02 分散投资, 2=Skill03 点数喷泉,
         //         3=Skill04 对赌时刻(P1), 4=Skill05 豪赌盛宴(P2), 5=Skill07 胜者通杀(P2).
-        EliteAiKind::AventurineBoss => {
-            if state.boss_phase <= 1 {
-                match state.ai_flag {
-                    1 => {
-                        state.ai_flag = 2;
-                        Some(0) // Skill01 押以重注
-                    }
-                    2 => {
-                        state.ai_flag = 3;
-                        Some(2) // Skill03 点数喷泉
-                    }
-                    3 => {
-                        state.ai_flag = 4;
-                        Some(1) // Skill02 分散投资
-                    }
-                    _ => {
-                        if ctx.has_more_actions {
-                            state.ai_flag = 4;
-                            Some(0) // Skill01 押以重注
-                        } else {
-                            state.ai_flag = 1;
-                            Some(3) // Skill04 对赌时刻
-                        }
-                    }
-                }
-            } else {
-                match state.ai_flag {
-                    1 => {
-                        state.ai_flag = 2;
-                        Some(1) // Skill02 分散投资
-                    }
-                    2 => {
-                        state.ai_flag = 3;
-                        Some(0) // Skill01 押以重注
-                    }
-                    3 => {
-                        state.ai_flag = 4;
-                        Some(2) // Skill03 点数喷泉
-                    }
-                    4 => {
-                        if ctx.has_more_actions {
-                            state.ai_flag = 4;
-                            Some(1) // Skill02 分散投资
-                        } else {
-                            state.ai_flag = 5;
-                            Some(4) // Skill05 豪赌盛宴
-                        }
-                    }
-                    5 => {
-                        state.ai_flag = 6;
-                        if ctx.aventurine_has_gamble_losers {
-                            Some(5) // Skill07 胜者通杀
-                        } else {
-                            Some(0) // Skill01 押以重注
-                        }
-                    }
-                    6 => {
-                        state.ai_flag = 3;
-                        Some(1) // Skill02 分散投资
-                    }
-                    _ => {
-                        state.ai_flag = 2;
-                        Some(1) // Skill02 分散投资
-                    }
-                }
-            }
-        }
         // 3014020 忆域迷因「何物朝向死亡」: 2-phase Boss, 2 actions/turn (Monster_W3_Death_00_AI).
         // Skills: [0]=Skill01 葬仪之吻, [1]=Skill02 沦没黑雨, [2]=Skill03 锋锐悼词,
         //         [3]=Skill04 光明消歇, [4]=Skill06 步入良夜, [5]=Skill07 如水逝于水中.
-        EliteAiKind::DeathMemeBoss => {
-            if state.boss_phase <= 1 {
-                match state.ai_flag {
-                    1 => {
-                        state.death_used_eulogy_in_cycle = false;
-                        state.ai_flag = 2;
-                        Some(1) // Skill02 沦没黑雨
-                    }
-                    2 => {
-                        state.ai_flag = 3;
-                        Some(0) // Skill01 葬仪之吻
-                    }
-                    3 => {
-                        state.ai_flag = 4;
-                        Some(0) // Skill01 葬仪之吻
-                    }
-                    4 => {
-                        state.ai_flag = 5;
-                        if state.death_sunset_active {
-                            Some(0) // Skill01 葬仪之吻
-                        } else {
-                            Some(3) // Skill04 光明消歇
-                        }
-                    }
-                    5 => {
-                        state.ai_flag = 6;
-                        Some(1) // Skill02 沦没黑雨
-                    }
-                    _ => {
-                        state.ai_flag = 1;
-                        if ctx.living_teammates < 1 && !state.death_used_eulogy_in_cycle {
-                            state.death_used_eulogy_in_cycle = true;
-                            Some(2) // Skill03 锋锐悼词
-                        } else {
-                            Some(0) // Skill01 葬仪之吻
-                        }
-                    }
-                }
-            } else {
-                match state.ai_flag {
-                    1 => {
-                        state.ai_flag = 2;
-                        Some(4) // Skill06 步入良夜 (ends turn)
-                    }
-                    2 => {
-                        state.ai_flag = 3;
-                        Some(5) // Skill07 如水逝于水中
-                    }
-                    3 => {
-                        state.ai_flag = 4;
-                        Some(0) // Skill01 葬仪之吻
-                    }
-                    4 => {
-                        state.ai_flag = 5;
-                        Some(0) // Skill01 葬仪之吻
-                    }
-                    5 => {
-                        state.ai_flag = 6;
-                        if ctx.living_teammates < 1 {
-                            Some(2) // Skill03 锋锐悼词
-                        } else {
-                            Some(1) // Skill02 沦没黑雨
-                        }
-                    }
-                    6 => {
-                        state.ai_flag = 7;
-                        Some(1) // Skill02 沦没黑雨
-                    }
-                    _ => {
-                        state.ai_flag = 1;
-                        state.death_end_turn_after_action = true;
-                        Some(0) // Skill01 葬仪之吻 (removes OneMorePerTurn)
-                    }
-                }
-            }
-        }
         // 3012030 永眠墓碣: never acts (301203002 一切逝去的时间).
         EliteAiKind::DeathTomb => Some(0),
         // 3024020 「星核猎手」萨姆: 1-phase Boss, Monster_W3_Sam_00_AI.
         // Skills: [0]=Skill01 轰炎推进, [1]=Skill02 天火, [2]=Skill03 焦土作战,
         //         [3]=Skill04 次级燃烧, [4]=Skill05 超新星过载.
-        EliteAiKind::SamBoss => {
-            if !state.enhanced_state {
-                match state.ai_flag {
-                    1 => {
-                        state.ai_flag = 2;
-                        Some(1) // Skill02 BHF-天火
-                    }
-                    _ => {
-                        state.ai_flag = 0;
-                        Some(3) // Skill04 DHGDR-次级燃烧
-                    }
-                }
-            } else {
-                match state.ai_flag {
-                    0 => {
-                        state.ai_flag = 3;
-                        Some(1) // Skill02 BHF-天火 (强化)
-                    }
-                    1 => {
-                        state.ai_flag = 2;
-                        Some(2) // Skill03 BBHF-焦土作战
-                    }
-                    2 => {
-                        state.ai_flag = 3;
-                        Some(1) // Skill02 BHF-天火 (强化)
-                    }
-                    3 => {
-                        state.ai_flag = 4;
-                        Some(0) // Skill01 BHF-轰炎推进
-                    }
-                    _ => {
-                        state.ai_flag = 1;
-                        Some(4) // Skill05 DHGDR-超新星过载
-                    }
-                }
-            }
-        }
         // 4015011 至高，至阳，天空的化身 (Aquila): 3-phase BigBoss, Monster_W4_DawnsEye_00_AI.
         // Skills:
         //   P1: [0]=Skill01P1 击三千里之火, [1]=Skill02P1 抟九万里之炎, [2]=Skill03P1 止长昼月之息,
@@ -8823,6 +8301,9 @@ fn build_verified_elite_kit(raw: &RawEnemy) -> Result<Option<EliteKitSpec>, Batt
     if let Some(spec) = luofu::build_kit(raw)? {
         return Ok(Some(spec));
     }
+    if let Some(spec) = penacony::build_kit(raw)? {
+        return Ok(Some(spec));
+    }
     let find_skill = |skill_id: &str| -> Result<&RawSkill, BattleError> {
         raw.skills
             .iter()
@@ -11476,233 +10957,11 @@ fn build_verified_elite_kit(raw: &RawEnemy) -> Result<Option<EliteKitSpec>, Batt
         // -> Skill03 -> Skill06 (+20 SPD 2t to 8022012) -> Skill01 -> Skill02 loop;
         // 5 stacks of 死灭本能 -> immediate Skill05 (300% Fire AoE + heals 侵蚀 pool + clears stacks).
         // Defeating all 8022012 exits 基因复制, clears 侵蚀, and applies 易伤 (cleared on Break recovery).
-        "3024030" => {
-            let s1 = find_skill("302403001")?; // 恶变鞘翅 params=[2.4, 0.3], spHit=10
-            let s2 = find_skill("302403002")?; // 饕虐外肢 params=[2.4, 1.8, 0.3], spHit=10
-            let s3 = find_skill("302403003")?; // 侵掠，撕碎，进食 params=[3, 0.4], spHit=10
-            let s4 = find_skill("302403004")?; // 分裂，腐化，吞吃 params=[0.5, 0.5, 2, 2]
-            let s5 = find_skill("302403005")?; // 荒潮到临，蝗灾示死 params=[3, 0.5], spHit=10
-            let s6 = find_skill("302403006")?; // 原始饥饿 params=[20, 2]
-            let sp1 = find_skill("302403007")?; // 旋覆甲壳 params=[0.01, 0.1, 0.15]
-            let sp3 = find_skill("302403009")?; // 诸界噩兆，蚀生虫鸣 params=[1, 5, 0.75, 0.25]
-            let s1_pre = find_skill("302403010")?; // Skill01Pre spHit=10
-            let summon_count = u8::try_from(param_turns(s4, 2)?).unwrap_or(2);
-            let instinct_per_hit = u8::try_from(param_turns(sp3, 0)?).unwrap_or(1);
-            let instinct_threshold = u8::try_from(param_turns(sp3, 1)?).unwrap_or(5);
-            let speed_flat_micros = u64::from(scaled_u32(
-                s6.params.first().copied().unwrap_or(20.0) * 1_000_000.0,
-                "speed",
-                &raw.id,
-            )?);
-            let skills = vec![
-                EnemySkillPlan {
-                    id: s1_pre.id.clone(),
-                    action: EnemySkillAction::SamSingleAttack {
-                        element: Element::Fire,
-                        multiplier_bp: param_bp(s1, 0)?,
-                        extra_per_sting_bp: 0,
-                        sp_hit_milli: sp_milli(s1_pre)?,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s1.id.clone(),
-                    action: EnemySkillAction::SamSingleAttack {
-                        element: Element::Fire,
-                        multiplier_bp: param_bp(s1, 0)?,
-                        extra_per_sting_bp: param_bp(s1, 1)?,
-                        sp_hit_milli: sp_milli(s1)?,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s2.id.clone(),
-                    action: EnemySkillAction::SamBlastAttack {
-                        element: Element::Fire,
-                        main_multiplier_bp: param_bp(s2, 0)?,
-                        adj_multiplier_bp: param_bp(s2, 1)?,
-                        extra_per_sting_bp: param_bp(s2, 2)?,
-                        sp_hit_milli: sp_milli(s2)?,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s3.id.clone(),
-                    action: EnemySkillAction::SamSingleAttack {
-                        element: Element::Fire,
-                        multiplier_bp: param_bp(s3, 0)?,
-                        extra_per_sting_bp: param_bp(s3, 1)?,
-                        sp_hit_milli: sp_milli(s3)?,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s4.id.clone(),
-                    action: EnemySkillAction::SamGeneReplication {
-                        speed_ratio_bp: param_bp(s4, 0)?,
-                        predator_break_bp: param_bp(s4, 1)?,
-                        summon_count,
-                        predator_turns: param_turns(s4, 3)?,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s5.id.clone(),
-                    action: EnemySkillAction::SamSwarmApocalypse {
-                        element: Element::Fire,
-                        multiplier_bp: param_bp(s5, 0)?,
-                        extra_per_sting_bp: param_bp(s5, 1)?,
-                        sp_hit_milli: sp_milli(s5)?,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s6.id.clone(),
-                    action: EnemySkillAction::SamPrimalHunger {
-                        speed_flat_micros,
-                        turns: param_turns(s6, 1)?,
-                    },
-                },
-            ];
-            Ok(Some(EliteKitSpec {
-                selector: EnemyActionSelector::Elite(EliteAiKind::SamSwarmBoss),
-                actions_per_turn: 2,
-                summon_specs: vec![
-                    "8022012".into(),
-                    "8022012".into(),
-                    "8022012".into(),
-                    "8022012".into(),
-                ],
-                passive: EnemyPassiveKind::SamSwarmBoss {
-                    erosion_ratio_bp: param_bp(sp1, 2)?,
-                    instinct_per_hit,
-                    instinct_threshold,
-                    exit_vuln_bp: param_bp(sp3, 3)?,
-                },
-                skills,
-            }))
-        }
         // 3025010 「齐响诗班」神主日 (Monster_W3_Sunday_00): 3 phases, 2 actions/turn in P1-2, 1/turn in P3.
         // P1-2: summons 4x 3022010 (shared HP), 3-layer toughness (60/layer), each layer break grants 在光明中行 team shield.
         // P2 adds Skill07 渐宽广 (尔在光明中 shield + DMG + DR + toughness lock) and Skill06 暴风骤雨的.
         // P3 (造物的工): 50% Max HP, 9-layer toughness (60% stance/layer = 36), all 7 weaknesses, 太初有力
         // (immediate action after every ally action, immune to ally delay, 7t countdown -> Skill10 太初有为 750% DEF-ignoring AoE).
-        "3025010" => {
-            let s1 = find_skill("302501001")?; // 幽雅的 params=[3], spHit=10
-            let s2 = find_skill("302501002")?; // 庄严的 params=[4], spHit=10
-            let s3 = find_skill("302501003")?; // 在梦中的 params=[2, 2]
-            let s4 = find_skill("302501004")?; // 渐快
-            let s42 = find_skill("302501005")?; // 渐强
-            let s5 = find_skill("302501006")?; // 翩翩起舞的 params=[2.4]
-            let s52 = find_skill("302501007")?; // 翩翩起舞的(失败)
-            let s6 = find_skill("302501008")?; // 暴风骤雨的 params=[5, 3, 0.75], spHit=15
-            let s7 = find_skill("302501009")?; // 渐宽广 params=[0.125, 0.3, 0.75]
-            let s9 = find_skill("302501011")?; // 太初有道
-            let s10 = find_skill("302501012")?; // 太初有为 params=[7.5], spHit=15
-            let sp1 = find_skill("302501013")?; // 造物的工 params=[0.3, 0.6, 9, 0.5]
-            let sp2 = find_skill("302501014")?; // 有如大梦 params=[0.75, 0.5, 1, 4, 2]
-            let p3_layers = u8::try_from(param_turns(sp1, 2)?).unwrap_or(9);
-            let p3_break_delay_bp = u16::try_from(param_bp(sp1, 0)?).unwrap_or(3_000);
-            let echo_break_delay_bp = u16::try_from(param_bp(sp2, 1)?).unwrap_or(5_000);
-            let light_dr_bp = 10_000_u32.saturating_sub(param_bp(s7, 2)?);
-            let skills = vec![
-                EnemySkillPlan {
-                    id: s1.id.clone(),
-                    action: EnemySkillAction::SingleAttack {
-                        element: Element::Imaginary,
-                        multiplier_bp: param_bp(s1, 0)?,
-                        sp_hit_milli: sp_milli(s1)?,
-                        on_hit: None,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s2.id.clone(),
-                    action: EnemySkillAction::AllAttack {
-                        element: Element::Imaginary,
-                        multiplier_bp: param_bp(s2, 0)?,
-                        sp_hit_milli: sp_milli(s2)?,
-                        on_hit: None,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s3.id.clone(),
-                    action: EnemySkillAction::InflictAlienDream {
-                        aoe: false,
-                        base_chance_bp: 10_000,
-                        turns: param_turns(s3, 1)?,
-                        vuln_bp: 5_000,
-                        heal_ratio_bp: 1_000,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s4.id.clone(),
-                    action: EnemySkillAction::SundayCharge {
-                        next_is_phase2: false,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s42.id.clone(),
-                    action: EnemySkillAction::SundayCharge {
-                        next_is_phase2: true,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s5.id.clone(),
-                    action: EnemySkillAction::SundayChorusDance {
-                        echo_multiplier_bp: param_bp(s5, 0)?,
-                        failed: false,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s52.id.clone(),
-                    action: EnemySkillAction::SundayChorusDance {
-                        echo_multiplier_bp: 0,
-                        failed: true,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s6.id.clone(),
-                    action: EnemySkillAction::SundayTempest {
-                        main_multiplier_bp: param_bp(s6, 0)?,
-                        echo_multiplier_bp: param_bp(s6, 1)?,
-                        sp_hit_milli: sp_milli(s6)?,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s7.id.clone(),
-                    action: EnemySkillAction::SundayInTheLight {
-                        shield_max_hp_bp: param_bp(s7, 0)?,
-                        dmg_bonus_bp: param_bp(s7, 1)?,
-                        dr_bp: light_dr_bp,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s9.id.clone(),
-                    action: EnemySkillAction::SundayWordCharge,
-                },
-                EnemySkillPlan {
-                    id: s10.id.clone(),
-                    action: EnemySkillAction::SundayWordUnleash {
-                        multiplier_bp: param_bp(s10, 0)?,
-                        sp_hit_milli: sp_milli(s10)?,
-                    },
-                },
-            ];
-            Ok(Some(EliteKitSpec {
-                selector: EnemyActionSelector::Elite(EliteAiKind::SundayBoss),
-                actions_per_turn: 2,
-                summon_specs: vec![
-                    "3022010".into(),
-                    "3022010".into(),
-                    "3022010".into(),
-                    "3022010".into(),
-                ],
-                passive: EnemyPassiveKind::SundayChoir {
-                    p12_layers: 3,
-                    p3_layers,
-                    p3_hp_ratio_bp: param_bp(sp1, 3)?,
-                    p3_stance_ratio_bp: param_bp(sp1, 1)?,
-                    p3_break_delay_bp,
-                    echo_break_delay_bp,
-                    shield_ratio_bp: param_bp(sp2, 1)?,
-                },
-                skills,
-            }))
-        }
         // 3024010 银枝: 2-phase Boss, 2 actions/turn (Monster_W2_Argenti_00_AI).
         // Skill01 虔诚 (400% Physical Single, SP 15);
         // Skill02 渐臻虔诚 (360%/180% Physical Blast, SP 10/10);
@@ -11710,78 +10969,6 @@ fn build_verified_elite_kit(raw: &RawEnemy) -> Result<Option<EliteKitSpec>, Batt
         // Skill04 坚韧灵魂 (Soulfrees 1 random un-Soulfreed statue);
         // Skill05 纯美的勇气赞歌 (360% Physical AoE, SP 10);
         // Skill07 枪与盾 (Phase 2: summons up to 4 random statues).
-        "3024010" => {
-            let s1 = find_skill("302401001")?; // 虔诚 params=[4], spHit=15
-            let s2 = find_skill("302401002")?; // 渐臻虔诚 params=[3.6, 1.8], spHit=10
-            let s3 = find_skill("302401003")?; // 枪与盾 params=[1, 0.5, 0.5]
-            let s4 = find_skill("302401004")?; // 坚韧灵魂 params=[3]
-            let s5 = find_skill("302401005")?; // 纯美的勇气赞歌 params=[3.6], spHit=10
-            let s7 = find_skill("302401007")?; // 枪与盾 (Phase 2)
-            let s2_sp = sp_milli(s2)?;
-            let skills = vec![
-                EnemySkillPlan {
-                    id: s1.id.clone(),
-                    action: EnemySkillAction::SingleAttack {
-                        element: Element::Physical,
-                        multiplier_bp: param_bp(s1, 0)?,
-                        sp_hit_milli: sp_milli(s1)?,
-                        on_hit: None,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s2.id.clone(),
-                    action: EnemySkillAction::BlastAttack {
-                        element: Element::Physical,
-                        main_multiplier_bp: param_bp(s2, 0)?,
-                        adjacent_multiplier_bp: param_bp(s2, 1)?,
-                        sp_hit_milli: s2_sp,
-                        adjacent_sp_hit_milli: s2_sp,
-                        on_hit: None,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s3.id.clone(),
-                    action: EnemySkillAction::ArgentiSummonStatues { count: 2 },
-                },
-                EnemySkillPlan {
-                    id: s4.id.clone(),
-                    action: EnemySkillAction::ArgentiSoulfree,
-                },
-                EnemySkillPlan {
-                    id: s5.id.clone(),
-                    action: EnemySkillAction::AllAttack {
-                        element: Element::Physical,
-                        multiplier_bp: param_bp(s5, 0)?,
-                        sp_hit_milli: sp_milli(s5)?,
-                        on_hit: None,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s7.id.clone(),
-                    action: EnemySkillAction::ArgentiSummonStatues { count: 4 },
-                },
-            ];
-            Ok(Some(EliteKitSpec {
-                selector: EnemyActionSelector::Elite(EliteAiKind::ArgentiBoss),
-                actions_per_turn: 2,
-                summon_specs: vec![
-                    "3021020".into(),
-                    "3021020".into(),
-                    "3021020".into(),
-                    "3021020".into(),
-                    "3021030".into(),
-                    "3021030".into(),
-                    "3021030".into(),
-                    "3021030".into(),
-                    "3021040".into(),
-                    "3021040".into(),
-                    "3021040".into(),
-                    "3021040".into(),
-                ],
-                passive: EnemyPassiveKind::ArgentiBoss,
-                skills,
-            }))
-        }
         // 8034010 「石心十人」诡弈砂金: 2-phase Boss, 2 actions/turn (Monster_W3_Aventurine_00_AI).
         // Skill01 押以重注 (350% Imaginary Single, SP 10);
         // Skill02 分散投资 (110% Imaginary Bounce: 5 hits P1 / 8 hits P2, SP 5/hit);
@@ -11790,92 +10977,6 @@ fn build_verified_elite_kit(raw: &RawEnemy) -> Result<Option<EliteKitSpec>, Batt
         // Skill05 豪赌盛宴 (P2 all-ally Gamble, summons 4x 8032030, delayRatio 0.4);
         // Skill06 败者退席 (P1 loser insert: 570% Imaginary, SP 20, 100% Imprisonment 30% delay);
         // Skill07 胜者通杀 (P2 losers AoE: 570% Imaginary, SP 20, 100% Imprisonment 30% delay).
-        "8034010" => {
-            let s1 = find_skill("803401001")?; // 押以重注 params=[3.5], spHit=10
-            let s2 = find_skill("803401002")?; // 分散投资 params=[1.1, 5, 8], spHit=5
-            let s3 = find_skill("803401003")?; // 点数喷泉 params=[2.5, 10]
-            let s4 = find_skill("803401004")?; // 对赌时刻 params=[1.5, 0]
-            let s5 = find_skill("803401005")?; // 豪赌盛宴 params=[0.5, 0.2, 2, 2], delayRatio=0.4
-            let s6 = find_skill("803401006")?; // 败者退席 params=[5.7, 1, 0.3], spHit=20
-            let s7 = find_skill("803401007")?; // 胜者通杀 params=[5.7, 1, 0.3], spHit=20
-            let phase1_hits = u8::try_from(param_turns(s2, 1)?).unwrap_or(5);
-            let phase2_hits = u8::try_from(param_turns(s2, 2)?).unwrap_or(8);
-            let energy_drain_milli = param_turns(s3, 1)?.saturating_mul(1_000);
-            let win_dmg_up_bp = param_bp(s5, 0)?;
-            let lose_vuln_bp = param_bp(s5, 1)?;
-            let win_turns = param_turns(s5, 2)?;
-            let lose_turns = param_turns(s5, 3)?;
-            let skills = vec![
-                EnemySkillPlan {
-                    id: s1.id.clone(),
-                    action: EnemySkillAction::SingleAttack {
-                        element: Element::Imaginary,
-                        multiplier_bp: param_bp(s1, 0)?,
-                        sp_hit_milli: sp_milli(s1)?,
-                        on_hit: None,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s2.id.clone(),
-                    action: EnemySkillAction::AventurineBounce {
-                        element: Element::Imaginary,
-                        multiplier_bp: param_bp(s2, 0)?,
-                        phase1_hits,
-                        phase2_hits,
-                        sp_hit_milli: sp_milli(s2)?,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s3.id.clone(),
-                    action: EnemySkillAction::AventurinePointsFountain {
-                        element: Element::Imaginary,
-                        multiplier_bp: param_bp(s3, 0)?,
-                        energy_drain_milli,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s4.id.clone(),
-                    action: EnemySkillAction::AventurineGambleSingle,
-                },
-                EnemySkillPlan {
-                    id: s5.id.clone(),
-                    action: EnemySkillAction::AventurineGambleAll {
-                        next_turn_delay_ratio_bp: 4_000, // delayRatio=0.4
-                    },
-                },
-                EnemySkillPlan {
-                    id: s7.id.clone(),
-                    action: EnemySkillAction::AventurineWinnerTakesAll {
-                        element: Element::Imaginary,
-                        multiplier_bp: param_bp(s7, 0)?,
-                        sp_hit_milli: sp_milli(s7)?,
-                        imprison_chance_bp: param_bp(s7, 1)?,
-                        imprison_delay_bp: param_u16_bp(s7, 2)?,
-                    },
-                },
-            ];
-            Ok(Some(EliteKitSpec {
-                selector: EnemyActionSelector::Elite(EliteAiKind::AventurineBoss),
-                actions_per_turn: 2,
-                summon_specs: vec![
-                    "8032030".into(),
-                    "8032030".into(),
-                    "8032030".into(),
-                    "8032030".into(),
-                ],
-                passive: EnemyPassiveKind::AventurineBoss {
-                    win_dmg_up_bp,
-                    win_turns,
-                    lose_vuln_bp,
-                    lose_turns,
-                    skill06_multiplier_bp: param_bp(s6, 0)?,
-                    skill06_sp_milli: sp_milli(s6)?,
-                    skill06_imprison_chance_bp: param_bp(s6, 1)?,
-                    skill06_imprison_delay_bp: param_u16_bp(s6, 2)?,
-                },
-                skills,
-            }))
-        }
         // 3014020 忆域迷因「何物朝向死亡」 (Monster_W3_Death_00) — 2-phase Boss, 2 actions/turn.
         // Verified against Monster_W3_Death_00_AI.json, Monster_W3_Death_00_Config.json,
         // and MonsterSkillConfig (301402001..301402009):
@@ -11887,81 +10988,6 @@ fn build_verified_elite_kit(raw: &RawEnemy) -> Result<Option<EliteKitSpec>, Batt
         // - Skill06 步入良夜 (301402006): Phase 2 【夜幕将临】; restores full Energy to all allies, locks first 2 acting allies, ends turn.
         // - Skill07 如水逝于水中 (301402007): captures locked allies (or up to 2 random allies if none locked) into 【梦死】.
         // - PassiveSkill02 无从凭吊的荒场 (301402009): param[0]=3; all allies in 【梦死】 or defeated -> immediate Defeat.
-        "3014020" => {
-            let s1 = find_skill("301402001")?;
-            let s2 = find_skill("301402002")?;
-            let s3 = find_skill("301402003")?;
-            let s4 = find_skill("301402004")?;
-            let s5 = find_skill("301402005")?;
-            let s6 = find_skill("301402006")?;
-            let s7 = find_skill("301402007")?;
-            let sp = find_skill("301402009")?;
-            let sunset_threshold = u8::try_from(param_turns(sp, 0)?).map_err(|_| {
-                BattleError::UnsupportedData("enemy 3014020 sunset threshold overflow".into())
-            })?;
-            let rescue_energy_milli = scaled_u32(
-                s5.params.get(1).copied().ok_or_else(|| {
-                    BattleError::UnsupportedData("enemy 3014020 missing rescue energy".into())
-                })? * 1_000.0,
-                "rescue_energy",
-                "3014020",
-            )?;
-            let skills = vec![
-                EnemySkillPlan {
-                    id: s1.id.clone(),
-                    action: EnemySkillAction::SingleAttack {
-                        element: Element::Physical,
-                        multiplier_bp: param_bp(s1, 0)?,
-                        sp_hit_milli: sp_milli(s1)?,
-                        on_hit: None,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s2.id.clone(),
-                    action: EnemySkillAction::AllAttack {
-                        element: Element::Physical,
-                        multiplier_bp: param_bp(s2, 0)?,
-                        sp_hit_milli: sp_milli(s2)?,
-                        on_hit: None,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s3.id.clone(),
-                    action: EnemySkillAction::DeathSharpEulogy {
-                        damage_bonus_bp: param_bp(s3, 0)?,
-                        turns: param_turns(s3, 1)?,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s4.id.clone(),
-                    action: EnemySkillAction::DeathFadingLight,
-                },
-                EnemySkillPlan {
-                    id: s6.id.clone(),
-                    action: EnemySkillAction::DeathEnterNightfall,
-                },
-                EnemySkillPlan {
-                    id: s7.id.clone(),
-                    action: EnemySkillAction::DeathWateryGrave,
-                },
-            ];
-            Ok(Some(EliteKitSpec {
-                selector: EnemyActionSelector::Elite(EliteAiKind::DeathMemeBoss),
-                actions_per_turn: 2,
-                summon_specs: vec![
-                    "3012030".into(),
-                    "3012030".into(),
-                    "3012030".into(),
-                    "3012030".into(),
-                ],
-                passive: EnemyPassiveKind::DeathMemeBoss {
-                    sunset_threshold,
-                    rescue_hp_ratio_bp: param_bp(s5, 0)?,
-                    rescue_energy_milli,
-                },
-                skills,
-            }))
-        }
         // 3024020 「星核猎手」萨姆 (Monster_W3_Sam_00) — 1-phase Boss, 1 action normal / 2 actions in Secondary Combustion.
         // Verified against Monster_W3_Sam_00_AI.json, Monster_W3_Sam_00_Config.json,
         // and MonsterSkillConfig (302402001..302402007):
@@ -11977,94 +11003,6 @@ fn build_verified_elite_kit(raw: &RawEnemy) -> Result<Option<EliteKitSpec>, Batt
         //   -90% non-self healing received.
         // - Skill06 SGE-熔火引擎 (302402007): SP-spending attacks reduce Molten Energy; at 0 or on Break,
         //   exits Secondary Combustion (60 toughness reduction on Molten Energy depletion), +50% Vulnerability, restores all SP.
-        "3024020" => {
-            let s1 = find_skill("302402001")?;
-            let s2 = find_skill("302402002")?;
-            let s3 = find_skill("302402003")?;
-            let s4 = find_skill("302402004")?;
-            let s5 = find_skill("302402005")?;
-            let sp = find_skill("302402006")?;
-            let exit_toughness_damage = u16::try_from(scaled_u32(
-                s4.params.get(2).copied().ok_or_else(|| {
-                    BattleError::UnsupportedData("enemy 3024020 missing exit toughness".into())
-                })? / 3.0,
-                "exit_toughness",
-                "3024020",
-            )?)
-            .map_err(|_| {
-                BattleError::UnsupportedData("enemy 3024020 exit toughness overflow".into())
-            })?;
-            let molten_energy_max = u8::try_from(param_turns(s4, 5)?).map_err(|_| {
-                BattleError::UnsupportedData("enemy 3024020 molten energy overflow".into())
-            })?;
-            let burn_multiplier_bp = u16::try_from(param_bp(s5, 1)?).map_err(|_| {
-                BattleError::UnsupportedData("enemy 3024020 burn multiplier overflow".into())
-            })?;
-            let skills = vec![
-                EnemySkillPlan {
-                    id: s1.id.clone(),
-                    action: EnemySkillAction::SingleAttack {
-                        element: Element::Fire,
-                        multiplier_bp: param_bp(s1, 0)?,
-                        sp_hit_milli: sp_milli(s1)?,
-                        on_hit: None,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s2.id.clone(),
-                    action: EnemySkillAction::SamCombustionBlastAttack {
-                        element: Element::Fire,
-                        normal_main_bp: param_bp(s2, 0)?,
-                        normal_adj_bp: param_bp(s2, 1)?,
-                        enhanced_main_bp: param_bp(s2, 2)?,
-                        enhanced_adj_bp: param_bp(s2, 3)?,
-                        sp_hit_milli: sp_milli(s2)?,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s3.id.clone(),
-                    action: EnemySkillAction::AllAttack {
-                        element: Element::Fire,
-                        multiplier_bp: param_bp(s3, 0)?,
-                        sp_hit_milli: sp_milli(s3)?,
-                        on_hit: None,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s4.id.clone(),
-                    action: EnemySkillAction::SamEnterSecondaryCombustion,
-                },
-                EnemySkillPlan {
-                    id: s5.id.clone(),
-                    action: EnemySkillAction::SamSupernovaOverload {
-                        element: Element::Fire,
-                        multiplier_bp: param_bp(s5, 0)?,
-                        sp_hit_milli: sp_milli(s5)?,
-                        burn_multiplier_bp,
-                        burn_turns: param_turns(s5, 2)?,
-                        burn_chance_bp: param_bp(s5, 3)?,
-                    },
-                },
-            ];
-            Ok(Some(EliteKitSpec {
-                selector: EnemyActionSelector::Elite(EliteAiKind::SamBoss),
-                actions_per_turn: 2,
-                summon_specs: Vec::new(),
-                passive: EnemyPassiveKind::SamSecondaryCombustion {
-                    speed_bonus_bp: param_bp(s4, 0)?,
-                    self_hp_cost_bp: param_bp(s4, 1)?,
-                    exit_toughness_damage,
-                    enhanced_dmg_bonus_bp: param_bp(s4, 3)?,
-                    exit_vuln_bp: param_bp(s4, 4)?,
-                    molten_energy_max,
-                    burning_sp_hp_floor_bp: param_bp(sp, 0)?,
-                    burning_sp_bonus_fire_bp: param_bp(sp, 2)?,
-                    burning_sp_hp_cost_atk_bp: param_bp(sp, 3)?,
-                    heal_reduction_bp: param_bp(sp, 4)?,
-                },
-                skills,
-            }))
-        }
         // 4015011 至高，至阳，天空的化身 (Aquila, Monster_W4_DawnsEye_03): 3-phase BigBoss, 2 actions/turn.
         // Verified against MonsterTemplateConfig/MonsterConfig/MonsterSkillConfig/Monster_W4_DawnsEye_00_AI:
         // - Phase 1 (晴天): 温度 +1/turn, +1% ally DMG/deg, non-lethal 太阳风暴 Fire DoT, 氦闪 charge + 阳雷之鸦 (4012080)
