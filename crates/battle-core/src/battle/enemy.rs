@@ -290,6 +290,20 @@ pub(super) struct EnemyRuntimeState {
     pub apoli_gluttonous_eyes: u8,
     pub apoli_instability_charges: u8,
     pub guiji_charged: bool,
+    pub as_doomsday_enhance_level: u8,
+    pub as_doomsday_charged: bool,
+    pub as_doomsday_broken_vuln_active: bool,
+    pub as_starcrusher_eggs: u8,
+    pub as_starcrusher_charged: bool,
+    pub as_starcrusher_broken_vuln_active: bool,
+    pub as_starcrusher_growth_stacks: u8,
+    pub as_starcrusher_growth_atk_bp: u32,
+    pub as_cocolia_broken_vuln_active: bool,
+    pub as_cocolia_charged: bool,
+    pub as_cocolia_charge_dmg_bp: u32,
+    pub as_cocolia_suppressed_weaknesses: [bool; Element::COUNT],
+    pub as_cocolia_gepard_guard_active: bool,
+    pub as_cocolia_phase2_imaginary: bool,
 }
 
 impl EnemyRuntimeState {
@@ -457,6 +471,8 @@ pub(super) struct EnemySelectContext {
     pub has_unsoulfreed_statue: bool,
     pub aventurine_has_gamble_losers: bool,
     pub evil_lotus_any_ally_happy_or_puppet: bool,
+    pub as_cocolia_any_ally_frozen: bool,
+    pub as_cocolia_living_ice_edges: usize,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1038,6 +1054,80 @@ pub(super) enum EnemyPassiveKind {
     GuijiComedian {
         tragedy_vuln_bp: u32,
         tragedy_turns: u8,
+    },
+    AsDoomsdayCore {
+        unbroken_dr_bp: u32,
+        broken_vuln_bp: u32,
+        broken_delay_bp: u32,
+        tenacity_base_dr_bp: u32,
+        tenacity_per_weak_bp: u32,
+        collision_mult_bp: u32,
+        collision_delay_bp: u16,
+        collision_dot_bp: u16,
+    },
+    AsDoomsdayPart {
+        is_quantum_mark: bool,
+        is_imaginary_mark: bool,
+        has_safeguard: bool,
+        unbroken_dr_bp: u32,
+        broken_vuln_bp: u32,
+        broken_delay_bp: u32,
+        tenacity_base_dr_bp: u32,
+        tenacity_per_weak_bp: u32,
+        collision_mult_bp: u32,
+        collision_delay_bp: u16,
+        collision_dot_bp: u16,
+    },
+    AsStarcrusherBoss {
+        phase2_max_hp_ratio_bp: u32,
+        stance_layers: u8,
+        unbroken_dr_bp: u32,
+        broken_vuln_bp: u32,
+        broken_delay_bp: u32,
+        turn_end_eggs: u8,
+        max_eggs: u8,
+        break_vuln_stacks: u8,
+        break_vuln_per_stack_bp: u32,
+        break_vuln_max_stacks: u8,
+        break_vuln_turns: u32,
+        deathrattle_max_hp_ratio_bp: u32,
+        deathrattle_toughness: u16,
+        deathrattle_vuln_stacks: u8,
+        deathrattle_vuln_per_stack_bp: u32,
+        deathrattle_vuln_max_stacks: u8,
+        deathrattle_vuln_turns: u32,
+    },
+    AsStarcrusherGnawSting {
+        death_hp_ratio_bp: u32,
+        death_vuln_per_stack_bp: u32,
+        death_vuln_turns: u32,
+        death_vuln_max_stacks: u8,
+        death_party_heal_bp: u32,
+    },
+    AsStarcrusherLesserSting {
+        death_hp_ratio_bp: u32,
+        death_vuln_per_stack_bp: u32,
+        death_vuln_turns: u32,
+        death_vuln_max_stacks: u8,
+        death_party_sp: u8,
+    },
+    AsCocoliaBoss {
+        unbroken_dr_bp: u32,
+        broken_vuln_bp: u32,
+        broken_delay_bp: u32,
+        ice_edge_death_toughness: u16,
+        tenacity_base_dr_bp: u32,
+        tenacity_per_weak_bp: u32,
+        freeze_dmg_bonus_bp: u32,
+    },
+    AsCocoliaGepard {
+        tenacity_base_dr_bp: u32,
+        tenacity_per_weak_bp: u32,
+    },
+    AsCocoliaIceEdge {
+        is_first: bool,
+        tenacity_base_dr_bp: u32,
+        tenacity_per_weak_bp: u32,
     },
 }
 
@@ -2645,6 +2735,98 @@ pub(super) enum EnemySkillAction {
         sp_hit_milli: u32,
     },
     EvilLotusBudBloom,
+    AsDoomsdayCoreRecover,
+    AsDoomsdayRightHandAttack {
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+        enchant_count: u8,
+    },
+    AsDoomsdayLeftHandAttack {
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+        inflict_enchant: bool,
+    },
+    AsDoomsdayEngineBuff {
+        target_right: bool,
+        target_left: bool,
+    },
+    AsDoomsdayEngineCurse,
+    AsDoomsdayEngineSingle {
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+    },
+    AsDoomsdayEngineCharge,
+    AsDoomsdayEngineAoe {
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+        inflict_curse: bool,
+    },
+    AsStarcrusherRadiantVenom {
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+        entangle_delay_bp: u16,
+        entangle_dot_bp: u16,
+    },
+    AsStarcrusherCannibalism {
+        growth_atk_bp: u32,
+    },
+    AsStarcrusherNestCharge {
+        eggs_gain: u8,
+        next_turn_delay_ratio_bp: u32,
+    },
+    AsStarcrusherCollapseAoe {
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+    },
+    AsStarcrusherGnawAttack {
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+        entangle_delay_bp: u16,
+        entangle_dot_bp: u16,
+    },
+    AsStarcrusherLesserCharge,
+    AsStarcrusherLesserDetonate {
+        main_multiplier_bp: u32,
+        adjacent_multiplier_bp: u32,
+        sp_hit_milli: u32,
+        outrage_turns: u32,
+    },
+    AsCocoliaSingleWithExtra {
+        element: Element,
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+        freeze_chance_bp: u32,
+        freeze_turns: u32,
+        freeze_dot_bp: u16,
+        imprison_chance_bp: u32,
+        imprison_delay_bp: u16,
+        imprison_slow_bp: u16,
+    },
+    AsCocoliaSummonIceEdges,
+    AsCocoliaShatterBlast {
+        main_multiplier_bp: u32,
+        adjacent_multiplier_bp: u32,
+        sp_hit_milli: u32,
+    },
+    AsCocoliaCharge {
+        damage_bonus_bp: u32,
+    },
+    AsCocoliaUltimateAoe {
+        element: Element,
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+    },
+    AsCocoliaGepardGuard {
+        shield_ratio_bp: u32,
+    },
+    AsCocoliaGepardCounter {
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+    },
+    AsCocoliaIceEdgeAoe {
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -2758,6 +2940,16 @@ pub(super) enum EliteAiKind {
     EvilLotusBud,
     ApoliBoss,
     GuijiBoss,
+    AsDoomsdayCore,
+    AsDoomsdayRightHand,
+    AsDoomsdayEngine,
+    AsDoomsdayLeftHand,
+    AsStarcrusherBoss,
+    AsStarcrusherGnawSting,
+    AsStarcrusherLesserSting,
+    AsCocoliaBoss,
+    AsCocoliaGepard,
+    AsCocoliaIceEdge,
 }
 
 #[derive(Clone, Debug)]
@@ -2890,6 +3082,16 @@ impl OfficialEnemyKit {
                 EnemyPassiveKind::JudgeOfOblivionPassive { unbroken_dr_bp, .. } => {
                     (false, 0, unbroken_dr_bp)
                 }
+                EnemyPassiveKind::AsDoomsdayCore { unbroken_dr_bp, .. }
+                | EnemyPassiveKind::AsStarcrusherBoss { unbroken_dr_bp, .. }
+                | EnemyPassiveKind::AsCocoliaBoss { unbroken_dr_bp, .. } => {
+                    (false, 0, unbroken_dr_bp)
+                }
+                EnemyPassiveKind::AsDoomsdayPart {
+                    has_safeguard: true,
+                    unbroken_dr_bp,
+                    ..
+                } => (false, 0, unbroken_dr_bp),
                 _ => (false, 0, 0),
             };
         let (war_armor_layers, war_armor_base_max) = match self.passive {
@@ -3057,11 +3259,13 @@ impl OfficialEnemyKit {
             toughness_layers_remaining: match self.passive {
                 EnemyPassiveKind::SundayChoir { p12_layers, .. } => p12_layers,
                 EnemyPassiveKind::JudgeOfOblivionPassive { stance_layers, .. } => stance_layers,
+                EnemyPassiveKind::AsStarcrusherBoss { stance_layers, .. } => stance_layers,
                 _ => 0,
             },
             layer_max_toughness: match self.passive {
                 EnemyPassiveKind::SundayChoir { .. }
-                | EnemyPassiveKind::JudgeOfOblivionPassive { .. } => self.max_toughness,
+                | EnemyPassiveKind::JudgeOfOblivionPassive { .. }
+                | EnemyPassiveKind::AsStarcrusherBoss { .. } => self.max_toughness,
                 _ => 0,
             },
             sunday_time_pause_active: false,
@@ -3166,6 +3370,20 @@ impl OfficialEnemyKit {
             apoli_gluttonous_eyes: 0,
             apoli_instability_charges: 0,
             guiji_charged: false,
+            as_doomsday_enhance_level: 0,
+            as_doomsday_charged: false,
+            as_doomsday_broken_vuln_active: false,
+            as_starcrusher_eggs: 0,
+            as_starcrusher_charged: false,
+            as_starcrusher_broken_vuln_active: false,
+            as_starcrusher_growth_stacks: 0,
+            as_starcrusher_growth_atk_bp: 0,
+            as_cocolia_broken_vuln_active: false,
+            as_cocolia_charged: false,
+            as_cocolia_charge_dmg_bp: 0,
+            as_cocolia_suppressed_weaknesses: [false; Element::COUNT],
+            as_cocolia_gepard_guard_active: false,
+            as_cocolia_phase2_imaginary: false,
         }
     }
 
@@ -6817,6 +7035,259 @@ fn select_elite_skill(
                 }
             }
         }
+        // 8015012 诛尽杀绝的灭星兽: when exposed (all 3 parts down), recovers & revives parts on turn.
+        EliteAiKind::AsDoomsdayCore => Some(0),
+        // 8012146 灾虐的右手: uses Skill01 (Lv0) / Skill02 (Lv1) / Skill03 (Lv2).
+        EliteAiKind::AsDoomsdayRightHand => match state.as_doomsday_enhance_level {
+            0 => Some(0),
+            1 => Some(1),
+            _ => Some(2),
+        },
+        // 8012147 黎明的左手: uses Skill04 (Lv0) / Skill05 (Lv1) / Skill06 (Lv2).
+        EliteAiKind::AsDoomsdayLeftHand => match state.as_doomsday_enhance_level {
+            0 => Some(0),
+            1 => Some(1),
+            _ => Some(2),
+        },
+        // 8013145 反物质引擎:
+        // Phase 1: Skill07(0) -> Skill08(1) -> Skill13(6) -> Skill10(3)
+        // Phase 2: Skill09(2) -> Skill11(4) -> Skill12(5) -> Skill14(7)
+        EliteAiKind::AsDoomsdayEngine => {
+            if state.as_doomsday_charged {
+                state.as_doomsday_charged = false;
+                return Some(5); // Skill12 末日临空
+            }
+            let flag = state.ai_flag;
+            if state.boss_phase >= 2 {
+                match flag {
+                    1 => {
+                        state.ai_flag = 2;
+                        Some(2) // Skill09 引擎升变
+                    }
+                    2 => {
+                        state.ai_flag = 3;
+                        state.as_doomsday_charged = true;
+                        Some(4) // Skill11 灾虐前兆
+                    }
+                    _ => {
+                        state.ai_flag = 1;
+                        Some(7) // Skill14 群集感染
+                    }
+                }
+            } else {
+                match flag {
+                    1 => {
+                        state.ai_flag = 2;
+                        Some(0) // Skill07 虚明裂变
+                    }
+                    2 => {
+                        state.ai_flag = 3;
+                        Some(1) // Skill08 灾厄侵袭
+                    }
+                    3 => {
+                        state.ai_flag = 4;
+                        Some(6) // Skill13 末日诅咒
+                    }
+                    _ => {
+                        state.ai_flag = 1;
+                        Some(3) // Skill10 顺逆湮灭
+                    }
+                }
+            }
+        }
+        // 8025011 遮天蔽日的噬星蠹 (Monster_SW_Boss_01_AI_IF.json):
+        // skills: 0=Skill01 王虫炮, 1=Skill02 辐裂蛰毒, 2=Skill03 热解死光,
+        //         3=Skill07 同类相食, 4=Skill05 筑巢育卵, 5=Skill06 坍星之卵
+        EliteAiKind::AsStarcrusherBoss => {
+            let has_eggs = state.as_starcrusher_eggs > 0;
+            if state.boss_phase >= 2 {
+                match state.ai_flag {
+                    1 => {
+                        if has_eggs {
+                            state.ai_flag = 2;
+                            Some(3)
+                        } else {
+                            state.ai_flag = 3;
+                            Some(0)
+                        }
+                    }
+                    2 => {
+                        state.ai_flag = 3;
+                        Some(0)
+                    }
+                    3 => {
+                        state.ai_flag = 4;
+                        Some(1)
+                    }
+                    4 => {
+                        if has_eggs {
+                            state.ai_flag = 5;
+                            Some(3)
+                        } else {
+                            state.ai_flag = 6;
+                            Some(2)
+                        }
+                    }
+                    5 => {
+                        state.ai_flag = 6;
+                        Some(2)
+                    }
+                    6 => {
+                        if ctx.has_more_actions {
+                            if has_eggs {
+                                state.ai_flag = 5;
+                                Some(3)
+                            } else {
+                                state.ai_flag = 6;
+                                Some(2)
+                            }
+                        } else {
+                            state.ai_flag = 7;
+                            Some(4) // Skill05 筑巢育卵
+                        }
+                    }
+                    7 if has_eggs => {
+                        state.ai_flag = 8;
+                        Some(3)
+                    }
+                    _ => {
+                        state.ai_flag = 1;
+                        Some(5) // Skill06 坍星之卵
+                    }
+                }
+            } else {
+                match state.ai_flag {
+                    1 => {
+                        if has_eggs {
+                            state.ai_flag = 2;
+                            Some(3)
+                        } else {
+                            state.ai_flag = 3;
+                            Some(0)
+                        }
+                    }
+                    2 => {
+                        state.ai_flag = 3;
+                        Some(0)
+                    }
+                    3 => {
+                        state.ai_flag = 4;
+                        Some(1)
+                    }
+                    4 => {
+                        if has_eggs {
+                            state.ai_flag = 5;
+                            Some(3)
+                        } else {
+                            state.ai_flag = 6;
+                            Some(2)
+                        }
+                    }
+                    5 => {
+                        state.ai_flag = 6;
+                        Some(2)
+                    }
+                    _ => {
+                        state.ai_flag = 1;
+                        Some(1)
+                    }
+                }
+            }
+        }
+        // 8022031 蚀蛰虫 (IF): Skill01 角击
+        EliteAiKind::AsStarcrusherGnawSting => Some(0),
+        // 8022021 次蛰虫 (IF): Skill01 预备兵器 -> Skill02 引爆扩散
+        EliteAiKind::AsStarcrusherLesserSting => {
+            if state.aux_flag {
+                state.aux_flag = false;
+                Some(1)
+            } else {
+                state.aux_flag = true;
+                Some(0)
+            }
+        }
+        // 1004014 无望冽风的幻灭者 (Monster_W1_CocoliaP1_00_IF_02_AI.json):
+        // skills: 0=Skill01 刺骨凝血的寒芒, 1=Skill02 漫长冰期的预兆, 2=Skill03 无尽长冬的绝罚,
+        //         3=Skill04 永囚于此的白霜, 4=Skill05 雪国圣徒的烈怒, 5=Skill07 碎冰震荡,
+        //         6=P2 创世和弦(Img Single+Imprison), 7=P2 创世绝响(Img AoE)
+        EliteAiKind::AsCocoliaBoss => {
+            let flag = state.ai_flag;
+            let p2 = state.boss_phase >= 2;
+            match flag {
+                1 => {
+                    state.ai_flag = 2;
+                    if ctx.as_cocolia_living_ice_edges < 2 {
+                        Some(1) // Skill02 漫长冰期的预兆
+                    } else if p2 {
+                        Some(6) // 创世和弦
+                    } else {
+                        Some(3) // Skill04 永囚于此的白霜
+                    }
+                }
+                2 => {
+                    state.ai_flag = 3;
+                    Some(0) // Skill01 刺骨凝血的寒芒
+                }
+                3 => {
+                    state.ai_flag = 4;
+                    if p2 { Some(6) } else { Some(3) }
+                }
+                4 => {
+                    state.ai_flag = 5;
+                    Some(0) // Skill01
+                }
+                5 => {
+                    state.ai_flag = 6;
+                    if !p2 && ctx.as_cocolia_any_ally_frozen {
+                        Some(5) // Skill07 碎冰震荡
+                    } else if p2 {
+                        Some(6)
+                    } else {
+                        Some(3)
+                    }
+                }
+                6 => {
+                    if ctx.has_more_actions {
+                        Some(if p2 { 6 } else { 3 })
+                    } else {
+                        state.ai_flag = 7;
+                        Some(4) // Skill05 蓄力
+                    }
+                }
+                7 => {
+                    state.ai_flag = 8;
+                    Some(if p2 { 7 } else { 2 }) // Skill03 / P2 创世绝响
+                }
+                _ => {
+                    state.ai_flag = 1;
+                    Some(0)
+                }
+            }
+        }
+        // 1004026 杰帕德 (AS): Skill01(0) -> Skill03 戍卫气场(2) -> Skill08 以牙还牙(3) -> Skill02 霜之惩击(1)
+        EliteAiKind::AsCocoliaGepard => {
+            let flag = state.ai_flag;
+            match flag {
+                1 => {
+                    state.ai_flag = 2;
+                    Some(0)
+                }
+                2 => {
+                    state.ai_flag = 3;
+                    Some(2)
+                }
+                3 => {
+                    state.ai_flag = 4;
+                    Some(3)
+                }
+                _ => {
+                    state.ai_flag = 1;
+                    Some(1)
+                }
+            }
+        }
+        // 1002015 / 1002016 冰锋 (AS): Skill04 冰风
+        EliteAiKind::AsCocoliaIceEdge => Some(0),
     }
 }
 
@@ -6931,7 +7402,7 @@ fn catalog() -> Result<&'static EnemyCatalog, BattleError> {
 /// Xianzhou regular units + Batch 10 of 5 Jarilo-VI / Xianzhou Elites & IPC Performance Point team)
 /// whose AI state machines, skill multipliers, hit splits, passive hooks, and secondary effects
 /// have been verified against `ConfigAI`, `ConfigCharacter`, and `ConfigAbility`.
-const VERIFIED_OFFICIAL_ENEMIES: [&str; 141] = [
+const VERIFIED_OFFICIAL_ENEMIES: [&str; 144] = [
     "8001010", // 炎华造物
     "8001020", // 霜晶造物
     "1002040", // 银鬃近卫
@@ -7093,6 +7564,10 @@ const VERIFIED_OFFICIAL_ENEMIES: [&str; 141] = [
     // Batch 31: Planarcadia Bosses (Apoli & Guiji)
     "5034010", // 堕神之血•亚婆离
     "8015030", // 万色返空主，归寂
+    // Batch 32: Apocalyptic Shadow Bosses (Space Station & Jarilo-VI)
+    "8015012", // 诛尽杀绝的灭星兽
+    "8025011", // 遮天蔽日的噬星蠹
+    "1004014", // 无望冽风的幻灭者
 ];
 
 pub fn supports_official_enemy(enemy_id: &str) -> bool {
@@ -9164,6 +9639,621 @@ pub(super) fn build_official_enemy_summon(
             skills: vec![EnemySkillPlan {
                 id: "502201001".into(),
                 action: EnemySkillAction::EvilLotusBudBloom,
+            }],
+        };
+        let stats = Stats {
+            level: enemy.level,
+            hp,
+            base_hp: hp,
+            attack,
+            base_attack: attack,
+            defense,
+            base_defense: defense,
+            base_aggro: 100,
+            base_speed_micros: speed_micros,
+            flat_speed_micros: 0,
+            resist_bp,
+            crit_rate_bp: 0,
+            crit_damage_bp: 0,
+            element_damage_bp: [0; Element::COUNT],
+            break_effect_bp: 0,
+            effect_hit_rate_bp: ehr_bp,
+            effect_resistance_bp: eres_bp,
+            energy_regeneration_bp: 0,
+        };
+        return Ok((kit, stats));
+    }
+    if matches!(enemy.enemy_id.as_str(), "8012146" | "8013145" | "8012147") {
+        // 8012146 灾虐的右手 / 8013145 反物质引擎 / 8012147 黎明的左手 (parts of 8015012 诛尽杀绝的灭星兽).
+        // Verified against 4.7.0 MonsterTemplateConfig, MonsterConfig, and MonsterSkillConfig.
+        let catalog = catalog()?;
+        let curves = catalog.level_curves.get(&1).ok_or_else(|| {
+            BattleError::UnsupportedData(format!(
+                "enemy {} missing hardLevelGroup 1",
+                enemy.enemy_id
+            ))
+        })?;
+        let curve = curves
+            .get(usize::from(enemy.level - 1))
+            .filter(|row| row.level == enemy.level)
+            .ok_or_else(|| {
+                BattleError::InvalidInput(format!(
+                    "enemy {} missing level curve {}",
+                    enemy.enemy_id, enemy.level
+                ))
+            })?;
+        let is_engine = enemy.enemy_id == "8013145";
+        let is_right = enemy.enemy_id == "8012146";
+        let hp_base = if is_engine { 1674.0 } else { 1395.0 };
+        let stance_base = if is_engine { 420.0 } else { 300.0 };
+        let hp = scaled_u32(hp_base * curve.hp_ratio, "hp", &enemy.enemy_id)?;
+        let attack = scaled_u32(18.0 * curve.attack_ratio, "attack", &enemy.enemy_id)?;
+        let defense = scaled_u32(210.0 * curve.defense_ratio, "defense", &enemy.enemy_id)?;
+        let speed_micros = scaled_u64(
+            90.0 * curve.speed_ratio * 1_000_000.0,
+            "speed",
+            &enemy.enemy_id,
+        )?;
+        let toughness = u16::try_from(scaled_u32(
+            stance_base * curve.stance_ratio / 3.0,
+            "toughness",
+            &enemy.enemy_id,
+        )?)
+        .map_err(|_| {
+            BattleError::InvalidInput(format!("enemy {} toughness overflow", enemy.enemy_id))
+        })?;
+        let ehr_bp = ratio_to_bp(
+            curve.status_probability,
+            "statusProbability",
+            &enemy.enemy_id,
+        )?;
+        let eres_bp = ratio_to_bp(
+            0.2 + curve.status_resistance,
+            "statusResistance",
+            &enemy.enemy_id,
+        )?;
+        let mut weaknesses = [false; Element::COUNT];
+        weaknesses[Element::Physical.index()] = true;
+        weaknesses[Element::Fire.index()] = true;
+        if is_right || is_engine {
+            weaknesses[Element::Ice.index()] = true;
+        }
+        if !is_right {
+            weaknesses[Element::Wind.index()] = true;
+        }
+        let mut resist_bp = [0_i16; Element::COUNT];
+        resist_bp[Element::Thunder.index()] = 4_000;
+        if is_right {
+            resist_bp[Element::Wind.index()] = 2_000;
+            resist_bp[Element::Quantum.index()] = 4_000;
+            resist_bp[Element::Imaginary.index()] = 6_000;
+        } else if is_engine {
+            resist_bp[Element::Quantum.index()] = 6_000;
+            resist_bp[Element::Imaginary.index()] = 6_000;
+        } else {
+            resist_bp[Element::Ice.index()] = 2_000;
+            resist_bp[Element::Quantum.index()] = 6_000;
+            resist_bp[Element::Imaginary.index()] = 4_000;
+        }
+        let (selector, skills) = if is_right {
+            (
+                EnemyActionSelector::Elite(EliteAiKind::AsDoomsdayRightHand),
+                vec![
+                    EnemySkillPlan {
+                        id: "801214601".into(),
+                        action: EnemySkillAction::AsDoomsdayRightHandAttack {
+                            multiplier_bp: 26_000,
+                            sp_hit_milli: 5_000,
+                            enchant_count: 0,
+                        },
+                    },
+                    EnemySkillPlan {
+                        id: "801214602".into(),
+                        action: EnemySkillAction::AsDoomsdayRightHandAttack {
+                            multiplier_bp: 26_000,
+                            sp_hit_milli: 10_000,
+                            enchant_count: 2,
+                        },
+                    },
+                    EnemySkillPlan {
+                        id: "801214603".into(),
+                        action: EnemySkillAction::AsDoomsdayRightHandAttack {
+                            multiplier_bp: 30_000,
+                            sp_hit_milli: 15_000,
+                            enchant_count: 3,
+                        },
+                    },
+                ],
+            )
+        } else if is_engine {
+            (
+                EnemyActionSelector::Elite(EliteAiKind::AsDoomsdayEngine),
+                vec![
+                    EnemySkillPlan {
+                        id: "801314501".into(),
+                        action: EnemySkillAction::AsDoomsdayEngineBuff {
+                            target_right: true,
+                            target_left: false,
+                        },
+                    },
+                    EnemySkillPlan {
+                        id: "801314502".into(),
+                        action: EnemySkillAction::AsDoomsdayEngineBuff {
+                            target_right: false,
+                            target_left: true,
+                        },
+                    },
+                    EnemySkillPlan {
+                        id: "801314503".into(),
+                        action: EnemySkillAction::AsDoomsdayEngineBuff {
+                            target_right: true,
+                            target_left: true,
+                        },
+                    },
+                    EnemySkillPlan {
+                        id: "801314504".into(),
+                        action: EnemySkillAction::AsDoomsdayEngineSingle {
+                            multiplier_bp: 44_000,
+                            sp_hit_milli: 20_000,
+                        },
+                    },
+                    EnemySkillPlan {
+                        id: "801314505".into(),
+                        action: EnemySkillAction::AsDoomsdayEngineCharge,
+                    },
+                    EnemySkillPlan {
+                        id: "801314506".into(),
+                        action: EnemySkillAction::AsDoomsdayEngineAoe {
+                            multiplier_bp: 56_000,
+                            sp_hit_milli: 15_000,
+                            inflict_curse: true,
+                        },
+                    },
+                    EnemySkillPlan {
+                        id: "801314507".into(),
+                        action: EnemySkillAction::AsDoomsdayEngineCurse,
+                    },
+                    EnemySkillPlan {
+                        id: "801314508".into(),
+                        action: EnemySkillAction::AsDoomsdayEngineAoe {
+                            multiplier_bp: 36_000,
+                            sp_hit_milli: 15_000,
+                            inflict_curse: false,
+                        },
+                    },
+                ],
+            )
+        } else {
+            (
+                EnemyActionSelector::Elite(EliteAiKind::AsDoomsdayLeftHand),
+                vec![
+                    EnemySkillPlan {
+                        id: "801214701".into(),
+                        action: EnemySkillAction::AsDoomsdayLeftHandAttack {
+                            multiplier_bp: 44_000,
+                            sp_hit_milli: 15_000,
+                            inflict_enchant: false,
+                        },
+                    },
+                    EnemySkillPlan {
+                        id: "801214702".into(),
+                        action: EnemySkillAction::AsDoomsdayLeftHandAttack {
+                            multiplier_bp: 48_000,
+                            sp_hit_milli: 20_000,
+                            inflict_enchant: true,
+                        },
+                    },
+                    EnemySkillPlan {
+                        id: "801214703".into(),
+                        action: EnemySkillAction::AsDoomsdayLeftHandAttack {
+                            multiplier_bp: 48_000,
+                            sp_hit_milli: 20_000,
+                            inflict_enchant: true,
+                        },
+                    },
+                ],
+            )
+        };
+        let kit = OfficialEnemyKit {
+            enemy_id: enemy.enemy_id.clone(),
+            rank_tier: if is_engine { 2 } else { 1 },
+            max_toughness: toughness,
+            weakness: weaknesses,
+            initial_delay_ratio_bp: 10_000,
+            actions_per_turn: 1,
+            starts_dormant: true,
+            prefers_team_target_lock: false,
+            summon_specs: Vec::new(),
+            passive: EnemyPassiveKind::AsDoomsdayPart {
+                is_quantum_mark: is_right,
+                is_imaginary_mark: !is_right && !is_engine,
+                has_safeguard: !is_engine,
+                unbroken_dr_bp: 5_000,
+                broken_vuln_bp: 10_000,
+                broken_delay_bp: 10_000,
+                tenacity_base_dr_bp: 2_000,
+                tenacity_per_weak_bp: 500,
+                collision_mult_bp: 12_000,
+                collision_delay_bp: 5_000,
+                collision_dot_bp: 6_000,
+            },
+            debuff_resist_bp: vec![("STAT_CTRL".into(), 10_000)],
+            selector,
+            skills,
+        };
+        let stats = Stats {
+            level: enemy.level,
+            hp,
+            base_hp: hp,
+            attack,
+            base_attack: attack,
+            defense,
+            base_defense: defense,
+            base_aggro: 100,
+            base_speed_micros: speed_micros,
+            flat_speed_micros: 0,
+            resist_bp,
+            crit_rate_bp: 0,
+            crit_damage_bp: 0,
+            element_damage_bp: [0; Element::COUNT],
+            break_effect_bp: 0,
+            effect_hit_rate_bp: ehr_bp,
+            effect_resistance_bp: eres_bp,
+            energy_regeneration_bp: 0,
+        };
+        return Ok((kit, stats));
+    }
+    if enemy.enemy_id == "8022031" || enemy.enemy_id == "8022021" {
+        // 8022031 蚀蛰虫 (IF) & 8022021 次蛰虫 (IF), summoned by 8025011 遮天蔽日的噬星蠹.
+        let catalog = catalog()?;
+        let curves = catalog.level_curves.get(&1).ok_or_else(|| {
+            BattleError::UnsupportedData(format!(
+                "enemy {} missing hardLevelGroup 1",
+                enemy.enemy_id
+            ))
+        })?;
+        let curve = curves
+            .get(usize::from(enemy.level - 1))
+            .filter(|row| row.level == enemy.level)
+            .ok_or_else(|| {
+                BattleError::InvalidInput(format!(
+                    "enemy {} missing level curve {}",
+                    enemy.enemy_id, enemy.level
+                ))
+            })?;
+        let is_gnaw = enemy.enemy_id == "8022031";
+        let hp = scaled_u32(
+            (if is_gnaw { 1255.5 } else { 1116.0 }) * curve.hp_ratio,
+            "hp",
+            &enemy.enemy_id,
+        )?;
+        let attack = scaled_u32(18.0 * curve.attack_ratio, "attack", &enemy.enemy_id)?;
+        let defense = scaled_u32(210.0 * curve.defense_ratio, "defense", &enemy.enemy_id)?;
+        let speed_micros = scaled_u64(
+            (if is_gnaw { 110.0 } else { 100.0 }) * curve.speed_ratio * 1_000_000.0,
+            "speed",
+            &enemy.enemy_id,
+        )?;
+        let toughness = u16::try_from(scaled_u32(
+            180.0 * curve.stance_ratio / 3.0,
+            "toughness",
+            &enemy.enemy_id,
+        )?)
+        .map_err(|_| {
+            BattleError::InvalidInput(format!("enemy {} toughness overflow", enemy.enemy_id))
+        })?;
+        let ehr_bp = ratio_to_bp(
+            curve.status_probability,
+            "statusProbability",
+            &enemy.enemy_id,
+        )?;
+        let eres_bp = ratio_to_bp(
+            (if is_gnaw { 0.1 } else { 0.2 }) + curve.status_resistance,
+            "statusResistance",
+            &enemy.enemy_id,
+        )?;
+        let mut weaknesses = [false; Element::COUNT];
+        weaknesses[Element::Physical.index()] = true;
+        weaknesses[Element::Imaginary.index()] = true;
+        let third_weak = if is_gnaw { Element::Ice } else { Element::Fire };
+        weaknesses[third_weak.index()] = true;
+        let mut resist_bp = [2_000_i16; Element::COUNT];
+        resist_bp[Element::Physical.index()] = 0;
+        resist_bp[Element::Imaginary.index()] = 0;
+        resist_bp[third_weak.index()] = 0;
+        let (passive, debuff_resist_bp, selector, skills) = if is_gnaw {
+            (
+                EnemyPassiveKind::AsStarcrusherGnawSting {
+                    death_hp_ratio_bp: 800,
+                    death_vuln_per_stack_bp: 1_000,
+                    death_vuln_turns: 3,
+                    death_vuln_max_stacks: 10,
+                    death_party_heal_bp: 1_000,
+                },
+                Vec::new(),
+                EnemyActionSelector::Elite(EliteAiKind::AsStarcrusherGnawSting),
+                vec![EnemySkillPlan {
+                    id: "802203101".into(),
+                    action: EnemySkillAction::AsStarcrusherGnawAttack {
+                        multiplier_bp: 16_000,
+                        sp_hit_milli: 10_000,
+                        entangle_delay_bp: 5_000,
+                        entangle_dot_bp: 3_000,
+                    },
+                }],
+            )
+        } else {
+            (
+                EnemyPassiveKind::AsStarcrusherLesserSting {
+                    death_hp_ratio_bp: 800,
+                    death_vuln_per_stack_bp: 1_000,
+                    death_vuln_turns: 3,
+                    death_vuln_max_stacks: 10,
+                    death_party_sp: 1,
+                },
+                vec![("STAT_CTRL_Frozen".into(), 7_500)],
+                EnemyActionSelector::Elite(EliteAiKind::AsStarcrusherLesserSting),
+                vec![
+                    EnemySkillPlan {
+                        id: "802202101".into(),
+                        action: EnemySkillAction::AsStarcrusherLesserCharge,
+                    },
+                    EnemySkillPlan {
+                        id: "802202102".into(),
+                        action: EnemySkillAction::AsStarcrusherLesserDetonate {
+                            main_multiplier_bp: 22_000,
+                            adjacent_multiplier_bp: 22_000,
+                            sp_hit_milli: 10_000,
+                            outrage_turns: 2,
+                        },
+                    },
+                ],
+            )
+        };
+        let kit = OfficialEnemyKit {
+            enemy_id: enemy.enemy_id.clone(),
+            rank_tier: 1,
+            max_toughness: toughness,
+            weakness: weaknesses,
+            initial_delay_ratio_bp: 10_000,
+            actions_per_turn: 1,
+            starts_dormant: true,
+            prefers_team_target_lock: false,
+            summon_specs: Vec::new(),
+            passive,
+            debuff_resist_bp,
+            selector,
+            skills,
+        };
+        let stats = Stats {
+            level: enemy.level,
+            hp,
+            base_hp: hp,
+            attack,
+            base_attack: attack,
+            defense,
+            base_defense: defense,
+            base_aggro: 100,
+            base_speed_micros: speed_micros,
+            flat_speed_micros: 0,
+            resist_bp,
+            crit_rate_bp: 0,
+            crit_damage_bp: 0,
+            element_damage_bp: [0; Element::COUNT],
+            break_effect_bp: 0,
+            effect_hit_rate_bp: ehr_bp,
+            effect_resistance_bp: eres_bp,
+            energy_regeneration_bp: 0,
+        };
+        return Ok((kit, stats));
+    }
+    if enemy.enemy_id == "1004026" {
+        // 1004026 杰帕德 (AS), summoned on battle start by 1004014 无望冽风的幻灭者.
+        let catalog = catalog()?;
+        let curves = catalog.level_curves.get(&1).ok_or_else(|| {
+            BattleError::UnsupportedData(format!(
+                "enemy {} missing hardLevelGroup 1",
+                enemy.enemy_id
+            ))
+        })?;
+        let curve = curves
+            .get(usize::from(enemy.level - 1))
+            .filter(|row| row.level == enemy.level)
+            .ok_or_else(|| {
+                BattleError::InvalidInput(format!(
+                    "enemy {} missing level curve {}",
+                    enemy.enemy_id, enemy.level
+                ))
+            })?;
+        let hp = scaled_u32(2790.0 * curve.hp_ratio, "hp", &enemy.enemy_id)?;
+        let attack = scaled_u32(18.0 * curve.attack_ratio, "attack", &enemy.enemy_id)?;
+        let defense = scaled_u32(210.0 * curve.defense_ratio, "defense", &enemy.enemy_id)?;
+        let speed_micros = scaled_u64(
+            125.0 * curve.speed_ratio * 1_000_000.0,
+            "speed",
+            &enemy.enemy_id,
+        )?;
+        let toughness = u16::try_from(scaled_u32(
+            600.0 * curve.stance_ratio / 3.0,
+            "toughness",
+            &enemy.enemy_id,
+        )?)
+        .map_err(|_| {
+            BattleError::InvalidInput(format!("enemy {} toughness overflow", enemy.enemy_id))
+        })?;
+        let ehr_bp = ratio_to_bp(
+            curve.status_probability,
+            "statusProbability",
+            &enemy.enemy_id,
+        )?;
+        let eres_bp = ratio_to_bp(
+            0.2 + curve.status_resistance,
+            "statusResistance",
+            &enemy.enemy_id,
+        )?;
+        let mut weaknesses = [false; Element::COUNT];
+        weaknesses[Element::Thunder.index()] = true;
+        weaknesses[Element::Quantum.index()] = true;
+        weaknesses[Element::Imaginary.index()] = true;
+        let mut resist_bp = [2_000_i16; Element::COUNT];
+        resist_bp[Element::Thunder.index()] = 0;
+        resist_bp[Element::Quantum.index()] = 0;
+        resist_bp[Element::Imaginary.index()] = 0;
+        let kit = OfficialEnemyKit {
+            enemy_id: enemy.enemy_id.clone(),
+            rank_tier: 2,
+            max_toughness: toughness,
+            weakness: weaknesses,
+            initial_delay_ratio_bp: 10_000,
+            actions_per_turn: 1,
+            starts_dormant: true,
+            prefers_team_target_lock: false,
+            summon_specs: Vec::new(),
+            passive: EnemyPassiveKind::AsCocoliaGepard {
+                tenacity_base_dr_bp: 2_000,
+                tenacity_per_weak_bp: 500,
+            },
+            debuff_resist_bp: vec![("STAT_CTRL".into(), 10_000)],
+            selector: EnemyActionSelector::Elite(EliteAiKind::AsCocoliaGepard),
+            skills: vec![
+                EnemySkillPlan {
+                    id: "100402601".into(),
+                    action: EnemySkillAction::SingleAttack {
+                        element: Element::Ice,
+                        multiplier_bp: 30_000,
+                        sp_hit_milli: 10_000,
+                        on_hit: None,
+                    },
+                },
+                EnemySkillPlan {
+                    id: "100402602".into(),
+                    action: EnemySkillAction::SingleAttack {
+                        element: Element::Ice,
+                        multiplier_bp: 36_000,
+                        sp_hit_milli: 15_000,
+                        on_hit: None,
+                    },
+                },
+                EnemySkillPlan {
+                    id: "100402603".into(),
+                    action: EnemySkillAction::AsCocoliaGepardGuard {
+                        shield_ratio_bp: 3_000,
+                    },
+                },
+                EnemySkillPlan {
+                    id: "100402608".into(),
+                    action: EnemySkillAction::AsCocoliaGepardCounter {
+                        multiplier_bp: 36_000,
+                        sp_hit_milli: 15_000,
+                    },
+                },
+            ],
+        };
+        let stats = Stats {
+            level: enemy.level,
+            hp,
+            base_hp: hp,
+            attack,
+            base_attack: attack,
+            defense,
+            base_defense: defense,
+            base_aggro: 100,
+            base_speed_micros: speed_micros,
+            flat_speed_micros: 0,
+            resist_bp,
+            crit_rate_bp: 0,
+            crit_damage_bp: 0,
+            element_damage_bp: [0; Element::COUNT],
+            break_effect_bp: 0,
+            effect_hit_rate_bp: ehr_bp,
+            effect_resistance_bp: eres_bp,
+            energy_regeneration_bp: 0,
+        };
+        return Ok((kit, stats));
+    }
+    if enemy.enemy_id == "1002015" || enemy.enemy_id == "1002016" {
+        // 1002015 / 1002016 冰锋 (AS), summoned by 1004014 无望冽风的幻灭者.
+        let is_first = enemy.enemy_id == "1002015";
+        let catalog = catalog()?;
+        let curves = catalog.level_curves.get(&1).ok_or_else(|| {
+            BattleError::UnsupportedData(format!(
+                "enemy {} missing hardLevelGroup 1",
+                enemy.enemy_id
+            ))
+        })?;
+        let curve = curves
+            .get(usize::from(enemy.level - 1))
+            .filter(|row| row.level == enemy.level)
+            .ok_or_else(|| {
+                BattleError::InvalidInput(format!(
+                    "enemy {} missing level curve {}",
+                    enemy.enemy_id, enemy.level
+                ))
+            })?;
+        let hp = scaled_u32(69.75 * curve.hp_ratio, "hp", &enemy.enemy_id)?;
+        let attack = scaled_u32(18.0 * curve.attack_ratio, "attack", &enemy.enemy_id)?;
+        let defense = scaled_u32(210.0 * curve.defense_ratio, "defense", &enemy.enemy_id)?;
+        let speed_micros = scaled_u64(
+            144.0 * curve.speed_ratio * 1_000_000.0,
+            "speed",
+            &enemy.enemy_id,
+        )?;
+        let toughness = u16::try_from(scaled_u32(
+            90.0 * curve.stance_ratio / 3.0,
+            "toughness",
+            &enemy.enemy_id,
+        )?)
+        .map_err(|_| {
+            BattleError::InvalidInput(format!("enemy {} toughness overflow", enemy.enemy_id))
+        })?;
+        let ehr_bp = ratio_to_bp(
+            curve.status_probability,
+            "statusProbability",
+            &enemy.enemy_id,
+        )?;
+        let eres_bp = ratio_to_bp(
+            0.2 + curve.status_resistance,
+            "statusResistance",
+            &enemy.enemy_id,
+        )?;
+        let mut weaknesses = [false; Element::COUNT];
+        weaknesses[Element::Fire.index()] = true;
+        let second_weak = if is_first {
+            Element::Thunder
+        } else {
+            Element::Quantum
+        };
+        weaknesses[second_weak.index()] = true;
+        let mut resist_bp = [2_000_i16; Element::COUNT];
+        resist_bp[Element::Fire.index()] = 0;
+        resist_bp[second_weak.index()] = 0;
+        let kit = OfficialEnemyKit {
+            enemy_id: enemy.enemy_id.clone(),
+            rank_tier: 1,
+            max_toughness: toughness,
+            weakness: weaknesses,
+            initial_delay_ratio_bp: 10_000,
+            actions_per_turn: 1,
+            starts_dormant: true,
+            prefers_team_target_lock: false,
+            summon_specs: Vec::new(),
+            passive: EnemyPassiveKind::AsCocoliaIceEdge {
+                is_first,
+                tenacity_base_dr_bp: 2_000,
+                tenacity_per_weak_bp: 500,
+            },
+            debuff_resist_bp: vec![("STAT_CTRL_Frozen".into(), 10_000)],
+            selector: EnemyActionSelector::Elite(EliteAiKind::AsCocoliaIceEdge),
+            skills: vec![EnemySkillPlan {
+                id: if is_first {
+                    "100201501".into()
+                } else {
+                    "100201601".into()
+                },
+                action: EnemySkillAction::AsCocoliaIceEdgeAoe {
+                    multiplier_bp: 15_000,
+                    sp_hit_milli: 10_000,
+                },
             }],
         };
         let stats = Stats {
@@ -16910,6 +18000,255 @@ fn build_verified_elite_kit(raw: &RawEnemy) -> Result<Option<EliteKitSpec>, Batt
                 skills,
             }))
         }
+        // 8015012 诛尽杀绝的灭星兽 (Apocalyptic Shadow Doomsday Beast): 2 phases,
+        // spawns 3 linked parts (8012146 Right Hand, 8013145 Antimatter Engine, 8012147 Left Hand).
+        // Body is untargetable while any part is alive; damage to parts mirrors to body.
+        // Defeating all 3 parts exposes & breaks body (破竹之势: +100% Vuln, full party Energy & SP).
+        "8015012" => {
+            let ex1 = find_skill("801501202")?; // params=[0.5, 1, 1.5, 0.5, 1, 1.5]
+            let ex4 = find_skill("801501205")?; // params=[0.2, 0.05]
+            let sp1 = find_skill("801501201")?; // params=[1, 1.5, 0.5, 0.6, 1, 15]
+            let skills = vec![EnemySkillPlan {
+                id: sp1.id.clone(),
+                action: EnemySkillAction::AsDoomsdayCoreRecover,
+            }];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::AsDoomsdayCore),
+                actions_per_turn: 1,
+                summon_specs: vec!["8012146".into(), "8013145".into(), "8012147".into()],
+                passive: EnemyPassiveKind::AsDoomsdayCore {
+                    unbroken_dr_bp: param_bp(ex1, 0)?,
+                    broken_vuln_bp: param_bp(ex1, 1)?,
+                    broken_delay_bp: param_bp(ex1, 2)?,
+                    tenacity_base_dr_bp: param_bp(ex4, 0)?,
+                    tenacity_per_weak_bp: param_bp(ex4, 1)?,
+                    collision_mult_bp: 12_000,
+                    collision_delay_bp: param_u16_bp(sp1, 2)?,
+                    collision_dot_bp: param_u16_bp(sp1, 3)?,
+                },
+                skills,
+            }))
+        }
+        // 8025011 遮天蔽日的噬星蠹 (Apocalyptic Shadow Starcrusher Swarm King): 2 phases,
+        // 2 actions/turn, 3 toughness layers, Swarm Eggs (虫卵), summons 8022031 / 8022021.
+        "8025011" => {
+            let s1 = find_skill("802501101")?; // 王虫炮 params=[3.5], spHit=10
+            let s2 = find_skill("802501102")?; // 辐裂蛰毒 params=[3, 0.5, 0.6, 1, 0], spHit=15
+            let s3 = find_skill("802501103")?; // 热解死光 params=[4.5, 3.5, ...], spHit=10
+            let s7 = find_skill("802501104")?; // 同类相食 params=[0.4]
+            let s4 = find_skill("802501105")?; // params=[0, 3, 0.1, 3, 10, 60]
+            let s6 = find_skill("802501106")?; // 坍星之卵 params=[6], spHit=20
+            let s5 = find_skill("802501107")?; // 筑巢育卵 params=[0, 0.05], delayRatio=1.25
+            let s8 = find_skill("802501108")?; // Phase2 HP ratio params=[1]
+            let sp = find_skill("802501109")?; // PassiveSkill01 params=[0.15, 1, 0.1, 3, 10, 60]
+            let ex1 = find_skill("802501111")?; // 破竹之势 params=[0.5, 1, 1.5]
+            let sp2 = find_skill("802501116")?; // 无限繁殖 params=[3, 0, 0, 7, 3, 150]
+            let s3_sp = sp_milli(s3)?;
+            let break_vuln_stacks = u8::try_from(param_turns(s4, 1)?).unwrap_or(3);
+            let break_vuln_max_stacks = u8::try_from(param_turns(s4, 4)?).unwrap_or(10);
+            let deathrattle_toughness =
+                u16::try_from(scaled_u32(sp.params[5] / 3.0, "toughness", &raw.id)?).map_err(
+                    |_| BattleError::InvalidInput(format!("enemy {} toughness overflow", raw.id)),
+                )?;
+            let skills = vec![
+                EnemySkillPlan {
+                    id: s1.id.clone(),
+                    action: EnemySkillAction::SingleAttack {
+                        element: Element::Quantum,
+                        multiplier_bp: param_bp(s1, 0)?,
+                        sp_hit_milli: sp_milli(s1)?,
+                        on_hit: None,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s2.id.clone(),
+                    action: EnemySkillAction::AsStarcrusherRadiantVenom {
+                        multiplier_bp: param_bp(s2, 0)?,
+                        sp_hit_milli: sp_milli(s2)?,
+                        entangle_delay_bp: param_u16_bp(s2, 1)?,
+                        entangle_dot_bp: param_u16_bp(s2, 2)?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s3.id.clone(),
+                    action: EnemySkillAction::BlastAttack {
+                        element: Element::Quantum,
+                        main_multiplier_bp: param_bp(s3, 0)?,
+                        adjacent_multiplier_bp: param_bp(s3, 1)?,
+                        sp_hit_milli: s3_sp,
+                        adjacent_sp_hit_milli: s3_sp,
+                        on_hit: None,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s7.id.clone(),
+                    action: EnemySkillAction::AsStarcrusherCannibalism {
+                        growth_atk_bp: param_bp(s7, 0)?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s5.id.clone(),
+                    action: EnemySkillAction::AsStarcrusherNestCharge {
+                        eggs_gain: u8::try_from(param_turns(sp2, 0)?).unwrap_or(3),
+                        next_turn_delay_ratio_bp: 12_500,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s6.id.clone(),
+                    action: EnemySkillAction::AsStarcrusherCollapseAoe {
+                        multiplier_bp: param_bp(s6, 0)?,
+                        sp_hit_milli: sp_milli(s6)?,
+                    },
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::AsStarcrusherBoss),
+                actions_per_turn: 2,
+                summon_specs: vec![
+                    "8022031".into(),
+                    "8022031".into(),
+                    "8022031".into(),
+                    "8022031".into(),
+                    "8022021".into(),
+                    "8022021".into(),
+                    "8022021".into(),
+                    "8022021".into(),
+                ],
+                passive: EnemyPassiveKind::AsStarcrusherBoss {
+                    phase2_max_hp_ratio_bp: param_bp(s8, 0)?,
+                    stance_layers: 3,
+                    unbroken_dr_bp: param_bp(ex1, 0)?,
+                    broken_vuln_bp: param_bp(ex1, 1)?,
+                    broken_delay_bp: param_bp(ex1, 2)?,
+                    turn_end_eggs: u8::try_from(param_turns(sp2, 0)?).unwrap_or(3),
+                    max_eggs: u8::try_from(param_turns(sp2, 3)?).unwrap_or(7),
+                    break_vuln_stacks,
+                    break_vuln_per_stack_bp: param_bp(s4, 2)?,
+                    break_vuln_max_stacks,
+                    break_vuln_turns: param_turns(s4, 3)?,
+                    deathrattle_max_hp_ratio_bp: param_bp(sp, 0)?,
+                    deathrattle_toughness,
+                    deathrattle_vuln_stacks: u8::try_from(param_turns(sp, 1)?).unwrap_or(1),
+                    deathrattle_vuln_per_stack_bp: param_bp(sp, 2)?,
+                    deathrattle_vuln_max_stacks: u8::try_from(param_turns(sp, 4)?).unwrap_or(10),
+                    deathrattle_vuln_turns: param_turns(sp, 3)?,
+                },
+                skills,
+            }))
+        }
+        // 1004014 无望冽风的幻灭者 (Apocalyptic Shadow Cocolia): 2 phases, 2 actions/turn.
+        // Spawns Gepard (1004026) at battle start; Skill02 summons Ice Edges (1002015/1002016)
+        // with weakness transfer (无望冽风) and Target Lock extra-casts (逃无可逃).
+        "1004014" => {
+            let s1 = find_skill("100401401")?; // 刺骨凝血的寒芒 params=[3], spHit=10
+            let s2 = find_skill("100401402")?; // 漫长冰期的预兆
+            let s3 = find_skill("100401403")?; // 无尽长冬的绝罚 params=[3.8], spHit=20
+            let s4 = find_skill("100401404")?; // 永囚于此的白霜 params=[1.8, 0.5, 1, 2], spHit=10
+            let s5 = find_skill("100401405")?; // 雪国圣徒的烈怒 params=[0.3]
+            let s7 = find_skill("100401406")?; // 碎冰震荡 params=[2, 1], spHit=10
+            let sp1 = find_skill("100401407")?; // 愈寒愈烈 params=[..., 0.5]
+            let ex1 = find_skill("100401410")?; // 破竹之势 params=[0.5, 1, 1.5]
+            let ex2 = find_skill("100401411")?; // 无望冽风 params=[2.2, 0.9, 60]
+            let ex4 = find_skill("100401413")?; // 坚韧之志 params=[0.2, 0.05]
+            let ice_edge_death_toughness =
+                u16::try_from(scaled_u32(ex2.params[2] / 3.0, "toughness", &raw.id)?).map_err(
+                    |_| BattleError::InvalidInput(format!("enemy {} toughness overflow", raw.id)),
+                )?;
+            let skills = vec![
+                EnemySkillPlan {
+                    id: s1.id.clone(),
+                    action: EnemySkillAction::AsCocoliaSingleWithExtra {
+                        element: Element::Ice,
+                        multiplier_bp: param_bp(s1, 0)?,
+                        sp_hit_milli: sp_milli(s1)?,
+                        freeze_chance_bp: 0,
+                        freeze_turns: 0,
+                        freeze_dot_bp: 0,
+                        imprison_chance_bp: 0,
+                        imprison_delay_bp: 0,
+                        imprison_slow_bp: 0,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s2.id.clone(),
+                    action: EnemySkillAction::AsCocoliaSummonIceEdges,
+                },
+                EnemySkillPlan {
+                    id: s3.id.clone(),
+                    action: EnemySkillAction::AsCocoliaUltimateAoe {
+                        element: Element::Ice,
+                        multiplier_bp: param_bp(s3, 0)?,
+                        sp_hit_milli: sp_milli(s3)?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s4.id.clone(),
+                    action: EnemySkillAction::AsCocoliaSingleWithExtra {
+                        element: Element::Ice,
+                        multiplier_bp: param_bp(s4, 0)?,
+                        sp_hit_milli: sp_milli(s4)?,
+                        freeze_chance_bp: 10_000,
+                        freeze_turns: param_turns(s4, 2)?,
+                        freeze_dot_bp: param_u16_bp(s4, 1)?,
+                        imprison_chance_bp: 0,
+                        imprison_delay_bp: 0,
+                        imprison_slow_bp: 0,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s5.id.clone(),
+                    action: EnemySkillAction::AsCocoliaCharge {
+                        damage_bonus_bp: param_bp(s5, 0)?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s7.id.clone(),
+                    action: EnemySkillAction::AsCocoliaShatterBlast {
+                        main_multiplier_bp: param_bp(s7, 0)?,
+                        adjacent_multiplier_bp: param_bp(s7, 1)?,
+                        sp_hit_milli: sp_milli(s7)?,
+                    },
+                },
+                // Phase 2 skills (from 1005014 无望冽风的幻灭者•虚妄之母: 创世和弦 & 创世绝响)
+                EnemySkillPlan {
+                    id: "100501407".into(),
+                    action: EnemySkillAction::AsCocoliaSingleWithExtra {
+                        element: Element::Imaginary,
+                        multiplier_bp: 20_000,
+                        sp_hit_milli: 10_000,
+                        freeze_chance_bp: 0,
+                        freeze_turns: 0,
+                        freeze_dot_bp: 0,
+                        imprison_chance_bp: 10_000,
+                        imprison_delay_bp: 3_000,
+                        imprison_slow_bp: 1_000,
+                    },
+                },
+                EnemySkillPlan {
+                    id: "100501409".into(),
+                    action: EnemySkillAction::AsCocoliaUltimateAoe {
+                        element: Element::Imaginary,
+                        multiplier_bp: 50_000,
+                        sp_hit_milli: 20_000,
+                    },
+                },
+            ];
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::AsCocoliaBoss),
+                actions_per_turn: 2,
+                summon_specs: vec!["1004026".into(), "1002015".into(), "1002016".into()],
+                passive: EnemyPassiveKind::AsCocoliaBoss {
+                    unbroken_dr_bp: param_bp(ex1, 0)?,
+                    broken_vuln_bp: param_bp(ex1, 1)?,
+                    broken_delay_bp: param_bp(ex1, 2)?,
+                    ice_edge_death_toughness,
+                    tenacity_base_dr_bp: param_bp(ex4, 0)?,
+                    tenacity_per_weak_bp: param_bp(ex4, 1)?,
+                    freeze_dmg_bonus_bp: param_bp(sp1, 5)?,
+                },
+                skills,
+            }))
+        }
         _ => Ok(None),
     }
 }
@@ -17264,6 +18603,8 @@ mod tests {
             has_unsoulfreed_statue: false,
             aventurine_has_gamble_losers: false,
             evil_lotus_any_ally_happy_or_puppet: false,
+            as_cocolia_any_ally_frozen: false,
+            as_cocolia_living_ice_edges: 0,
         };
         let mut rng = Rng::new(1);
         let mut state = kit.init_runtime_state();
@@ -17333,6 +18674,8 @@ mod tests {
             has_unsoulfreed_statue: false,
             aventurine_has_gamble_losers: false,
             evil_lotus_any_ally_happy_or_puppet: false,
+            as_cocolia_any_ally_frozen: false,
+            as_cocolia_living_ice_edges: 0,
         };
         let mut rng = Rng::new(1);
         let mut state = kit.init_runtime_state();

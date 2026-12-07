@@ -292,6 +292,9 @@ struct UnitState {
     apoli_phantom_turns: u8,
     guiji_punchline_bomb_stacks: u8,
     guiji_tragedy_core_turns: u8,
+    as_doomsday_quantum_enchant: bool,
+    as_doomsday_imaginary_enchant: bool,
+    as_cocolia_locked_by: Option<usize>,
     enemy_state: enemy::EnemyRuntimeState,
 }
 
@@ -569,6 +572,9 @@ impl<'a> Battle<'a> {
                     apoli_phantom_turns: 0,
                     guiji_punchline_bomb_stacks: 0,
                     guiji_tragedy_core_turns: 0,
+                    as_doomsday_quantum_enchant: false,
+                    as_doomsday_imaginary_enchant: false,
+                    as_cocolia_locked_by: None,
                     enemy_state: match &unit.kit {
                         Kit::OfficialEnemy(kit) => kit.init_runtime_state(),
                         _ => enemy::EnemyRuntimeState::default(),
@@ -1429,7 +1435,10 @@ impl<'a> Battle<'a> {
         (self.territory_owner.is_some()
             && self.enemies().contains(&unit)
             && element == crate::fixture::Element::Physical)
-            || self.plan.units[unit].kit.matches_weakness(element)
+            || (self.plan.units[unit].kit.matches_weakness(element)
+                && !self.units[unit]
+                    .enemy_state
+                    .as_cocolia_suppressed_weaknesses[element.index()])
             || self.units[unit].enemy_state.vanity_crown.is_some_and(|_| {
                 matches!(
                     element,
@@ -1441,6 +1450,13 @@ impl<'a> Battle<'a> {
                 .debuffs
                 .iter()
                 .any(|status| status.kind.grants_weakness(element))
+    }
+
+    pub(super) fn count_active_weaknesses(&self, unit: usize) -> u32 {
+        crate::fixture::Element::ALL
+            .iter()
+            .filter(|&&element| self.has_weakness(unit, element))
+            .count() as u32
     }
 
     fn is_elite(&self, unit: usize) -> bool {
@@ -2304,6 +2320,36 @@ impl<'a> Battle<'a> {
                 )
             {
                 self.init_guiji_wave(enemy);
+            }
+            if self.units[enemy].hp > 0
+                && matches!(
+                    &self.plan.units[enemy].kit,
+                    Kit::OfficialEnemy(kit)
+                        if matches!(kit.passive, enemy::EnemyPassiveKind::AsDoomsdayCore { .. })
+                )
+            {
+                self.as_doomsday_init_wave(enemy);
+            }
+            if self.units[enemy].hp > 0
+                && matches!(
+                    &self.plan.units[enemy].kit,
+                    Kit::OfficialEnemy(kit)
+                        if matches!(
+                            kit.passive,
+                            enemy::EnemyPassiveKind::AsStarcrusherBoss { .. }
+                        )
+                )
+            {
+                self.as_starcrusher_init_wave(enemy);
+            }
+            if self.units[enemy].hp > 0
+                && matches!(
+                    &self.plan.units[enemy].kit,
+                    Kit::OfficialEnemy(kit)
+                        if matches!(kit.passive, enemy::EnemyPassiveKind::AsCocoliaBoss { .. })
+                )
+            {
+                self.as_cocolia_init_wave(enemy);
             }
         }
         self.activate_initial_war_armor_halos();
