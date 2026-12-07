@@ -6,6 +6,7 @@ pub(super) mod herta_station;
 mod hooks;
 pub(super) mod jarilo;
 mod kit;
+pub(super) mod luofu;
 mod on_hit;
 mod runtime;
 
@@ -334,7 +335,7 @@ pub(super) enum EnemyPassiveKind {
         break_hp_loss_bp: u32,
     },
     YanqingFlyingSword,
-    XuanluBoss,
+    Xuanlu,
     XuanluYellowTwigCounter {
         counter_multiplier_bp: u32,
         counter_sp_hit_milli: u32,
@@ -1532,6 +1533,7 @@ pub(super) enum EnemySkillAction {
     },
     MirrorMemeMimicAttack,
     Jarilo(jarilo::Skill),
+    Luofu(luofu::Skill),
     SvarogArmCapture {
         max_hp_ratio_bp: u32,
         sp_hit_milli: u32,
@@ -1547,51 +1549,6 @@ pub(super) enum EnemySkillAction {
         sp_hit_milli: u32,
     },
     SvarogArmWait,
-    KafkaSingleShock {
-        element: Element,
-        multiplier_bp: u32,
-        sp_hit_milli: u32,
-        shock_chance_bp: u32,
-        shock_turns: u32,
-        shock_dot_bp: u16,
-    },
-    KafkaBlastShockSpread {
-        element: Element,
-        main_multiplier_bp: u32,
-        adjacent_multiplier_bp: u32,
-        sp_hit_milli: u32,
-        shock_turns: u32,
-        shock_dot_bp: u16,
-    },
-    KafkaAoEDetonate {
-        element: Element,
-        multiplier_bp: u32,
-        sp_hit_milli: u32,
-    },
-    KafkaSpiritWhisper {
-        chance_bp: u32,
-        turns: u32,
-        damage_ratio_bp: u32,
-        sp_hit_milli: u32,
-    },
-    YanqingSummonSwords {
-        speed_bonus_micros: u64,
-        break_hp_loss_bp: u32,
-    },
-    YanqingCharge,
-    XuanluSummonTwig {
-        enemy_id: &'static str,
-        delay_ratio_bp: u32,
-    },
-    XuanluDefenseLock {
-        def_bonus_bp: u32,
-        turns: u32,
-    },
-    XuanluFlamboyantGore {
-        base_multiplier_bp: u32,
-        per_minion_bonus_bp: u32,
-        sp_hit_milli: u32,
-    },
     XuanluYellowTwigBuff {
         attack_bp: u32,
         turns: u32,
@@ -1599,12 +1556,6 @@ pub(super) enum EnemySkillAction {
     XuanluYellowTwigCounter,
     XuanluFruitTwigGrow {
         is_final: bool,
-    },
-    HoolayDevastation {
-        ally_delay_bp: u32,
-        enemy_delay_bp: u32,
-        ally_multiplier_bp: u32,
-        enemy_multiplier_bp: u32,
     },
     SamSingleAttack {
         element: Element,
@@ -2398,13 +2349,10 @@ pub(super) enum EliteAiKind {
     GoldenBloodSerpent,
     MirrorMeme,
     Jarilo(jarilo::Ai),
+    Luofu(luofu::Ai),
     SvarogArm,
-    KafkaBoss,
-    YanqingBoss,
-    XuanluBoss,
     XuanluYellowTwig,
     XuanluFruitTwig,
-    HoolayBoss,
     SamSwarmBoss,
     SundayBoss,
     ArgentiBoss,
@@ -3971,6 +3919,7 @@ fn select_elite_skill(
         // AIFlag 1->2: Skill06; 2->3: Skill06; 3->4: (living_teammates<1? Skill02 : Skill06);
         // 4->5: Skill04 (Freeze); 5->6: Skill05 (Charge, ends turn); 6->1: Skill03 (Punishment AoE, ends turn).
         EliteAiKind::Jarilo(ai) => jarilo::select_skill(ai, state, ctx, rng),
+        EliteAiKind::Luofu(ai) => luofu::select_skill(ai, state, ctx),
         // 1012040 辅助机械臂单元: PartDecisionFlag 1 -> Capture (Skill03) if ready & >1 allies & none captured & Svarog active,
         // else Squeeze (Skill04) if holding captured ally, else Wait (Skill02).
         // PartDecisionFlag 2 -> Overload (Skill06) -> 3; PartDecisionFlag 3 -> Self-Destruct (Skill05).
@@ -4008,166 +3957,10 @@ fn select_elite_skill(
         // 2004010 「星核猎手」卡芙卡: 2 actions/turn (OneMorePerTurn).
         // 1: Skill01 -> (OneMore? 2 : 3); 2: Skill05 -> 3; 3: Skill02 -> 4;
         // 4: Skill01 -> 5; 5: Skill02 -> (OneMore? 6 : 1); 6: Skill03 -> (OneMore? 2 : 1).
-        EliteAiKind::KafkaBoss => match state.ai_flag {
-            1 => {
-                state.ai_flag = if ctx.has_more_actions { 2 } else { 3 };
-                Some(0) // Skill01 夜间喧嚣不止
-            }
-            2 => {
-                state.ai_flag = 3;
-                Some(3) // Skill05 言灵
-            }
-            3 => {
-                state.ai_flag = 4;
-                Some(1) // Skill02 月光摩挲连绵
-            }
-            4 => {
-                state.ai_flag = 5;
-                Some(0) // Skill01 夜间喧嚣不止
-            }
-            5 => {
-                state.ai_flag = if ctx.has_more_actions { 6 } else { 1 };
-                Some(1) // Skill02 月光摩挲连绵
-            }
-            _ => {
-                state.ai_flag = if ctx.has_more_actions { 2 } else { 1 };
-                Some(2) // Skill03 缄默厉声嘲笑
-            }
-        },
         // 2004020 云骑骁卫•彦卿: 2 actions/turn (OneMorePerTurn).
         // Counter 1,4,7: Skill01; 2: (>=3 enemies? Skill03 : Skill02 Summon Swords);
         // 3,5: Skill04; 6: Skill03; 8: Skill05 Charge; 9: Skill06 AoE -> reset 1.
-        EliteAiKind::YanqingBoss => match state.ai_flag {
-            1 | 4 | 7 => {
-                state.ai_flag = state.ai_flag.saturating_add(1);
-                Some(0) // Skill01 快哉风
-            }
-            2 => {
-                state.ai_flag = 3;
-                if ctx.living_dark_team_count >= 3 {
-                    Some(2) // Skill03 三尺水
-                } else {
-                    Some(1) // Skill02 燕归来
-                }
-            }
-            3 | 5 => {
-                state.ai_flag = state.ai_flag.saturating_add(1);
-                Some(3) // Skill04 破阵歌
-            }
-            6 => {
-                state.ai_flag = 7;
-                Some(2) // Skill03 三尺水
-            }
-            8 => {
-                state.ai_flag = 9;
-                Some(4) // Skill05 剑气近
-            }
-            _ => {
-                state.ai_flag = 1;
-                Some(5) // Skill06 天河泻
-            }
-        },
         // 2024010 丰饶玄鹿: 2 actions/turn, 2 phases + CanUseUltra override -> Skill08 斑龙触.
-        EliteAiKind::XuanluBoss => {
-            if state.xuanlu_can_use_ultra {
-                state.xuanlu_can_use_ultra = false;
-                state.xuanlu_turn_flag = 3;
-                state.ai_flag = 1;
-                return Some(7); // Skill08 斑龙触
-            }
-            let turn_flag = state.xuanlu_turn_flag;
-            if state.boss_phase <= 1 {
-                match turn_flag {
-                    1 => {
-                        if state.ai_flag == 1 {
-                            state.ai_flag = 2;
-                            if ctx.xuanlu_twig_counts[0] < 2 {
-                                Some(0) // Skill01 衔枝•肃风
-                            } else {
-                                Some(5) // Skill06 绾风
-                            }
-                        } else {
-                            state.xuanlu_turn_flag = 2;
-                            state.ai_flag = 1;
-                            Some(4) // Skill05 呦鸣
-                        }
-                    }
-                    2 => {
-                        if state.ai_flag == 1 {
-                            state.ai_flag = 2;
-                            if ctx.xuanlu_twig_counts[1] < 2 {
-                                Some(1) // Skill02 衔枝•缃叶
-                            } else {
-                                Some(5) // Skill06 绾风
-                            }
-                        } else {
-                            state.xuanlu_turn_flag = 3;
-                            state.ai_flag = 1;
-                            Some(4) // Skill05 呦鸣
-                        }
-                    }
-                    _ => {
-                        if state.ai_flag == 1 {
-                            state.ai_flag = 2;
-                            Some(4) // Skill05 呦鸣
-                        } else {
-                            state.xuanlu_turn_flag = 1;
-                            state.ai_flag = 1;
-                            Some(5) // Skill06 绾风
-                        }
-                    }
-                }
-            } else {
-                match turn_flag {
-                    1 => {
-                        if state.ai_flag == 1 {
-                            state.ai_flag = 2;
-                            if ctx.xuanlu_twig_counts[3] < 1 {
-                                Some(3) // Skill04 衔枝•嘉实
-                            } else {
-                                Some(4) // Skill05 呦鸣
-                            }
-                        } else {
-                            state.xuanlu_turn_flag = 2;
-                            state.ai_flag = 1;
-                            if ctx.xuanlu_twig_counts[2] < 1 {
-                                Some(2) // Skill03 衔枝•繁花
-                            } else {
-                                Some(4) // Skill05 呦鸣
-                            }
-                        }
-                    }
-                    2 => {
-                        if state.ai_flag == 1 {
-                            state.ai_flag = 2;
-                            if ctx.xuanlu_twig_counts[0] < 1 {
-                                Some(0) // Skill01 衔枝•肃风
-                            } else {
-                                Some(4) // Skill05 呦鸣
-                            }
-                        } else {
-                            state.xuanlu_turn_flag = 3;
-                            state.ai_flag = 1;
-                            if ctx.xuanlu_twig_counts[1] < 1 {
-                                Some(1) // Skill02 衔枝•缃叶
-                            } else {
-                                Some(4) // Skill05 呦鸣
-                            }
-                        }
-                    }
-                    _ => {
-                        if state.ai_flag == 1 {
-                            state.ai_flag = 2;
-                            Some(5) // Skill06 绾风
-                        } else {
-                            state.xuanlu_turn_flag = 1;
-                            state.ai_flag = 1;
-                            Some(6) // Skill07 蕉覆
-                        }
-                    }
-                }
-            }
-        }
         // 2022080 缃叶之梢: 1: Skill02 Counter -> 2; 2: (!boss_atk_buff? Skill01 Buff : Skill03 Attack).
         EliteAiKind::XuanluYellowTwig => {
             if state.ai_flag == 1 {
@@ -4191,48 +3984,6 @@ fn select_elite_skill(
         // 2034010 步离战首•呼雷: 2 actions/turn.
         // Normal / Phase 1 (1..4): Skill01 -> Skill02 -> Skill01 -> Skill03 -> 1.
         // Phase 2 Moon Rage (5..10): Skill04 -> Skill02 -> Skill01 -> Skill02 -> Skill01 -> Skill03 -> 5.
-        EliteAiKind::HoolayBoss => match state.ai_flag {
-            1 => {
-                state.ai_flag = 2;
-                Some(0) // Skill01 碎剑为牙
-            }
-            2 => {
-                state.ai_flag = 3;
-                Some(1) // Skill02 斩铁成爪
-            }
-            3 => {
-                state.ai_flag = 4;
-                Some(0) // Skill01 碎剑为牙
-            }
-            4 => {
-                state.ai_flag = 1;
-                Some(2) // Skill03 雷动风咆
-            }
-            5 => {
-                state.ai_flag = 6;
-                Some(3) // Skill04 裂地三舍，寸草不留
-            }
-            6 => {
-                state.ai_flag = 7;
-                Some(1) // Skill02 斩铁成爪
-            }
-            7 => {
-                state.ai_flag = 8;
-                Some(0) // Skill01 碎剑为牙
-            }
-            8 => {
-                state.ai_flag = 9;
-                Some(1) // Skill02 斩铁成爪
-            }
-            9 => {
-                state.ai_flag = 10;
-                Some(0) // Skill01 碎剑为牙
-            }
-            _ => {
-                state.ai_flag = 5;
-                Some(2) // Skill03 雷动风咆
-            }
-        },
         // 3024030 示死祸源：深魇蝗灾 (Monster_W3_Sam_01_AI): 1 phase, 2 actions/turn.
         // AIFlag 1:Skill01Pre->2; 2:Skill04 变身->3; 3:Skill03 超单攻->4; 4:Skill06 提速->5;
         // 5:Skill01 单攻->6; 6:Skill02 扩散->3; 7:Skill05 群攻(死灭本能满)->5.
@@ -9301,6 +9052,9 @@ fn build_verified_elite_kit(raw: &RawEnemy) -> Result<Option<EliteKitSpec>, Batt
     if let Some(spec) = jarilo::build_kit(raw)? {
         return Ok(Some(spec));
     }
+    if let Some(spec) = luofu::build_kit(raw)? {
+        return Ok(Some(spec));
+    }
     let find_skill = |skill_id: &str| -> Result<&RawSkill, BattleError> {
         raw.skills
             .iter()
@@ -12583,71 +12337,6 @@ fn build_verified_elite_kit(raw: &RawEnemy) -> Result<Option<EliteKitSpec>, Batt
         // Skill03 缄默厉声嘲笑 (200401003): AoE Thunder (250%, SP 15) + detonates Shock on all allies.
         // Skill05 言灵 (200401004): 120% Dominated (2t, 200% ATK ally-on-ally Basic) + 100% Action Advance, SP 15.
         // Skill06 残酷 (200401006): Pursuit FUA (100% Thunder 6-hit, SP 10 + Shock detonation, 1/turn).
-        "2004010" => {
-            let s1 = find_skill("200401001")?; // params=[2.5, 1, 3, 0.75], spHit=10
-            let s2 = find_skill("200401002")?; // params=[3, 2], spHit=10
-            let s3 = find_skill("200401003")?; // params=[2.5], spHit=15
-            let s5 = find_skill("200401004")?; // params=[2, 2, 1.5, 0.5, 1.2], spHit=15
-            let s6 = find_skill("200401006")?; // params=[1, 1], spHit=10
-            let shock_dot_bp = u16::try_from(param_bp(s1, 3)?).map_err(|_| {
-                BattleError::InvalidInput("enemy 2004010 shock dot overflow".into())
-            })?;
-            let shock_turns = param_u32(s1, 2)?;
-            let skills = vec![
-                EnemySkillPlan {
-                    id: s1.id.clone(),
-                    action: EnemySkillAction::KafkaSingleShock {
-                        element: Element::Thunder,
-                        multiplier_bp: param_bp(s1, 0)?,
-                        sp_hit_milli: sp_milli(s1)?,
-                        shock_chance_bp: param_bp(s1, 1)?,
-                        shock_turns,
-                        shock_dot_bp,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s2.id.clone(),
-                    action: EnemySkillAction::KafkaBlastShockSpread {
-                        element: Element::Thunder,
-                        main_multiplier_bp: param_bp(s2, 0)?,
-                        adjacent_multiplier_bp: param_bp(s2, 1)?,
-                        sp_hit_milli: sp_milli(s2)?,
-                        shock_turns,
-                        shock_dot_bp,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s3.id.clone(),
-                    action: EnemySkillAction::KafkaAoEDetonate {
-                        element: Element::Thunder,
-                        multiplier_bp: param_bp(s3, 0)?,
-                        sp_hit_milli: sp_milli(s3)?,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s5.id.clone(),
-                    action: EnemySkillAction::KafkaSpiritWhisper {
-                        chance_bp: param_bp(s5, 4)?,
-                        turns: param_u32(s5, 0)?,
-                        damage_ratio_bp: param_bp(s5, 1)?,
-                        sp_hit_milli: sp_milli(s5)?,
-                    },
-                },
-            ];
-            let max_triggers = u8::try_from(param_u32(s6, 1)?)
-                .map_err(|_| BattleError::InvalidInput("enemy 2004010 pursuit overflow".into()))?;
-            Ok(Some(EliteKitSpec {
-                selector: EnemyActionSelector::Elite(EliteAiKind::KafkaBoss),
-                actions_per_turn: 2,
-                summon_specs: Vec::new(),
-                passive: EnemyPassiveKind::KafkaPursuit {
-                    multiplier_bp: param_bp(s6, 0)?,
-                    sp_hit_milli: sp_milli(s6)?,
-                    max_triggers_per_turn: max_triggers,
-                },
-                skills,
-            }))
-        }
         // 2004020 云骑骁卫•彦卿: 2-phase Boss, 2 actions/turn (OneMorePerTurn).
         // Verified against Monster_W2_Yanqing_00_AI.json & Monster_W2_Yanqing_00_Ability.json:
         // Skill01 快哉风 (200402001): 2x50% Ice Single (350%, SP 10).
@@ -12657,97 +12346,6 @@ fn build_verified_elite_kit(raw: &RawEnemy) -> Result<Option<EliteKitSpec>, Batt
         // Skill04 破阵歌 (200402004): 3-hit Blast Ice (400%/250%, SP 10).
         // Skill05 剑气近 (200402005): Charge.
         // Skill06 天河泻 (200402006): 6-hit AoE Ice (625%, SP 15).
-        "2004020" => {
-            let s1 = find_skill("200402001")?; // params=[3.5], spHit=10
-            let s2 = find_skill("200402002")?; // params=[50, 0.1], spHit=10
-            let s3 = find_skill("200402003")?; // params=[4, 1, 1, 1.2], spHit=15
-            let s4 = find_skill("200402004")?; // params=[4, 2.5], spHit=10
-            let s5 = find_skill("200402005")?; // params=[]
-            let s6 = find_skill("200402006")?; // params=[6.25], spHit=15
-            let speed_bonus_micros = scaled_u64(
-                *s2.params.first().unwrap_or(&50.0) * 1_000_000.0,
-                "speedDelta",
-                "2004020",
-            )?;
-            let break_hp_loss_bp = param_bp(s2, 1)?;
-            let freeze_dmg_bp = u16::try_from(param_bp(s3, 3)?).map_err(|_| {
-                BattleError::InvalidInput("enemy 2004020 freeze dmg overflow".into())
-            })?;
-            let skills = vec![
-                EnemySkillPlan {
-                    id: s1.id.clone(),
-                    action: EnemySkillAction::SingleSplitAttack {
-                        element: Element::Ice,
-                        multiplier_bp: param_bp(s1, 0)?,
-                        splits: &[5_000, 5_000],
-                        sp_hit_milli: sp_milli(s1)?,
-                        on_hit: None,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s2.id.clone(),
-                    action: EnemySkillAction::YanqingSummonSwords {
-                        speed_bonus_micros,
-                        break_hp_loss_bp,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s3.id.clone(),
-                    action: EnemySkillAction::SingleSplitAttack {
-                        element: Element::Ice,
-                        multiplier_bp: param_bp(s3, 0)?,
-                        splits: &[2_000, 2_000, 2_000, 2_000, 2_000],
-                        sp_hit_milli: sp_milli(s3)?,
-                        on_hit: Some(EnemyOnHit::Freeze {
-                            base_chance_bp: param_bp(s3, 1)?,
-                            damage_multiplier_bp: freeze_dmg_bp,
-                            turns: param_u32(s3, 2)?,
-                        }),
-                    },
-                },
-                EnemySkillPlan {
-                    id: s4.id.clone(),
-                    action: EnemySkillAction::BlastSplitAttack {
-                        element: Element::Ice,
-                        main_multiplier_bp: param_bp(s4, 0)?,
-                        adjacent_multiplier_bp: param_bp(s4, 1)?,
-                        splits: &[3_000, 3_000, 4_000],
-                        sp_hit_milli: sp_milli(s4)?,
-                        adjacent_sp_hit_milli: sp_milli(s4)?,
-                        on_hit: None,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s5.id.clone(),
-                    action: EnemySkillAction::YanqingCharge,
-                },
-                EnemySkillPlan {
-                    id: s6.id.clone(),
-                    action: EnemySkillAction::AllSplitAttack {
-                        element: Element::Ice,
-                        multiplier_bp: param_bp(s6, 0)?,
-                        splits: &[1_500, 1_500, 1_500, 1_500, 1_500, 2_500],
-                        sp_hit_milli: sp_milli(s6)?,
-                        on_hit: None,
-                    },
-                },
-            ];
-            Ok(Some(EliteKitSpec {
-                selector: EnemyActionSelector::Elite(EliteAiKind::YanqingBoss),
-                actions_per_turn: 2,
-                summon_specs: vec![
-                    "2002020".into(),
-                    "2002020".into(),
-                    "2002021".into(),
-                    "2002021".into(),
-                ],
-                passive: EnemyPassiveKind::YanqingSwordFormation {
-                    speed_bonus_micros,
-                    break_hp_loss_bp,
-                },
-                skills,
-            }))
-        }
         // 2024010 丰饶玄鹿: 2-phase Boss, 2 actions/turn (OneMorePerTurn).
         // Verified against Monster_W2_Xuanlu_00_AI.json & Monster_W2_Xuanlu_00..04_Ability.json:
         // Skill01..04: Summons 2022070 (delay 0.5), 2022080 (delay 0), 2022090 (delay 1.0), 2022100 (delay 0).
@@ -12755,91 +12353,6 @@ fn build_verified_elite_kit(raw: &RawEnemy) -> Result<Option<EliteKitSpec>, Batt
         // Skill06 绾风 (202401006): AoE Wind 280%, SP 15.
         // Skill07 蕉覆 (202401007): +200% DEF & Weakness Lock for 1 turn.
         // Skill08 斑龙触 (202401008): 6-hit AoE Thunder 350% * (1 + alive_twigs * 25%), SP 20, ForceKills all Twigs.
-        "2024010" => {
-            let s1 = find_skill("202401001")?; // params=[0.5]
-            let s2 = find_skill("202401002")?; // params=[0]
-            let s3 = find_skill("202401003")?; // params=[1]
-            let s4 = find_skill("202401004")?; // params=[0]
-            let s5 = find_skill("202401005")?; // params=[3.5], spHit=20
-            let s6 = find_skill("202401006")?; // params=[2.8], spHit=15
-            let s7 = find_skill("202401007")?; // params=[2, 1]
-            let s8 = find_skill("202401008")?; // params=[3.5, 0.25], spHit=20
-            let skills = vec![
-                EnemySkillPlan {
-                    id: s1.id.clone(),
-                    action: EnemySkillAction::XuanluSummonTwig {
-                        enemy_id: "2022070",
-                        delay_ratio_bp: param_bp(s1, 0)?,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s2.id.clone(),
-                    action: EnemySkillAction::XuanluSummonTwig {
-                        enemy_id: "2022080",
-                        delay_ratio_bp: param_bp(s2, 0)?,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s3.id.clone(),
-                    action: EnemySkillAction::XuanluSummonTwig {
-                        enemy_id: "2022090",
-                        delay_ratio_bp: param_bp(s3, 0)?,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s4.id.clone(),
-                    action: EnemySkillAction::XuanluSummonTwig {
-                        enemy_id: "2022100",
-                        delay_ratio_bp: param_bp(s4, 0)?,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s5.id.clone(),
-                    action: EnemySkillAction::SingleAttack {
-                        element: Element::Thunder,
-                        multiplier_bp: param_bp(s5, 0)?,
-                        sp_hit_milli: sp_milli(s5)?,
-                        on_hit: None,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s6.id.clone(),
-                    action: EnemySkillAction::AllAttack {
-                        element: Element::Wind,
-                        multiplier_bp: param_bp(s6, 0)?,
-                        sp_hit_milli: sp_milli(s6)?,
-                        on_hit: None,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s7.id.clone(),
-                    action: EnemySkillAction::XuanluDefenseLock {
-                        def_bonus_bp: param_bp(s7, 0)?,
-                        turns: param_u32(s7, 1)?,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s8.id.clone(),
-                    action: EnemySkillAction::XuanluFlamboyantGore {
-                        base_multiplier_bp: param_bp(s8, 0)?,
-                        per_minion_bonus_bp: param_bp(s8, 1)?,
-                        sp_hit_milli: sp_milli(s8)?,
-                    },
-                },
-            ];
-            Ok(Some(EliteKitSpec {
-                selector: EnemyActionSelector::Elite(EliteAiKind::XuanluBoss),
-                actions_per_turn: 2,
-                summon_specs: vec![
-                    "2022070".into(),
-                    "2022080".into(),
-                    "2022090".into(),
-                    "2022100".into(),
-                ],
-                passive: EnemyPassiveKind::XuanluBoss,
-                skills,
-            }))
-        }
         // 2034010 步离战首•呼雷: 2-phase Boss, 2 actions/turn (OneMorePerTurn).
         // Verified against Monster_W2_LycanKing_00_AI.json & Monster_W2_LycanKing_00_Ability.json:
         // Skill01 碎剑为牙 (203401001): Single Thunder 200%, SP 10.
@@ -12850,96 +12363,6 @@ fn build_verified_elite_kit(raw: &RawEnemy) -> Result<Option<EliteKitSpec>, Batt
         // SkillP01 (203401006): Moon Rage after 6 Borisin attacks -> +40% SPD (P1) / +80% SPD (P2) + 100% AA.
         // SkillP02 (203401007): Bloodlust starts at 3 (max 8); enemy attacks +1, ally attacks -1; at 0 -> 180 Toughness dmg, 25% delay, resets to 4.
         // SkillP03 (203401008): Summons Borisin wolves 2032010 & 2032020 (delay 15%/33%).
-        "2034010" => {
-            let s1 = find_skill("203401001")?; // params=[2], spHit=10
-            let s2 = find_skill("203401002")?; // params=[1.8, 1.5], spHit=15
-            let s3 = find_skill("203401004")?; // params=[2], spHit=15
-            let s4 = find_skill("203401003")?; // params=[0.2, 0.3, 0.5, 1000]
-            let s5 = find_skill("203401005")?; // params=[5, 1, 60], spHit=15
-            let sp1 = find_skill("203401006")?; // params=[0.4, 4, 6, 0.8]
-            let sp2 = find_skill("203401007")?; // params=[8, 3, 180, 4, 0.25], spHit=10
-            let sp3 = find_skill("203401008")?; // params=[0, 0.15, 0.33]
-            let skills = vec![
-                EnemySkillPlan {
-                    id: s1.id.clone(),
-                    action: EnemySkillAction::SingleAttack {
-                        element: Element::Thunder,
-                        multiplier_bp: param_bp(s1, 0)?,
-                        sp_hit_milli: sp_milli(s1)?,
-                        on_hit: None,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s2.id.clone(),
-                    action: EnemySkillAction::BlastAttack {
-                        element: Element::Thunder,
-                        main_multiplier_bp: param_bp(s2, 0)?,
-                        adjacent_multiplier_bp: param_bp(s2, 1)?,
-                        sp_hit_milli: sp_milli(s2)?,
-                        adjacent_sp_hit_milli: sp_milli(s2)?,
-                        on_hit: None,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s3.id.clone(),
-                    action: EnemySkillAction::AllAttack {
-                        element: Element::Thunder,
-                        multiplier_bp: param_bp(s3, 0)?,
-                        sp_hit_milli: sp_milli(s3)?,
-                        on_hit: None,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s4.id.clone(),
-                    action: EnemySkillAction::HoolayDevastation {
-                        ally_delay_bp: param_bp(s4, 0)?,
-                        enemy_delay_bp: param_bp(s4, 1)?,
-                        ally_multiplier_bp: param_bp(s4, 2)?,
-                        enemy_multiplier_bp: param_bp(s4, 3)?,
-                    },
-                },
-            ];
-            let moon_rage_threshold = u8::try_from(param_u32(sp1, 2)?).map_err(|_| {
-                BattleError::InvalidInput("enemy 2034010 threshold overflow".into())
-            })?;
-            let max_bloodlust = u8::try_from(param_u32(sp2, 0)?).map_err(|_| {
-                BattleError::InvalidInput("enemy 2034010 max bloodlust overflow".into())
-            })?;
-            let start_bloodlust = u8::try_from(param_u32(sp2, 1)?).map_err(|_| {
-                BattleError::InvalidInput("enemy 2034010 start bloodlust overflow".into())
-            })?;
-            let zero_bloodlust_toughness_damage =
-                u16::try_from(param_u32(sp2, 2)?).map_err(|_| {
-                    BattleError::InvalidInput("enemy 2034010 stance dmg overflow".into())
-                })?;
-            let reset_bloodlust = u8::try_from(param_u32(sp2, 3)?).map_err(|_| {
-                BattleError::InvalidInput("enemy 2034010 reset bloodlust overflow".into())
-            })?;
-            Ok(Some(EliteKitSpec {
-                selector: EnemyActionSelector::Elite(EliteAiKind::HoolayBoss),
-                actions_per_turn: 2,
-                summon_specs: vec![
-                    "2032010".into(),
-                    "2032020".into(),
-                    "2032010".into(),
-                    "2032020".into(),
-                ],
-                passive: EnemyPassiveKind::HoolayWarhead {
-                    moon_rage_threshold,
-                    phase1_speed_bp: param_bp(sp1, 0)?,
-                    phase2_speed_bp: param_bp(sp1, 3)?,
-                    max_bloodlust,
-                    start_bloodlust,
-                    reset_bloodlust,
-                    zero_bloodlust_toughness_damage,
-                    zero_bloodlust_delay_bp: param_bp(sp2, 4)?,
-                    lupine_chase_multiplier_bp: param_bp(s5, 0)?,
-                    lupine_chase_sp_hit_milli: sp_milli(s5)?,
-                    wolf_delay_bp: [param_bp(sp3, 1)?, param_bp(sp3, 2)?],
-                },
-                skills,
-            }))
-        }
         // 3024030 示死祸源：深魇蝗灾 (Monster_W3_Sam_01): 1 phase, 2 actions/turn.
         // Skill01Pre -> Skill04 (基因复制: +50% SPD, summon 2x 8022012 with 速效进化, grant 1 ally 100% advance + 天敌 +50% BE)
         // -> Skill03 -> Skill06 (+20 SPD 2t to 8022012) -> Skill01 -> Skill02 loop;
@@ -15283,42 +14706,44 @@ fn build_verified_elite_kit(raw: &RawEnemy) -> Result<Option<EliteKitSpec>, Batt
             let skills = vec![
                 EnemySkillPlan {
                     id: s1.id.clone(),
-                    action: EnemySkillAction::KafkaSingleShock {
+                    action: luofu::bosses::boss_action(luofu::bosses::Skill::KafkaSingleShock {
                         element: Element::Thunder,
                         multiplier_bp: param_bp(s1, 0)?,
                         sp_hit_milli: sp_milli(s1)?,
                         shock_chance_bp: param_bp(s1, 1)?,
                         shock_turns,
                         shock_dot_bp,
-                    },
+                    }),
                 },
                 EnemySkillPlan {
                     id: s2.id.clone(),
-                    action: EnemySkillAction::KafkaBlastShockSpread {
-                        element: Element::Thunder,
-                        main_multiplier_bp: param_bp(s2, 0)?,
-                        adjacent_multiplier_bp: param_bp(s2, 1)?,
-                        sp_hit_milli: sp_milli(s2)?,
-                        shock_turns,
-                        shock_dot_bp,
-                    },
+                    action: luofu::bosses::boss_action(
+                        luofu::bosses::Skill::KafkaBlastShockSpread {
+                            element: Element::Thunder,
+                            main_multiplier_bp: param_bp(s2, 0)?,
+                            adjacent_multiplier_bp: param_bp(s2, 1)?,
+                            sp_hit_milli: sp_milli(s2)?,
+                            shock_turns,
+                            shock_dot_bp,
+                        },
+                    ),
                 },
                 EnemySkillPlan {
                     id: s3.id.clone(),
-                    action: EnemySkillAction::KafkaAoEDetonate {
+                    action: luofu::bosses::boss_action(luofu::bosses::Skill::KafkaAoEDetonate {
                         element: Element::Thunder,
                         multiplier_bp: param_bp(s3, 0)?,
                         sp_hit_milli: sp_milli(s3)?,
-                    },
+                    }),
                 },
                 EnemySkillPlan {
                     id: s5.id.clone(),
-                    action: EnemySkillAction::KafkaSpiritWhisper {
+                    action: luofu::bosses::boss_action(luofu::bosses::Skill::KafkaSpiritWhisper {
                         chance_bp: param_bp(s5, 4)?,
                         turns: param_u32(s5, 0)?,
                         damage_ratio_bp: param_bp(s5, 1)?,
                         sp_hit_milli: sp_milli(s5)?,
-                    },
+                    }),
                 },
                 EnemySkillPlan {
                     id: s4.id.clone(),
@@ -15427,18 +14852,20 @@ fn build_verified_elite_kit(raw: &RawEnemy) -> Result<Option<EliteKitSpec>, Batt
                 },
                 EnemySkillPlan {
                     id: s7.id.clone(),
-                    action: EnemySkillAction::XuanluDefenseLock {
+                    action: luofu::bosses::boss_action(luofu::bosses::Skill::XuanluDefenseLock {
                         def_bonus_bp: param_bp(s7, 0)?,
                         turns: param_u32(s7, 1)?,
-                    },
+                    }),
                 },
                 EnemySkillPlan {
                     id: s8.id.clone(),
-                    action: EnemySkillAction::XuanluFlamboyantGore {
-                        base_multiplier_bp: param_bp(s8, 0)?,
-                        per_minion_bonus_bp: param_bp(s8, 1)?,
-                        sp_hit_milli: sp_milli(s8)?,
-                    },
+                    action: luofu::bosses::boss_action(
+                        luofu::bosses::Skill::XuanluFlamboyantGore {
+                            base_multiplier_bp: param_bp(s8, 0)?,
+                            per_minion_bonus_bp: param_bp(s8, 1)?,
+                            sp_hit_milli: sp_milli(s8)?,
+                        },
+                    ),
                 },
                 EnemySkillPlan {
                     id: s9.id.clone(),
@@ -15551,12 +14978,12 @@ fn build_verified_elite_kit(raw: &RawEnemy) -> Result<Option<EliteKitSpec>, Batt
                 },
                 EnemySkillPlan {
                     id: s4.id.clone(),
-                    action: EnemySkillAction::HoolayDevastation {
+                    action: luofu::bosses::boss_action(luofu::bosses::Skill::HoolayDevastation {
                         ally_delay_bp: param_bp(s4, 0)?,
                         enemy_delay_bp: param_bp(s4, 1)?,
                         ally_multiplier_bp: param_bp(s4, 2)?,
                         enemy_multiplier_bp: param_bp(s4, 3)?,
-                    },
+                    }),
                 },
                 EnemySkillPlan {
                     id: s5.id.clone(),
