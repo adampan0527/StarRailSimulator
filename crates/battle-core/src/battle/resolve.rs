@@ -2484,23 +2484,6 @@ impl Battle<'_> {
                 self.finish_enemy_action();
                 EnemyTurnFlow::Continue
             }
-            EnemySkillAction::SearingOverheat {
-                attack_bonus_bp,
-                speed_bonus_micros,
-            } => {
-                self.notify_active_ability(actor);
-                let state = &mut self.units[actor].enemy_state;
-                state.enhanced_state = true;
-                state.attack_bonus_bp = attack_bonus_bp;
-                state.speed_bonus_micros = speed_bonus_micros;
-                self.emit(
-                    EventKind::StatusApplied(StatusKind::EnemyEnhanced),
-                    Some(actor),
-                    Some(actor),
-                );
-                self.finish_enemy_action();
-                EnemyTurnFlow::Continue
-            }
             EnemySkillAction::LockSingleTarget {
                 disable_extra_action,
                 gusto_charges,
@@ -2606,43 +2589,6 @@ impl Battle<'_> {
                 if grant_extra_action {
                     EnemyTurnFlow::GrantExtra(1)
                 } else {
-                    EnemyTurnFlow::Continue
-                }
-            }
-            EnemySkillAction::DirewolfChainsaw {
-                element,
-                hit_count,
-                per_hit_multiplier_bp,
-                per_hit_sp_milli,
-                on_hit,
-            } => {
-                let target = self.select_official_enemy_target(actor);
-                if let Some(locked) = self.units[actor].enemy_state.locked_target.take() {
-                    self.emit(
-                        EventKind::StatusExpired(StatusKind::TargetLock),
-                        Some(actor),
-                        Some(locked),
-                    );
-                }
-                let Some(target) = target else {
-                    self.units[actor].enemy_state.extra_action_enabled = true;
-                    return EnemyTurnFlow::Continue;
-                };
-                let was_shielded = self.shield_amount(target) > 0;
-                self.resolve_official_enemy_repeated_single_hit(
-                    actor,
-                    target,
-                    element,
-                    hit_count,
-                    per_hit_multiplier_bp,
-                    per_hit_sp_milli,
-                    Some(on_hit),
-                );
-                if !was_shielded {
-                    self.units[actor].enemy_state.aux_flag = true;
-                    EnemyTurnFlow::GrantExtra(1)
-                } else {
-                    self.units[actor].enemy_state.extra_action_enabled = true;
                     EnemyTurnFlow::Continue
                 }
             }
@@ -2947,52 +2893,6 @@ impl Battle<'_> {
                         None,
                     );
                     self.apply_enemy_after_attack_passive(actor, kit, dot_hits);
-                }
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::ChargeRecollection { layers } => {
-                self.notify_active_ability(actor);
-                let state = &mut self.units[actor].enemy_state;
-                state.aux_counter = layers;
-                if !state.enhanced_state {
-                    state.enhanced_state = true;
-                    self.emit(
-                        EventKind::StatusApplied(StatusKind::EnemyEnhanced),
-                        Some(actor),
-                        Some(actor),
-                    );
-                }
-                self.finish_enemy_action();
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::LiberationOfTheGoldenAge {
-                element,
-                per_hit_multiplier_bp,
-                per_hit_sp_milli,
-                on_hit,
-            } => {
-                let hits = std::mem::take(&mut self.units[actor].enemy_state.aux_counter);
-                if self.units[actor].enemy_state.enhanced_state {
-                    self.units[actor].enemy_state.enhanced_state = false;
-                    self.emit(
-                        EventKind::StatusExpired(StatusKind::EnemyEnhanced),
-                        Some(actor),
-                        Some(actor),
-                    );
-                }
-                if hits == 0 {
-                    // All 9 Gauge Recollection stacks were stripped: Liberation fizzles.
-                    self.notify_active_ability(actor);
-                    self.finish_enemy_action();
-                } else {
-                    self.resolve_official_enemy_liberation_bounce(
-                        actor,
-                        element,
-                        hits,
-                        per_hit_multiplier_bp,
-                        per_hit_sp_milli,
-                        on_hit,
-                    );
                 }
                 EnemyTurnFlow::Continue
             }
@@ -4174,40 +4074,6 @@ impl Battle<'_> {
                 self.resolve_follow_ups();
                 EnemyTurnFlow::Continue
             }
-            EnemySkillAction::GrizzlyOverload {
-                damage_bonus_bp,
-                turns,
-            } => {
-                self.notify_active_ability(actor);
-                let expires = self.units[actor].normal_turns.saturating_add(turns);
-                let state = &mut self.units[actor].enemy_state;
-                state.enhanced_state = true;
-                state.temp_damage_stacks = 1;
-                state.temp_damage_per_stack_bp = damage_bonus_bp;
-                state.temp_damage_expires_after_turn = expires;
-                self.emit(
-                    EventKind::StatusApplied(StatusKind::EnemyEnhanced),
-                    Some(actor),
-                    Some(actor),
-                );
-                self.finish_enemy_action();
-                self.resolve_follow_ups();
-                EnemyTurnFlow::EndTurn
-            }
-            EnemySkillAction::GrizzlySummon { count } => {
-                self.notify_active_ability(actor);
-                // 1013010 Skill05 checks AllTeamMember <= 3 (total living enemies <= 3).
-                let total_living = self
-                    .enemies()
-                    .filter(|&unit| self.units[unit].hp > 0)
-                    .count();
-                if total_living <= 3 {
-                    self.summon_official_enemies(actor, count, false, &[]);
-                }
-                self.finish_enemy_action();
-                self.resolve_follow_ups();
-                EnemyTurnFlow::Continue
-            }
             EnemySkillAction::SplitAllAttack {
                 element,
                 hit_count,
@@ -4300,29 +4166,6 @@ impl Battle<'_> {
                         );
                     }
                 }
-                self.finish_enemy_action();
-                self.resolve_follow_ups();
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::TeamLeaderSummon {
-                grunt_a_delay_bp,
-                grunt_b_delay_bp,
-                damage_per_stack_bp,
-            } => {
-                self.notify_active_ability(actor);
-                self.summon_team_leader_grunts(
-                    actor,
-                    grunt_a_delay_bp,
-                    grunt_b_delay_bp,
-                    damage_per_stack_bp,
-                );
-                self.finish_enemy_action();
-                self.resolve_follow_ups();
-                EnemyTurnFlow::Continue
-            }
-            EnemySkillAction::TeamLeaderAppraisal => {
-                self.notify_active_ability(actor);
-                self.resolve_team_leader_appraisal(actor);
                 self.finish_enemy_action();
                 self.resolve_follow_ups();
                 EnemyTurnFlow::Continue
@@ -11868,7 +11711,9 @@ impl Battle<'_> {
         }
         if matches!(
             kit.selector,
-            EnemyActionSelector::Elite(EliteAiKind::SearingProwler)
+            EnemyActionSelector::Elite(EliteAiKind::Jarilo(super::enemy::jarilo::Ai::Fragmentum(
+                super::enemy::jarilo::fragmentum::Ai::SearingProwler
+            )))
         ) {
             self.units[actor].enemy_state.aux_flag = false;
         }
@@ -11992,7 +11837,7 @@ impl Battle<'_> {
             Kit::OfficialEnemy(kit)
                 if matches!(
                     kit.selector,
-                    EnemyActionSelector::Elite(EliteAiKind::AutomatonGrizzly)
+                    EnemyActionSelector::Elite(EliteAiKind::Jarilo(super::enemy::jarilo::Ai::Automaton(super::enemy::jarilo::automaton::Ai::AutomatonGrizzly)))
                 )
         );
         let state = &mut self.units[actor].enemy_state;
@@ -12665,7 +12510,9 @@ impl Battle<'_> {
         }
         if matches!(
             kit.selector,
-            EnemyActionSelector::Elite(EliteAiKind::FrigidProwler)
+            EnemyActionSelector::Elite(EliteAiKind::Jarilo(super::enemy::jarilo::Ai::Fragmentum(
+                super::enemy::jarilo::fragmentum::Ai::FrigidProwler
+            )))
         ) {
             self.remove_debuff(actor, actor, DebuffKind::DefenseDown);
         }
@@ -13239,7 +13086,7 @@ impl Battle<'_> {
         }
     }
 
-    fn summon_official_enemies(
+    pub(super) fn summon_official_enemies(
         &mut self,
         actor: usize,
         count: u8,
@@ -13269,7 +13116,7 @@ impl Battle<'_> {
         }
     }
 
-    fn summon_team_leader_grunts(
+    pub(super) fn summon_team_leader_grunts(
         &mut self,
         actor: usize,
         grunt_a_delay_bp: u32,
@@ -13345,7 +13192,7 @@ impl Battle<'_> {
         }
     }
 
-    fn resolve_team_leader_appraisal(&mut self, actor: usize) {
+    pub(super) fn resolve_team_leader_appraisal(&mut self, actor: usize) {
         let (damage_per_stack_bp, max_stacks) = match &self.plan.units[actor].kit {
             Kit::OfficialEnemy(kit) => match kit.passive {
                 EnemyPassiveKind::PerformancePoint {
@@ -15288,11 +15135,11 @@ impl Battle<'_> {
             _ => None,
         };
         match elite_kind {
-            Some(EliteAiKind::GuardianShadow) => {
+            Some(EliteAiKind::Jarilo(super::enemy::jarilo::Ai::Fragmentum(super::enemy::jarilo::fragmentum::Ai::GuardianShadow))) => {
                 let state = &mut self.units[actor].enemy_state;
                 state.ai_flag = if state.ai_flag <= 3 { 1 } else { 3 };
             }
-            Some(EliteAiKind::FrigidProwler) => {
+            Some(EliteAiKind::Jarilo(super::enemy::jarilo::Ai::Fragmentum(super::enemy::jarilo::fragmentum::Ai::FrigidProwler))) => {
                 self.units[actor].enemy_state.ai_flag = 1;
             }
             Some(EliteAiKind::AurumatonGatekeeper)
@@ -15884,11 +15731,15 @@ impl Battle<'_> {
         let mut starcrusher_break_splash: Option<(u16, u8, u32, u8, u32)> = None;
 
         match elite_kind {
-            Some(EliteAiKind::AutomatonDirewolf) => {
+            Some(EliteAiKind::Jarilo(super::enemy::jarilo::Ai::Automaton(
+                super::enemy::jarilo::automaton::Ai::AutomatonDirewolf,
+            ))) => {
                 // Direwolf clears pending Skill11 insert on break, preserving target lock.
                 state.aux_flag = false;
             }
-            Some(EliteAiKind::SearingProwler) => {
+            Some(EliteAiKind::Jarilo(super::enemy::jarilo::Ai::Fragmentum(
+                super::enemy::jarilo::fragmentum::Ai::SearingProwler,
+            ))) => {
                 had_enhanced = state.enhanced_state
                     || state.attack_bonus_bp > 0
                     || state.speed_bonus_micros > 0
@@ -15902,7 +15753,9 @@ impl Battle<'_> {
                 state.temp_damage_stacks = 0;
                 state.temp_damage_per_stack_bp = 0;
             }
-            Some(EliteAiKind::Stormbringer) => {
+            Some(EliteAiKind::Jarilo(super::enemy::jarilo::Ai::Fragmentum(
+                super::enemy::jarilo::fragmentum::Ai::Stormbringer,
+            ))) => {
                 state.ai_phase = 3;
                 state.ai_flag = 1;
                 state.extra_action_enabled = true;
@@ -15926,7 +15779,9 @@ impl Battle<'_> {
                     state.aux_flag = false;
                 }
             }
-            Some(EliteAiKind::DecayingShadow) => {
+            Some(EliteAiKind::Jarilo(super::enemy::jarilo::Ai::Fragmentum(
+                super::enemy::jarilo::fragmentum::Ai::DecayingShadow,
+            ))) => {
                 had_enhanced = state.enhanced_state || state.aux_counter > 0;
                 state.enhanced_state = false;
                 state.aux_counter = 0;
@@ -15939,7 +15794,9 @@ impl Battle<'_> {
                 };
                 extra_break_delay_bp = 2_500;
             }
-            Some(EliteAiKind::GuardianShadow) => {
+            Some(EliteAiKind::Jarilo(super::enemy::jarilo::Ai::Fragmentum(
+                super::enemy::jarilo::fragmentum::Ai::GuardianShadow,
+            ))) => {
                 // Edicts are cleared below after releasing the mutable borrow on state.
             }
             Some(EliteAiKind::TheAscended) => {
@@ -16008,9 +15865,15 @@ impl Battle<'_> {
                 // Safeguard break delay & vulnerability are handled in the passive match below.
             }
             Some(
-                EliteAiKind::Vagrant
-                | EliteAiKind::SilvermaneCannoneer
-                | EliteAiKind::MaskOfNoThought
+                EliteAiKind::Jarilo(super::enemy::jarilo::Ai::Silvermane(
+                    super::enemy::jarilo::silvermane::Ai::Vagrant,
+                ))
+                | EliteAiKind::Jarilo(super::enemy::jarilo::Ai::Silvermane(
+                    super::enemy::jarilo::silvermane::Ai::SilvermaneCannoneer,
+                ))
+                | EliteAiKind::Jarilo(super::enemy::jarilo::Ai::Fragmentum(
+                    super::enemy::jarilo::fragmentum::Ai::MaskOfNoThought,
+                ))
                 | EliteAiKind::MaraStruckSoldier
                 | EliteAiKind::InternalAlchemist
                 | EliteAiKind::MaraStruckWarden,
@@ -16027,7 +15890,9 @@ impl Battle<'_> {
             {
                 had_enhanced = cleared;
             }
-            Some(EliteAiKind::AutomatonGrizzly) => {
+            Some(EliteAiKind::Jarilo(super::enemy::jarilo::Ai::Automaton(
+                super::enemy::jarilo::automaton::Ai::AutomatonGrizzly,
+            ))) => {
                 // Monster_Mecha03_00_BreakResetCharge: if Overloaded (W1_Mecha02_AttackBuff), clear buff and reset AIFlag=4.
                 if state.temp_damage_stacks > 0 {
                     had_enhanced = true;
@@ -16040,13 +15905,17 @@ impl Battle<'_> {
             Some(EliteAiKind::DisciplesShapeShifter) => {
                 // Neither W2_Abomi04_00_AICounter nor Draining Hit clears on Weakness Break.
             }
-            Some(EliteAiKind::SeniorStaffTeamLeader) => {
+            Some(EliteAiKind::Jarilo(super::enemy::jarilo::Ai::Silvermane(
+                super::enemy::jarilo::silvermane::Ai::SeniorStaffTeamLeader,
+            ))) => {
                 // Monster_W1_Mecha03_02_ResetAI: AIFlag <= 5 -> 9, else -> 10; clears ChargeEffect.
                 had_enhanced = state.enhanced_state;
                 state.enhanced_state = false;
                 state.ai_flag = if state.ai_flag <= 5 { 9 } else { 10 };
             }
-            Some(EliteAiKind::FrigidProwler) => {
+            Some(EliteAiKind::Jarilo(super::enemy::jarilo::Ai::Fragmentum(
+                super::enemy::jarilo::fragmentum::Ai::FrigidProwler,
+            ))) => {
                 had_enhanced = state.attack_bonus_bp > 0;
                 state.attack_bonus_bp = 0;
                 locked = state.locked_target.take();
@@ -16864,7 +16733,12 @@ impl Battle<'_> {
             self.clear_supporting_fire_from(target);
         }
 
-        if matches!(elite_kind, Some(EliteAiKind::GuardianShadow)) {
+        if matches!(
+            elite_kind,
+            Some(EliteAiKind::Jarilo(super::enemy::jarilo::Ai::Fragmentum(
+                super::enemy::jarilo::fragmentum::Ai::GuardianShadow
+            )))
+        ) {
             self.clear_edicts_from(target);
         }
         if matches!(elite_kind, Some(EliteAiKind::HowlingCasket))

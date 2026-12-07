@@ -1,11 +1,11 @@
 {
   "crates/battle-core/src/battle.rs": 2563,
   "crates/battle-core/src/battle/combat_status.rs": 1666,
-  "crates/battle-core/src/battle/enemy.rs": 17113,
+  "crates/battle-core/src/battle/enemy.rs": 15864,
   "crates/battle-core/src/battle/official.rs": 2045,
   "crates/battle-core/src/battle/official/cyrene.rs": 1018,
   "crates/battle-core/src/battle/official/phainon.rs": 827,
-  "crates/battle-core/src/battle/resolve.rs": 30221,
+  "crates/battle-core/src/battle/resolve.rs": 30095,
   "crates/battle-core/src/battle/support.rs": 905,
   "crates/battle-core/tests/official_enemy_batch10.rs": 1364,
   "crates/battle-core/tests/official_enemy_batch4.rs": 1009,
