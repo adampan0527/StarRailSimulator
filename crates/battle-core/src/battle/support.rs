@@ -593,6 +593,14 @@ impl Battle<'_> {
             let glory_dmg_bp = u32::from(self.units[context.actor].nikador_glory_stacks) * 1_000;
             total.damage_bp = total.damage_bp.saturating_add(glory_dmg_bp);
         }
+        if self.as_instigator_abundance_stacks > 0 {
+            let abundance_dmg_bp = u32::from(self.as_instigator_abundance_stacks) * 2_000;
+            total.damage_bp = total.damage_bp.saturating_add(abundance_dmg_bp);
+        }
+        if self.as_instigator_destruction_stacks > 0 {
+            let destruction_be_bp = u32::from(self.as_instigator_destruction_stacks) * 2_500;
+            total.break_effect_bp = total.break_effect_bp.saturating_add(destruction_be_bp);
+        }
         for source in self.allies().filter(|&source| allow(source)) {
             total.add(self.offense_buffs_from(source, context));
         }

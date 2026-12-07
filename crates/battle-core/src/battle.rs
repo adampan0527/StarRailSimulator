@@ -302,6 +302,8 @@ struct UnitState {
     as_hoolay_battle_fervor_stacks: u8,
     as_hoolay_duel_hp_bonus: u32,
     as_hoolay_duel_atk_bonus: u32,
+    as_feixiao_cursed_turns: u8,
+    as_feixiao_wolf_bloodlust: u8,
     enemy_state: enemy::EnemyRuntimeState,
 }
 
@@ -386,6 +388,8 @@ pub struct Battle<'a> {
     active_manta_virus_transfer: Option<(u32, u32, u32)>,
     sunday_team_shield: u32,
     anti_creator_black_blood_sp_cap_reduction: u8,
+    as_instigator_abundance_stacks: u8,
+    as_instigator_destruction_stacks: u8,
 }
 
 impl<'a> Battle<'a> {
@@ -589,6 +593,8 @@ impl<'a> Battle<'a> {
                     as_hoolay_battle_fervor_stacks: 0,
                     as_hoolay_duel_hp_bonus: 0,
                     as_hoolay_duel_atk_bonus: 0,
+                    as_feixiao_cursed_turns: 0,
+                    as_feixiao_wolf_bloodlust: 0,
                     enemy_state: match &unit.kit {
                         Kit::OfficialEnemy(kit) => kit.init_runtime_state(),
                         _ => enemy::EnemyRuntimeState::default(),
@@ -680,6 +686,8 @@ impl<'a> Battle<'a> {
             active_manta_virus_transfer: None,
             sunday_team_shield: 0,
             anti_creator_black_blood_sp_cap_reduction: 0,
+            as_instigator_abundance_stacks: 0,
+            as_instigator_destruction_stacks: 0,
         };
         battle.emit(EventKind::WaveStarted, None, None);
         battle.setup_aha();
@@ -914,6 +922,15 @@ impl<'a> Battle<'a> {
         if self.is_party_unit(actor) && self.units[actor].apoli_decay_stacks > 0 {
             self.units[actor].apoli_decay_stacks =
                 self.units[actor].apoli_decay_stacks.saturating_sub(1);
+        }
+        if self.is_party_unit(actor)
+            && self.units[actor].as_feixiao_cursed_turns > 0
+            && matches!(
+                command.action,
+                Action::Basic | Action::Skill | Action::EnhancedSkill
+            )
+        {
+            self.as_feixiao_on_cursed_ally_action(actor);
         }
         self.notify_ally_targets(actor, target, ability.target, command.action);
         if !keeps_turn || attacking {
@@ -2239,6 +2256,8 @@ impl<'a> Battle<'a> {
             self.manta_passive_up_virus_turns = 0;
             self.manta_passive_up_virus_trigger_bp = 0;
             self.active_manta_virus_transfer = None;
+            self.as_instigator_abundance_stacks = 0;
+            self.as_instigator_destruction_stacks = 0;
             self.emit(EventKind::WaveStarted, None, None);
             self.notify_wave_start();
         }
@@ -2419,6 +2438,24 @@ impl<'a> Battle<'a> {
                 )
             {
                 self.as_hoolay_init_wave(enemy);
+            }
+            if self.units[enemy].hp > 0
+                && matches!(
+                    &self.plan.units[enemy].kit,
+                    Kit::OfficialEnemy(kit)
+                        if matches!(kit.passive, enemy::EnemyPassiveKind::AsFeixiaoShadowGeneral { .. })
+                )
+            {
+                self.init_as_feixiao_wave(enemy);
+            }
+            if self.units[enemy].hp > 0
+                && matches!(
+                    &self.plan.units[enemy].kit,
+                    Kit::OfficialEnemy(kit)
+                        if matches!(kit.passive, enemy::EnemyPassiveKind::AsInstigatorPhantylia { .. })
+                )
+            {
+                self.init_as_instigator_wave(enemy);
             }
         }
         self.activate_initial_war_armor_halos();

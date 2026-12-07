@@ -318,6 +318,17 @@ pub(super) struct EnemyRuntimeState {
     pub as_hoolay_fury: u8,
     pub as_hoolay_duel_ally: Option<usize>,
     pub as_hoolay_summon_cursor: u8,
+    pub as_feixiao_broken_vuln_active: bool,
+    pub as_feixiao_skill09_prepare: bool,
+    pub as_feixiao_charging: bool,
+    pub as_feixiao_resonance_cursor: u8,
+    pub as_feixiao_part_resonant: bool,
+    pub as_instigator_broken_vuln_active: bool,
+    pub as_instigator_form: u8,
+    pub as_instigator_summon_times: u8,
+    pub as_instigator_lotus_charge: bool,
+    pub as_instigator_lotus_dr_bp: u32,
+    pub as_instigator_lotus_broken_vuln_active: bool,
 }
 
 impl EnemyRuntimeState {
@@ -1186,6 +1197,42 @@ pub(super) enum EnemyPassiveKind {
         duel_heal_bp_per_surge: u32,
         fervor_dmg_bp_per_surge: u32,
         fervor_be_bp_per_surge: u32,
+    },
+    AsFeixiaoShadowGeneral {
+        unbroken_dr_bp: u32,
+        broken_vuln_bp: u32,
+        break_delay_bp: u32,
+        part_break_toughness: u16,
+        resonance_break_advance_bp: u32,
+        break_heal_bp: u32,
+    },
+    AsFeixiaoPart {
+        part_kind: u8,
+    },
+    AsInstigatorPhantylia {
+        unbroken_dr_bp: u32,
+        broken_vuln_bp: u32,
+        break_delay_bp: u32,
+        lotus_dr_per_unit_bp: u32,
+        max_lotus_dr_count: u8,
+        break_heal_bp: u32,
+        abundance_max_stacks: u8,
+        destruction_max_stacks: u8,
+    },
+    AsInstigatorAbundanceLotus {
+        phase2: bool,
+        unbroken_dr_bp: u32,
+        death_boss_hp_bp: u32,
+        death_boss_toughness: u16,
+        death_team_energy_milli: u32,
+    },
+    AsInstigatorDestructionLotus {
+        unbroken_dr_bp: u32,
+        break_delay_bp: u32,
+        broken_vuln_bp: u32,
+        death_boss_hp_bp: u32,
+        death_boss_toughness: u16,
+        death_team_heal_bp: u32,
     },
 }
 
@@ -2471,6 +2518,77 @@ pub(super) enum EnemySkillAction {
         multiplier_bp: u32,
         sp_hit_milli: u32,
     },
+    AsFeixiaoSingleStrike {
+        element: Element,
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+        weaken_chance_bp: u32,
+        weaken_bp: u32,
+        weaken_turns: u32,
+    },
+    AsFeixiaoEnhanceResonate {
+        delay_ratio_bp: u32,
+    },
+    AsFeixiaoChargeAllParts {
+        delay_ratio_bp: u32,
+    },
+    AsFeixiaoTempestUltimate {
+        element: Element,
+        base_multiplier_bp: u32,
+        per_part_multiplier_bp: u32,
+        sp_hit_milli: u32,
+    },
+    AsFeixiaoWolfCurse {
+        element: Element,
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+    },
+    AsFeixiaoPartAttack {
+        part_kind: u8,
+        element: Element,
+        normal_mult_bp: u32,
+        resonant_mult_bp: u32,
+        blast: bool,
+        sp_hit_milli: u32,
+    },
+    AsInstigatorSummonLotuses {
+        phase2: bool,
+    },
+    AsInstigatorSingleDelayTrigger {
+        element: Element,
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+        delay_bp: u16,
+        trigger_destruction: bool,
+    },
+    AsInstigatorFormShiftAoe {
+        element: Element,
+        multiplier_bp: u32,
+        sp_hit_milli: u32,
+        next_form: u8,
+    },
+    AsInstigatorPhase2AllDelayTrigger {
+        element: Element,
+        multiplier_bp: u32,
+        delay_bp: u16,
+    },
+    AsInstigatorLockAllies,
+    AsInstigatorCalamityUltimate {
+        element: Element,
+        low_mult_bp: u32,
+        high_mult_bp: u32,
+        sp_hit_milli: u32,
+    },
+    AsInstigatorAbundanceDrain {
+        energy_drain_milli: u32,
+        phase2: bool,
+    },
+    AsInstigatorDestructionPrana {
+        prana_bp: u32,
+        prana_turns: u32,
+        base_chance_bp: u32,
+        sp_hit_milli: u32,
+    },
     SingleSplitAttack {
         element: Element,
         multiplier_bp: u32,
@@ -3032,6 +3150,8 @@ pub(super) enum EliteAiKind {
     AsKafkaBoss,
     AsImmortalBoss,
     AsHoolayBoss,
+    AsFeixiaoBoss,
+    AsInstigatorBoss,
 }
 
 #[derive(Clone, Debug)]
@@ -3114,7 +3234,9 @@ impl OfficialEnemyKit {
             1
         };
         let initial_flag = match self.selector {
-            EnemyActionSelector::Elite(EliteAiKind::MrDomescreen | EliteAiKind::PolluxBoss) => 0,
+            EnemyActionSelector::Elite(
+                EliteAiKind::MrDomescreen | EliteAiKind::PolluxBoss | EliteAiKind::AsInstigatorBoss,
+            ) => 0,
             EnemyActionSelector::Elite(EliteAiKind::WoodenLupus | EliteAiKind::Bronya) => 2,
             _ => 1,
         };
@@ -3135,6 +3257,7 @@ impl OfficialEnemyKit {
                         | EliteAiKind::PalettePeacock
                         | EliteAiKind::SamBoss
                         | EliteAiKind::ApoliBoss
+                        | EliteAiKind::AsFeixiaoBoss
                 )
             );
         let (initial_enhanced_state, initial_enhanced_damage_bonus_bp, initial_damage_reduction_bp) =
@@ -3161,7 +3284,11 @@ impl OfficialEnemyKit {
                 | EnemyPassiveKind::NikadorBoss { dr_bp, .. } => (false, 0, dr_bp),
                 EnemyPassiveKind::PolluxBoss { init_dr_bp, .. }
                 | EnemyPassiveKind::PolluxArmSharedHp { init_dr_bp } => (false, 0, init_dr_bp),
-                EnemyPassiveKind::JudgeOfOblivionPassive { unbroken_dr_bp, .. } => {
+                EnemyPassiveKind::JudgeOfOblivionPassive { unbroken_dr_bp, .. }
+                | EnemyPassiveKind::AsFeixiaoShadowGeneral { unbroken_dr_bp, .. }
+                | EnemyPassiveKind::AsInstigatorPhantylia { unbroken_dr_bp, .. }
+                | EnemyPassiveKind::AsInstigatorAbundanceLotus { unbroken_dr_bp, .. }
+                | EnemyPassiveKind::AsInstigatorDestructionLotus { unbroken_dr_bp, .. } => {
                     (false, 0, unbroken_dr_bp)
                 }
                 EnemyPassiveKind::AsDoomsdayCore { unbroken_dr_bp, .. }
@@ -3311,6 +3438,11 @@ impl OfficialEnemyKit {
                 EnemyPassiveKind::AquilaBoss { .. }
                     | EnemyPassiveKind::AquilaPart { .. }
                     | EnemyPassiveKind::FlameReaverVessel { .. }
+                    | EnemyPassiveKind::AsFeixiaoShadowGeneral { .. }
+                    | EnemyPassiveKind::AsFeixiaoPart { .. }
+                    | EnemyPassiveKind::AsInstigatorPhantylia { .. }
+                    | EnemyPassiveKind::AsInstigatorAbundanceLotus { .. }
+                    | EnemyPassiveKind::AsInstigatorDestructionLotus { .. }
             ),
             peacock_colorful: false,
             peacock_pigments: Vec::new(),
@@ -3494,6 +3626,20 @@ impl OfficialEnemyKit {
             as_hoolay_fury: 0,
             as_hoolay_duel_ally: None,
             as_hoolay_summon_cursor: 0,
+            as_feixiao_broken_vuln_active: false,
+            as_feixiao_skill09_prepare: matches!(
+                self.passive,
+                EnemyPassiveKind::AsFeixiaoShadowGeneral { .. }
+            ),
+            as_feixiao_charging: false,
+            as_feixiao_resonance_cursor: 0,
+            as_feixiao_part_resonant: false,
+            as_instigator_broken_vuln_active: false,
+            as_instigator_form: 1,
+            as_instigator_summon_times: 0,
+            as_instigator_lotus_charge: false,
+            as_instigator_lotus_dr_bp: 0,
+            as_instigator_lotus_broken_vuln_active: false,
         }
     }
 
@@ -7145,6 +7291,187 @@ fn select_elite_skill(
                 }
             }
         }
+        // 2035012 业火焚心的影将军 (Monster_W2_Feixiao_00_AI_IF):
+        // skills: 0=Skill01(枪刃•剑牙), 1=Skill02(巨钺•铁爪), 2=Skill03(束身天除),
+        //         3=Skill07(风胄雷鞮), 4=Skill08(席卷乾圜，气吞坤矩), 5=Skill09(蚀心厉咒).
+        // Phase 1: 1->2 Skill09/Skill01; 2->3 Skill03; 3->4 Skill09/Skill01; 4->1 Skill02.
+        // Phase 2: 1->2 Skill09/Skill02; 2->3 Skill03; 3->4 Skill09/Skill01;
+        //          4: if extra action -> stay 4 & Skill01, else -> 5 & Skill07;
+        //          5->1 Skill08.
+        EliteAiKind::AsFeixiaoBoss => {
+            if state.boss_phase <= 1 {
+                match state.ai_flag {
+                    1 => {
+                        state.ai_flag = 2;
+                        if state.as_feixiao_skill09_prepare {
+                            Some(5) // Skill09 蚀心厉咒
+                        } else {
+                            Some(0) // Skill01 枪刃•剑牙
+                        }
+                    }
+                    2 => {
+                        state.ai_flag = 3;
+                        Some(2) // Skill03 束身天除
+                    }
+                    3 => {
+                        state.ai_flag = 4;
+                        if state.as_feixiao_skill09_prepare {
+                            Some(5) // Skill09 蚀心厉咒
+                        } else {
+                            Some(0) // Skill01 枪刃•剑牙
+                        }
+                    }
+                    _ => {
+                        state.ai_flag = 1;
+                        Some(1) // Skill02 巨钺•铁爪
+                    }
+                }
+            } else {
+                match state.ai_flag {
+                    1 => {
+                        state.ai_flag = 2;
+                        if state.as_feixiao_skill09_prepare {
+                            Some(5) // Skill09 蚀心厉咒
+                        } else {
+                            Some(1) // Skill02 巨钺•铁爪
+                        }
+                    }
+                    2 => {
+                        state.ai_flag = 3;
+                        Some(2) // Skill03 束身天除
+                    }
+                    3 => {
+                        state.ai_flag = 4;
+                        if state.as_feixiao_skill09_prepare {
+                            Some(5) // Skill09 蚀心厉咒
+                        } else {
+                            Some(0) // Skill01 枪刃•剑牙
+                        }
+                    }
+                    4 => {
+                        if ctx.has_more_actions || state.extra_action_enabled {
+                            state.ai_flag = 4;
+                            Some(0) // Skill01 枪刃•剑牙
+                        } else {
+                            state.ai_flag = 5;
+                            Some(3) // Skill07 风胄雷鞮
+                        }
+                    }
+                    5 => {
+                        state.ai_flag = 1;
+                        Some(4) // Skill08 席卷乾圜，气吞坤矩
+                    }
+                    _ => {
+                        state.ai_flag = 1;
+                        if state.as_feixiao_skill09_prepare {
+                            Some(5)
+                        } else {
+                            Some(0)
+                        }
+                    }
+                }
+            }
+        }
+        // 8015022 乘间抵隙的煽动者 (Monster_W2_Huanlong_00_AI_IF):
+        // skills: 0=Skill01(弹指•成风), 1=Skill02(扫尽尘云), 2=Skill03(虬根•丰饶之势),
+        //         3=Skill04(虬根•破灭之势), 4=Skill05(弹指•鸣雷), 5=Skill06(悬星碎月•丰饶之势),
+        //         6=Skill07(悬星碎月•毁灭之势), 7=Skill08(双生P1), 8=Skill09(盛怒),
+        //         9=Skill10(玄根化生), 10=Skill11(双生P2), 11=Skill12(虬根•万曲),
+        //         12=Skill13(空劫), 13=Skill14(万劫不复).
+        EliteAiKind::AsInstigatorBoss => {
+            if state.boss_phase <= 1 {
+                if state.ai_flag == 0 {
+                    state.ai_flag = 1;
+                    Some(7) // Skill08 双生
+                } else if state.as_instigator_form <= 1 {
+                    match state.ai_flag {
+                        1 => {
+                            state.ai_flag = 2;
+                            Some(0) // Skill01 弹指•成风
+                        }
+                        2 => {
+                            state.ai_flag = 3;
+                            Some(1) // Skill02 扫尽尘云
+                        }
+                        3 => {
+                            state.ai_flag = 4;
+                            Some(0) // Skill01 弹指•成风
+                        }
+                        4 => {
+                            state.ai_flag = 5;
+                            Some(2) // Skill03 虬根•丰饶之势
+                        }
+                        _ => {
+                            state.ai_flag = 0;
+                            Some(6) // Skill07 悬星碎月•毁灭之势
+                        }
+                    }
+                } else {
+                    match state.ai_flag {
+                        1 => {
+                            state.ai_flag = 2;
+                            Some(4) // Skill05 弹指•鸣雷
+                        }
+                        2 => {
+                            state.ai_flag = 3;
+                            Some(3) // Skill04 虬根•破灭之势
+                        }
+                        3 => {
+                            state.ai_flag = 4;
+                            Some(4) // Skill05 弹指•鸣雷
+                        }
+                        4 => {
+                            state.ai_flag = 5;
+                            Some(3) // Skill04 虬根•破灭之势
+                        }
+                        _ => {
+                            state.ai_flag = 0;
+                            Some(5) // Skill06 悬星碎月•丰饶之势
+                        }
+                    }
+                }
+            } else {
+                match state.ai_flag {
+                    0 => {
+                        state.ai_flag = if state.as_instigator_summon_times == 0 {
+                            1
+                        } else {
+                            5
+                        };
+                        Some(10) // Skill11 双生
+                    }
+                    1 => {
+                        state.ai_flag = 2;
+                        Some(12) // Skill13 空劫
+                    }
+                    2 => {
+                        state.ai_flag = 3;
+                        Some(8) // Skill09 盛怒
+                    }
+                    3 => {
+                        state.ai_flag = 4;
+                        Some(9) // Skill10 玄根化生
+                    }
+                    4 => {
+                        if ctx.living_own_summons == 0 {
+                            state.ai_flag = if state.as_instigator_summon_times == 0 {
+                                1
+                            } else {
+                                5
+                            };
+                            Some(10) // Skill11 双生
+                        } else {
+                            state.ai_flag = 3;
+                            Some(8) // Skill09 盛怒
+                        }
+                    }
+                    _ => {
+                        state.ai_flag = 1;
+                        Some(11) // Skill12 虬根•万曲
+                    }
+                }
+            }
+        }
         // 8015012 诛尽杀绝的灭星兽: when exposed (all 3 parts down), recovers & revives parts on turn.
         EliteAiKind::AsDoomsdayCore => Some(0),
         // 8012146 灾虐的右手: uses Skill01 (Lv0) / Skill02 (Lv1) / Skill03 (Lv2).
@@ -7678,7 +8005,7 @@ fn catalog() -> Result<&'static EnemyCatalog, BattleError> {
 /// Xianzhou regular units + Batch 10 of 5 Jarilo-VI / Xianzhou Elites & IPC Performance Point team)
 /// whose AI state machines, skill multipliers, hit splits, passive hooks, and secondary effects
 /// have been verified against `ConfigAI`, `ConfigCharacter`, and `ConfigAbility`.
-const VERIFIED_OFFICIAL_ENEMIES: [&str; 147] = [
+const VERIFIED_OFFICIAL_ENEMIES: [&str; 149] = [
     "8001010", // 炎华造物
     "8001020", // 霜晶造物
     "1002040", // 银鬃近卫
@@ -7848,6 +8175,9 @@ const VERIFIED_OFFICIAL_ENEMIES: [&str; 147] = [
     "2004014", // 勾魂摄魄的支配者
     "2024016", // 弗有垂暮的不老仙
     "2034014", // 雷奔云谲的恶狼主
+    // Batch 34: Xianzhou Luofu Apocalyptic Shadow Bosses (Part 2)
+    "2035012", // 业火焚心的影将军
+    "8015022", // 乘间抵隙的煽动者
 ];
 
 pub fn supports_official_enemy(enemy_id: &str) -> bool {
@@ -10303,6 +10633,267 @@ pub(super) fn build_official_enemy_summon(
             passive,
             debuff_resist_bp,
             selector,
+            skills,
+        };
+        let stats = Stats {
+            level: enemy.level,
+            hp,
+            base_hp: hp,
+            attack,
+            base_attack: attack,
+            defense,
+            base_defense: defense,
+            base_aggro: 100,
+            base_speed_micros: speed_micros,
+            flat_speed_micros: 0,
+            resist_bp,
+            crit_rate_bp: 0,
+            crit_damage_bp: 0,
+            element_damage_bp: [0; Element::COUNT],
+            break_effect_bp: 0,
+            effect_hit_rate_bp: ehr_bp,
+            effect_resistance_bp: eres_bp,
+            energy_regeneration_bp: 0,
+        };
+        return Ok((kit, stats));
+    }
+    if matches!(
+        enemy.enemy_id.as_str(),
+        "2032042" | "2032052" | "2032062" | "8012204" | "8012214" | "8012205"
+    ) {
+        // Batch 34 synthetic summons verified against 4.7.0 MonsterTemplateConfig / MonsterConfig / MonsterSkillConfig:
+        // AS Feixiao (2035012) shared-HP parts:
+        // - 2032042 喰云之首 (Head): HP=4650, ATK=15, DEF=210, SPD=86, Stance=660 (220), Weak=[Phys, Fire, Wind, Quantum], Res=30%
+        // - 2032052 裂维之爪 (Claw): HP=4650, ATK=18, DEF=210, SPD=118, Stance=660 (220), Weak=[Phys, Fire, Thunder, Wind], Res=30%
+        // - 2032062 辟尘之尾 (Tail): HP=4650, ATK=18, DEF=210, SPD=104, Stance=660 (220), Weak=[Phys, Thunder, Wind, Quantum], Res=30%
+        // AS Instigator (8015022) lotuses:
+        // - 8012204 丰饶玄莲 (P1): HP=465, ATK=18, DEF=210, SPD=120, Stance=300 (100), Weak=[Fire, Thunder, Wind, Imag], Res=20%
+        // - 8012214 破灭玄莲: HP=697.5, ATK=18, DEF=210, SPD=120, Stance=240 (80), Weak=[Fire, Thunder, Wind, Imag], Res=30%
+        // - 8012205 丰饶玄莲 (P2): HP=465, ATK=18, DEF=210, SPD=120, Stance=300 (100), Weak=[Fire, Thunder, Wind, Imag], Res=20%
+        let catalog = catalog()?;
+        let curves = catalog.level_curves.get(&1).ok_or_else(|| {
+            BattleError::UnsupportedData(format!(
+                "enemy {} missing hardLevelGroup 1",
+                enemy.enemy_id
+            ))
+        })?;
+        let curve = curves
+            .get(usize::from(enemy.level - 1))
+            .filter(|row| row.level == enemy.level)
+            .ok_or_else(|| {
+                BattleError::InvalidInput(format!(
+                    "enemy {} missing level curve {}",
+                    enemy.enemy_id, enemy.level
+                ))
+            })?;
+        let (hp_base, atk_base, spd_base, stance_base, status_res_base, weak_elems) =
+            match enemy.enemy_id.as_str() {
+                "2032042" => (
+                    4650.0,
+                    15.0,
+                    86.0,
+                    660.0,
+                    0.3,
+                    [
+                        Element::Physical,
+                        Element::Fire,
+                        Element::Wind,
+                        Element::Quantum,
+                    ],
+                ),
+                "2032052" => (
+                    4650.0,
+                    18.0,
+                    118.0,
+                    660.0,
+                    0.3,
+                    [
+                        Element::Physical,
+                        Element::Fire,
+                        Element::Thunder,
+                        Element::Wind,
+                    ],
+                ),
+                "2032062" => (
+                    4650.0,
+                    18.0,
+                    104.0,
+                    660.0,
+                    0.3,
+                    [
+                        Element::Physical,
+                        Element::Thunder,
+                        Element::Wind,
+                        Element::Quantum,
+                    ],
+                ),
+                "8012204" | "8012205" => (
+                    465.0,
+                    18.0,
+                    120.0,
+                    300.0,
+                    0.2,
+                    [
+                        Element::Fire,
+                        Element::Thunder,
+                        Element::Wind,
+                        Element::Imaginary,
+                    ],
+                ),
+                _ => (
+                    697.5,
+                    18.0,
+                    120.0,
+                    240.0,
+                    0.3,
+                    [
+                        Element::Fire,
+                        Element::Thunder,
+                        Element::Wind,
+                        Element::Imaginary,
+                    ],
+                ),
+            };
+        let hp = scaled_u32(hp_base * curve.hp_ratio, "hp", &enemy.enemy_id)?;
+        let attack = scaled_u32(atk_base * curve.attack_ratio, "attack", &enemy.enemy_id)?;
+        let defense = scaled_u32(210.0 * curve.defense_ratio, "defense", &enemy.enemy_id)?;
+        let speed_micros = scaled_u64(
+            spd_base * curve.speed_ratio * 1_000_000.0,
+            "speed",
+            &enemy.enemy_id,
+        )?;
+        let toughness = u16::try_from(scaled_u32(
+            stance_base * curve.stance_ratio / 3.0,
+            "toughness",
+            &enemy.enemy_id,
+        )?)
+        .map_err(|_| {
+            BattleError::InvalidInput(format!("enemy {} toughness overflow", enemy.enemy_id))
+        })?;
+        let ehr_bp = ratio_to_bp(
+            curve.status_probability,
+            "statusProbability",
+            &enemy.enemy_id,
+        )?;
+        let eres_bp = ratio_to_bp(
+            status_res_base + curve.status_resistance,
+            "statusResistance",
+            &enemy.enemy_id,
+        )?;
+        let mut weaknesses = [false; Element::COUNT];
+        let mut resist_bp = [2_000_i16; Element::COUNT];
+        for elem in weak_elems {
+            weaknesses[elem.index()] = true;
+            resist_bp[elem.index()] = 0;
+        }
+        let (passive, skills) = match enemy.enemy_id.as_str() {
+            "2032042" => (
+                EnemyPassiveKind::AsFeixiaoPart { part_kind: 0 },
+                vec![EnemySkillPlan {
+                    id: "203204201".into(),
+                    action: EnemySkillAction::AsFeixiaoPartAttack {
+                        part_kind: 0,
+                        element: Element::Wind,
+                        normal_mult_bp: 24_000,   // 2.4
+                        resonant_mult_bp: 36_000, // 3.6
+                        blast: false,
+                        sp_hit_milli: 10_000,
+                    },
+                }],
+            ),
+            "2032052" => (
+                EnemyPassiveKind::AsFeixiaoPart { part_kind: 1 },
+                vec![EnemySkillPlan {
+                    id: "203205201".into(),
+                    action: EnemySkillAction::AsFeixiaoPartAttack {
+                        part_kind: 1,
+                        element: Element::Wind,
+                        normal_mult_bp: 30_000,   // 3.0
+                        resonant_mult_bp: 48_000, // 4.8
+                        blast: true,
+                        sp_hit_milli: 10_000,
+                    },
+                }],
+            ),
+            "2032062" => (
+                EnemyPassiveKind::AsFeixiaoPart { part_kind: 2 },
+                vec![EnemySkillPlan {
+                    id: "203206201".into(),
+                    action: EnemySkillAction::AsFeixiaoPartAttack {
+                        part_kind: 2,
+                        element: Element::Wind,
+                        normal_mult_bp: 24_000,   // 2.4
+                        resonant_mult_bp: 36_000, // 3.6
+                        blast: false,
+                        sp_hit_milli: 10_000,
+                    },
+                }],
+            ),
+            "8012204" => (
+                EnemyPassiveKind::AsInstigatorAbundanceLotus {
+                    phase2: false,
+                    unbroken_dr_bp: 5_000,    // PassiveSkill03 params[0]=0.5
+                    death_boss_hp_bp: 400,    // PassiveSkill01 params[0]=0.04
+                    death_boss_toughness: 55, // PassiveSkill01 params[1]=165 -> 55
+                    death_team_energy_milli: 10_000, // PassiveSkill01 params[2]=10
+                },
+                vec![EnemySkillPlan {
+                    id: "801220401".into(),
+                    action: EnemySkillAction::AsInstigatorAbundanceDrain {
+                        energy_drain_milli: 5_000, // Skill01 params[0]=5
+                        phase2: false,
+                    },
+                }],
+            ),
+            "8012205" => (
+                EnemyPassiveKind::AsInstigatorAbundanceLotus {
+                    phase2: true,
+                    unbroken_dr_bp: 5_000,    // PassiveSkill03 params[0]=0.5
+                    death_boss_hp_bp: 330,    // PassiveSkill01 params[0]=0.033
+                    death_boss_toughness: 45, // PassiveSkill01 params[1]=135 -> 45
+                    death_team_energy_milli: 10_000, // PassiveSkill01 params[2]=10
+                },
+                vec![EnemySkillPlan {
+                    id: "801220501".into(),
+                    action: EnemySkillAction::AsInstigatorAbundanceDrain {
+                        energy_drain_milli: 5_000, // Skill01 params[0]=5
+                        phase2: true,
+                    },
+                }],
+            ),
+            _ => (
+                EnemyPassiveKind::AsInstigatorDestructionLotus {
+                    unbroken_dr_bp: 5_000,     // PassiveSkill03 params[0]=0.5
+                    break_delay_bp: 5_000,     // PassiveSkill03 params[1]=0.5
+                    broken_vuln_bp: 2_000,     // PassiveSkill03 params[2]=0.2
+                    death_boss_hp_bp: 400,     // PassiveSkill01 params[0]=0.04
+                    death_boss_toughness: 55,  // PassiveSkill01 params[1]=165 -> 55
+                    death_team_heal_bp: 2_500, // PassiveSkill01 params[2]=0.25
+                },
+                vec![EnemySkillPlan {
+                    id: "801221401".into(),
+                    action: EnemySkillAction::AsInstigatorDestructionPrana {
+                        prana_bp: 2_500,        // Skill03 params[0]=0.25
+                        prana_turns: 2,         // Skill03 params[1]=2
+                        base_chance_bp: 15_000, // Skill03 params[2]=1.5
+                        sp_hit_milli: 10_000,   // spHitBase=10
+                    },
+                }],
+            ),
+        };
+        let kit = OfficialEnemyKit {
+            enemy_id: enemy.enemy_id.clone(),
+            rank_tier: 1,
+            max_toughness: toughness,
+            weakness: weaknesses,
+            initial_delay_ratio_bp: 10_000,
+            actions_per_turn: 1,
+            starts_dormant: true,
+            prefers_team_target_lock: false,
+            summon_specs: Vec::new(),
+            passive,
+            debuff_resist_bp: Vec::new(),
+            selector: EnemyActionSelector::Sequence(vec![0]),
             skills,
         };
         let stats = Stats {
@@ -18885,6 +19476,262 @@ fn build_verified_elite_kit(raw: &RawEnemy) -> Result<Option<EliteKitSpec>, Batt
                     duel_heal_bp_per_surge: param_bp(s8, 4)?,
                     fervor_dmg_bp_per_surge: param_bp(s8, 4)?,
                     fervor_be_bp_per_surge: param_bp(s8, 5)?,
+                },
+                skills,
+            }))
+        }
+        "2035012" => {
+            // 2035012 业火焚心的影将军 (Monster_W2_Feixiao_00_IF): 2-phase AS Boss with 3 shared-HP parts (2032042/2032052/2032062).
+            let s1 = find_skill("203501201")?; // 枪刃•剑牙 params=[3], spHit=10
+            let s2 = find_skill("203501202")?; // 巨钺•铁爪 params=[4, 0.2, 1, 2], spHit=10
+            let s3 = find_skill("203501203")?; // 束身天除 delay=0.5
+            let s7 = find_skill("203501204")?; // 风胄雷鞮 delay=2
+            let s8 = find_skill("203501205")?; // 席卷乾圜，气吞坤矩 params=[3.5, 1.5, 1], spHit=20
+            let s9 = find_skill("203501206")?; // 蚀心厉咒 params=[3], spHit=10
+            let p1 = find_skill("203501207")?; // 心念合一 params=[120, 0.1]
+            let p2 = find_skill("203501208")?; // StanceBreak_Action params=[0, 0, 0, 1.3, 1, 0.35]
+            let ex1 = find_skill("203501211")?; // 坚防守备 params=[0.5, 1]
+            let skills = vec![
+                EnemySkillPlan {
+                    id: s1.id.clone(),
+                    action: EnemySkillAction::AsFeixiaoSingleStrike {
+                        element: Element::Wind,
+                        multiplier_bp: param_bp(s1, 0)?,
+                        sp_hit_milli: sp_milli(s1)?,
+                        weaken_chance_bp: 0,
+                        weaken_bp: 0,
+                        weaken_turns: 0,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s2.id.clone(),
+                    action: EnemySkillAction::AsFeixiaoSingleStrike {
+                        element: Element::Wind,
+                        multiplier_bp: param_bp(s2, 0)?,
+                        sp_hit_milli: sp_milli(s2)?,
+                        weaken_chance_bp: param_bp(s2, 2)?,
+                        weaken_bp: param_bp(s2, 1)?,
+                        weaken_turns: param_turns(s2, 3)?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s3.id.clone(),
+                    action: EnemySkillAction::AsFeixiaoEnhanceResonate {
+                        delay_ratio_bp: ratio_to_bp(
+                            s3.delay_ratio.unwrap_or(0.5),
+                            "delayRatio",
+                            &raw.id,
+                        )?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s7.id.clone(),
+                    action: EnemySkillAction::AsFeixiaoChargeAllParts {
+                        delay_ratio_bp: ratio_to_bp(
+                            s7.delay_ratio.unwrap_or(2.0),
+                            "delayRatio",
+                            &raw.id,
+                        )?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s8.id.clone(),
+                    action: EnemySkillAction::AsFeixiaoTempestUltimate {
+                        element: Element::Wind,
+                        base_multiplier_bp: param_bp(s8, 0)?,
+                        per_part_multiplier_bp: param_bp(s8, 1)?,
+                        sp_hit_milli: sp_milli(s8)?,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s9.id.clone(),
+                    action: EnemySkillAction::AsFeixiaoWolfCurse {
+                        element: Element::Wind,
+                        multiplier_bp: param_bp(s9, 0)?,
+                        sp_hit_milli: sp_milli(s9)?,
+                    },
+                },
+            ];
+            let part_break_toughness = u16::try_from(scaled_u32(
+                p1.params.first().copied().unwrap_or(120.0) / 3.0,
+                "partBreakToughness",
+                &raw.id,
+            )?)
+            .map_err(|_| BattleError::InvalidInput("enemy 2035012 toughness overflow".into()))?;
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::AsFeixiaoBoss),
+                actions_per_turn: 2,
+                summon_specs: vec!["2032042".into(), "2032052".into(), "2032062".into()],
+                passive: EnemyPassiveKind::AsFeixiaoShadowGeneral {
+                    unbroken_dr_bp: param_bp(ex1, 0)?,
+                    broken_vuln_bp: param_bp(ex1, 1)?,
+                    break_delay_bp: param_bp(p2, 5)?,
+                    part_break_toughness,
+                    resonance_break_advance_bp: param_bp(p1, 1)?,
+                    break_heal_bp: 4_000,
+                },
+                skills,
+            }))
+        }
+        "8015022" => {
+            // 8015022 乘间抵隙的煽动者 (Monster_W2_Huanlong_00_IF): 2-phase AS Boss summoning Lotuses (8012204/8012214/8012205).
+            let s1 = find_skill("801502201")?; // 弹指•成风 params=[3], spHit=10
+            let s2 = find_skill("801502202")?; // 扫尽尘云 params=[1.5], spHit=10, delay=1.3
+            let s3 = find_skill("801502203")?; // 虬根•丰饶之势 params=[3, 0.1, 5]
+            let s4 = find_skill("801502204")?; // 虬根•破灭之势 params=[3, 0.1, 0.25, 2, 1.5], spHit=15
+            let s5 = find_skill("801502205")?; // 弹指•鸣雷 params=[3], spHit=10
+            let s6 = find_skill("801502206")?; // 悬星碎月•丰饶之势 params=[3.5], spHit=15
+            let s7 = find_skill("801502207")?; // 悬星碎月•毁灭之势 params=[4], spHit=15
+            let s8 = find_skill("801502208")?; // 双生 P1
+            let s9 = find_skill("801502209")?; // 盛怒 params=[2.5, 1.5], spHit=15
+            let s10 = find_skill("801502210")?; // 玄根化生 params=[2.5], spHit=15
+            let s11 = find_skill("801502211")?; // 双生 P2
+            let s12 = find_skill("801502212")?; // 虬根•万曲 params=[2.5, 0.1, 5]
+            let s13 = find_skill("801502213")?; // 空劫 params=[2]
+            let s14 = find_skill("801502214")?; // 万劫不复 params=[5.5, 5.5, 6, 6], spHit=30
+            let p2 = find_skill("801502216")?; // 毁灭增益 params=[0.25, 8]
+            let p3 = find_skill("801502217")?; // 丰饶增益 params=[0.2, 8]
+            let ex1 = find_skill("801502218")?; // 坚防守备 params=[0.5, 1, 1.5]
+            let ex5 = find_skill("801502222")?; // params=[40, 20, 4, 0.1]
+            let skills = vec![
+                EnemySkillPlan {
+                    id: s1.id.clone(),
+                    action: EnemySkillAction::SingleAttack {
+                        element: Element::Wind,
+                        multiplier_bp: param_bp(s1, 0)?,
+                        sp_hit_milli: sp_milli(s1)?,
+                        on_hit: None,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s2.id.clone(),
+                    action: EnemySkillAction::AllAttack {
+                        element: Element::Wind,
+                        multiplier_bp: param_bp(s2, 0)?,
+                        sp_hit_milli: sp_milli(s2)?,
+                        on_hit: None,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s3.id.clone(),
+                    action: EnemySkillAction::AsInstigatorSingleDelayTrigger {
+                        element: Element::Wind,
+                        multiplier_bp: param_bp(s3, 0)?,
+                        sp_hit_milli: 0,
+                        delay_bp: u16::try_from(param_bp(s3, 1)?).unwrap_or(1_000),
+                        trigger_destruction: false,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s4.id.clone(),
+                    action: EnemySkillAction::AsInstigatorSingleDelayTrigger {
+                        element: Element::Thunder,
+                        multiplier_bp: param_bp(s4, 0)?,
+                        sp_hit_milli: sp_milli(s4)?,
+                        delay_bp: u16::try_from(param_bp(s4, 1)?).unwrap_or(1_000),
+                        trigger_destruction: true,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s5.id.clone(),
+                    action: EnemySkillAction::SingleAttack {
+                        element: Element::Thunder,
+                        multiplier_bp: param_bp(s5, 0)?,
+                        sp_hit_milli: sp_milli(s5)?,
+                        on_hit: None,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s6.id.clone(),
+                    action: EnemySkillAction::AsInstigatorFormShiftAoe {
+                        element: Element::Wind,
+                        multiplier_bp: param_bp(s6, 0)?,
+                        sp_hit_milli: sp_milli(s6)?,
+                        next_form: 1,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s7.id.clone(),
+                    action: EnemySkillAction::AsInstigatorFormShiftAoe {
+                        element: Element::Thunder,
+                        multiplier_bp: param_bp(s7, 0)?,
+                        sp_hit_milli: sp_milli(s7)?,
+                        next_form: 2,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s8.id.clone(),
+                    action: EnemySkillAction::AsInstigatorSummonLotuses { phase2: false },
+                },
+                EnemySkillPlan {
+                    id: s9.id.clone(),
+                    action: EnemySkillAction::BlastAttack {
+                        element: Element::Imaginary,
+                        main_multiplier_bp: param_bp(s9, 0)?,
+                        adjacent_multiplier_bp: param_bp(s9, 1)?,
+                        sp_hit_milli: sp_milli(s9)?,
+                        adjacent_sp_hit_milli: sp_milli(s9)?,
+                        on_hit: None,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s10.id.clone(),
+                    action: EnemySkillAction::AllAttack {
+                        element: Element::Imaginary,
+                        multiplier_bp: param_bp(s10, 0)?,
+                        sp_hit_milli: sp_milli(s10)?,
+                        on_hit: None,
+                    },
+                },
+                EnemySkillPlan {
+                    id: s11.id.clone(),
+                    action: EnemySkillAction::AsInstigatorSummonLotuses { phase2: true },
+                },
+                EnemySkillPlan {
+                    id: s12.id.clone(),
+                    action: EnemySkillAction::AsInstigatorPhase2AllDelayTrigger {
+                        element: Element::Imaginary,
+                        multiplier_bp: param_bp(s12, 0)?,
+                        delay_bp: u16::try_from(param_bp(s12, 1)?).unwrap_or(1_000),
+                    },
+                },
+                EnemySkillPlan {
+                    id: s13.id.clone(),
+                    action: EnemySkillAction::AsInstigatorLockAllies,
+                },
+                EnemySkillPlan {
+                    id: s14.id.clone(),
+                    action: EnemySkillAction::AsInstigatorCalamityUltimate {
+                        element: Element::Imaginary,
+                        low_mult_bp: param_bp(s14, 0)?,
+                        high_mult_bp: param_bp(s14, 2)?,
+                        sp_hit_milli: sp_milli(s14)?,
+                    },
+                },
+            ];
+            let max_lotus_dr_count = u8::try_from(param_turns(ex5, 2)?).unwrap_or(4);
+            let abundance_max_stacks = u8::try_from(param_turns(p3, 1)?).unwrap_or(8);
+            let destruction_max_stacks = u8::try_from(param_turns(p2, 1)?).unwrap_or(8);
+            Ok(Some(EliteKitSpec {
+                selector: EnemyActionSelector::Elite(EliteAiKind::AsInstigatorBoss),
+                actions_per_turn: 2,
+                summon_specs: vec![
+                    "8012204".into(),
+                    "8012204".into(),
+                    "8012214".into(),
+                    "8012214".into(),
+                    "8012205".into(),
+                    "8012205".into(),
+                ],
+                passive: EnemyPassiveKind::AsInstigatorPhantylia {
+                    unbroken_dr_bp: param_bp(ex1, 0)?,
+                    broken_vuln_bp: param_bp(ex1, 1)?,
+                    break_delay_bp: 5_000,
+                    lotus_dr_per_unit_bp: param_bp(ex5, 3)?,
+                    max_lotus_dr_count,
+                    break_heal_bp: 4_000,
+                    abundance_max_stacks,
+                    destruction_max_stacks,
                 },
                 skills,
             }))
