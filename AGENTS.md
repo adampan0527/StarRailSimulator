@@ -9,6 +9,8 @@ StarRailSimulator 是一款采用 Rust + Tauri 的 Windows《崩坏：星穹铁�
 | 任务 | 文档 |
 | --- | --- |
 | 编写、修改或审核项目代码 | 遵循 [代码规范](docs/coding-standards.md)。 |
+| 决定代码落点、拆分文件、组织测试或提交改动 | 遵循 [项目开发规范](docs/project-standards.md)，尤其是规模上限和遗留文件的「只减不增」规则。 |
+| 整理现有代码结构、拆分超限文件 | 按 [项目整理规划](docs/refactor-plan.md) 的阶段执行，并更新其中的进度表。 |
 | 设计或修改任何用户可见的前端界面 | 遵循 [前端设计规范](docs/design.md)。 |
 | 了解技术栈、全局角色配置、战斗与优化器的设计方向 | 查阅 [技术选型调研](docs/technology-research.md)。 |
 | 查看开发顺序、当前进度或验收里程碑 | 打开 [开发路线图 HTML 汇报](html_report/01_开发路线图/index.html)。 |
