@@ -1,5 +1,4 @@
 {
-  "crates/battle-core/src/battle.rs": 2554,
   "crates/battle-core/src/battle/combat_status.rs": 1666,
   "crates/battle-core/src/battle/official.rs": 2045,
   "crates/battle-core/src/battle/official/cyrene.rs": 1018,
