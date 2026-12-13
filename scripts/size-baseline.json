@@ -1,10 +1,1 @@
-{
-  "scripts/m03/characters.mjs": 521,
-  "scripts/m03/import-enemy-combat.mjs": 841,
-  "src/characters/CharacterPage.tsx": 404,
-  "src/characters/characters.css": 946,
-  "src/characters/RelicPage.tsx": 648,
-  "src/styles.css": 618,
-  "src/team/team.css": 591,
-  "src/training/Timeline.tsx": 453
-}
+{}
