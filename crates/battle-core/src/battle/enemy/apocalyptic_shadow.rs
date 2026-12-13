@@ -3,6 +3,7 @@
 
 pub(in crate::battle) mod bosses_a;
 pub(in crate::battle) mod bosses_b;
+mod helpers;
 
 use crate::{BattleError, battle::Battle, rng::Rng};
 

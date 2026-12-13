@@ -5,6 +5,7 @@ pub(in crate::battle) mod aquila;
 pub(in crate::battle) mod black_tide_bosses;
 pub(in crate::battle) mod elites_a;
 pub(in crate::battle) mod elites_b;
+mod helpers;
 pub(in crate::battle) mod minions;
 pub(in crate::battle) mod titans;
 

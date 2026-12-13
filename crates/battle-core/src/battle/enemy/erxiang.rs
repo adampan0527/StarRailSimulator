@@ -5,6 +5,7 @@ pub(in crate::battle) mod bosses_a;
 pub(in crate::battle) mod bosses_b;
 pub(in crate::battle) mod elites_a;
 pub(in crate::battle) mod elites_b;
+mod helpers;
 pub(in crate::battle) mod minions;
 
 use crate::{BattleError, battle::Battle, rng::Rng};
