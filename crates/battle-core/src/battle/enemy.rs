@@ -3,6 +3,7 @@
 
 pub(super) mod amphoreus;
 pub(super) mod apocalyptic_shadow;
+mod boss;
 mod catalog;
 pub(super) mod erxiang;
 pub(super) mod herta_station;
