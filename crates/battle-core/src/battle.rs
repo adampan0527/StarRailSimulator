@@ -1,5 +1,8 @@
+mod ability;
 mod analysis;
+mod attack;
 mod combat_status;
+mod defeat;
 mod elation;
 mod enemy;
 mod extra_turn;
