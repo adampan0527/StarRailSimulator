@@ -7,8 +7,12 @@ use star_rail_battle_core::{
 };
 
 #[test]
-#[expect(clippy::too_many_lines)]
 fn bubble_hound_stacks_soulglad_revelry_scales_damage_and_deathrattle_buffs_and_bleeds_adjacent() {
+    bubble_hound_part1_soulglad_revelry_stacks();
+    bubble_hound_part2_deathrattle_adjacent();
+}
+
+fn bubble_hound_part1_soulglad_revelry_stacks() {
     // Part 1: SoulGlad Revelry stacks on hit (up to 4) and scales Skill01 (250% + 30%/stack).
     let unstacked_plan = PreparedBattle::official_encounter(
         &[arlan("ally.arlan", 60_000_000, 40_000, 1_000)],
@@ -86,7 +90,9 @@ fn bubble_hound_stacks_soulglad_revelry_scales_damage_and_deathrattle_buffs_and_
         dmg_at_stacked > dmg_at_0_stacks,
         "SoulGlad Revelry stacks must increase Bubble Hound Skill01 damage ({dmg_at_stacked} > {dmg_at_0_stacks})"
     );
+}
 
+fn bubble_hound_part2_deathrattle_adjacent() {
     // Part 2: Deathrattle 300203002 泼洒甜蜜 hits adjacent enemies (1% Max HP + 10 Physical toughness),
     // grants +30% SPD (2t), and inflicts `stacks` stacks of Bleed (2.5% target Max HP/stack, 2t).
     let left_base_speed = official_enemy_stats("1012010", 80).unwrap().speed_micros;
@@ -179,8 +185,12 @@ fn bubble_hound_stacks_soulglad_revelry_scales_damage_and_deathrattle_buffs_and_
 }
 
 #[test]
-#[expect(clippy::too_many_lines)]
 fn heartbreaker_safeguard_reduces_damage_then_break_delays_and_vulnerabilizes_until_recovery() {
+    heartbreaker_part1_safeguard_and_break();
+    heartbreaker_part2_recovery();
+}
+
+fn heartbreaker_part1_safeguard_and_break() {
     // Heartbreaker (3012020): weak to Ice/Thunder/Imaginary, 20 toughness (60 raw).
     // Safeguard: -60% DMG taken while unbroken; on Break: +75% extra action delay (+25% base = +100% total)
     // and +50% Vulnerability until toughness recovers!
@@ -274,7 +284,9 @@ fn heartbreaker_safeguard_reduces_damage_then_break_delays_and_vulnerabilizes_un
             && dmg_while_broken * 10 < dmg_under_safeguard * 43,
         "Broken Basic ({dmg_while_broken}) must be ~4.17x Safeguard Basic ({dmg_under_safeguard})"
     );
+}
 
+fn heartbreaker_part2_recovery() {
     // Wait for Heartbreaker to recover from Weakness Break (use low-attack Herta so it survives to recover).
     let recover_plan = PreparedBattle::official_encounter(
         &[herta("ally.herta", 130_000_000, 40_000, 300)],

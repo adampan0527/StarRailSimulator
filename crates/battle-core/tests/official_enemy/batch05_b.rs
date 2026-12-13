@@ -6,9 +6,14 @@ use star_rail_battle_core::{
 };
 
 #[test]
-#[expect(clippy::too_many_lines)]
 fn present_inebriated_in_revelry_inflicts_dots_detonates_at_125_percent_and_cancels_on_cleanse_or_break()
  {
+    present_inebriated_part1_detonate();
+    present_inebriated_part2_cleanse();
+    present_inebriated_part3_break();
+}
+
+fn present_inebriated_part1_detonate() {
     // Branch A: Slow ally lets 3003050 act Turn 1 (Skill02 + Skill04 -> Wind Shear + Shock + Charge)
     // and Turn 2 (Skill05 -> 125% DoT detonation + clears all DoTs).
     let plan_detonate = PreparedBattle::official_encounter(
@@ -53,7 +58,9 @@ fn present_inebriated_in_revelry_inflicts_dots_detonates_at_125_percent_and_canc
         (i64::from(max_hit) - i64::from(min_hit * 2)).abs() <= 2,
         "2-stack DoT detonation should be 2x the 1-stack DoT detonation ({detonation_hits:?})"
     );
+}
 
+fn present_inebriated_part2_cleanse() {
     // Branch B: Cleansing all ally DoTs after Skill04 immediately cancels DotChargeMonitor (no Skill05 detonation).
     // At SPD 260 vs 3003050's 158.4: Natasha acts at AV 38.5 (before Turn 1), AV 76.9 (cleanses DoT #1),
     // and AV 115.4 (cleanses DoT #2) before 3003050's Turn 2 at AV 126.3.
@@ -98,7 +105,9 @@ fn present_inebriated_in_revelry_inflicts_dots_detonates_at_125_percent_and_canc
         }),
         "cleansing all ally DoTs must immediately cancel 3003050's charged detonation"
     );
+}
 
+fn present_inebriated_part3_break() {
     // Branch C: Weakness Break also cancels 3003050's charge.
     let plan_break = PreparedBattle::official_encounter(
         &[
@@ -170,8 +179,12 @@ fn present_inebriated_in_revelry_inflicts_dots_detonates_at_125_percent_and_canc
 }
 
 #[test]
-#[expect(clippy::too_many_lines)]
 fn shell_of_faded_rage_safeguard_and_unmingled_flame_bounce_scaling_and_break_reset() {
+    shell_of_faded_rage_part1_break_safeguard();
+    shell_of_faded_rage_part2_bounce();
+}
+
+fn shell_of_faded_rage_part1_break_safeguard() {
     // Branch A: Safeguard (-60% unbroken DMG taken, +75% extra break delay, +50% broken vulnerability).
     let plan = PreparedBattle::official_encounter(
         &[
@@ -260,7 +273,10 @@ fn shell_of_faded_rage_safeguard_and_unmingled_flame_bounce_scaling_and_break_re
         total_break_delay, 10_000_000_000_000_000,
         "Safeguard break must apply 25% base + 75% extra delay = 100% GAUGE_FULL"
     );
+    shell_of_faded_rage_part1_broken_damage(battle, step, dmg_unbroken);
+}
 
+fn shell_of_faded_rage_part1_broken_damage(mut battle: Battle, mut step: u32, dmg_unbroken: u32) {
     // Next Herta Basic while Shell is broken (no 10% toughness reduction, no 60% Safeguard, +50% Vuln -> ~4.167x).
     while battle.ordinary_actor() != Some("ally.herta") {
         let actor = battle.ordinary_actor().unwrap().to_owned();
@@ -299,7 +315,9 @@ fn shell_of_faded_rage_safeguard_and_unmingled_flame_bounce_scaling_and_break_re
         (i64::from(dmg_broken) - i64::from(expected_broken)).abs() <= 5,
         "broken damage {dmg_broken} should be ~4.167x unbroken damage {dmg_unbroken} (expected ~{expected_broken})"
     );
+}
 
+fn shell_of_faded_rage_part2_bounce() {
     // Branch B: 无明火 stacks scale Skill07 bounce hits (Turn 1: 4 hits, Turn 2: 5 hits, Turn 3: 8 hits)
     // and consecutive hits never repeat the same ally when 2 allies are alive.
     let bounce_plan = PreparedBattle::official_encounter(

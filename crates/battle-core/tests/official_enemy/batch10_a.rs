@@ -326,25 +326,99 @@ fn batch10_enemies_supported_prepare_and_match_log_off_deterministically() {
 }
 
 #[test]
-#[expect(clippy::too_many_lines)]
 fn automaton_grizzly_cycle_summons_spiders_taunts_allies_and_overloads_annihilation() {
-    // Grizzly (1013010, 120 base SPD -> 158.4 SPD at Lv80) acts at 63.1 AV, 126.3 AV, 189.4 AV.
-    // Allies at 100 SPD act at 100 AV (between Grizzly T1 & T2), 200 AV (after T3), etc.
-    // With 3 low-RES allies, Grizzly Skill04 (50% base chance, ~64% effective at Lv80) reliably Taunts.
+    let plan = grizzly_plan();
+    let mut battle = grizzly_setup_and_verify_turn1(&plan);
+
+    // Advance until Grizzly completes Turn 2 (Skill04 Taunt + Skill02 Overload).
+    let mut taunted_verified = false;
+    let mut overload_seen = false;
+    let mut annihilation_damage: Option<u32> = None;
+    let mut grizzly_turn_starts = 1_usize;
+
+    for _ in 0..20 {
+        if battle.outcome() != Outcome::Ongoing {
+            break;
+        }
+        let prev_events = battle.events().len();
+        let actor_id = battle.ordinary_actor().expect("ally decision").to_owned();
+        let legal = battle.legal_actions();
+
+        if actor_id == "ally.a" && !taunted_verified {
+            taunted_verified = assert_grizzly_taunt_restrictions(&mut battle, &legal);
+        }
+
+        let cmd = legal
+            .iter()
+            .find(|cmd| {
+                cmd.action == Action::Basic && cmd.target_id.as_deref() == Some("enemy.grizzly")
+            })
+            .cloned()
+            .unwrap_or_else(|| legal[0].clone());
+        battle.apply(&cmd).unwrap();
+
+        for event in &battle.events()[prev_events..] {
+            if event.source_id.as_deref() == Some("enemy.grizzly") {
+                if event.kind == EventKind::TurnStarted {
+                    grizzly_turn_starts += 1;
+                }
+                if event.kind == EventKind::StatusApplied(StatusKind::EnemyEnhanced) {
+                    overload_seen = true;
+                }
+            }
+        }
+        if grizzly_turn_starts >= 3 && overload_seen && annihilation_damage.is_none() {
+            annihilation_damage = collect_grizzly_turn3_annihilation(&battle);
+        }
+        if grizzly_turn_starts >= 4 {
+            break;
+        }
+    }
+
+    assert!(
+        taunted_verified,
+        "Grizzly Skill04 must apply Taunt to ally.a"
+    );
+    assert!(overload_seen, "Grizzly Skill02 must apply Overload buff");
+    let boosted_aoe = annihilation_damage.expect("Grizzly Turn 3 Annihilation Order");
+
+    // Verify Turn 3 Annihilation Order was boosted by +50% DMG from Overload:
+    // Skill01 total (300% ATK unboosted) vs Skill03 total (400% ATK * 1.5 = 600% effective -> ~2.0x Skill01).
+    let turn1_single_total: u32 = battle
+        .events()
+        .iter()
+        .take(30)
+        .filter_map(|e| match e.kind {
+            EventKind::Damage {
+                kind: DamageKind::Direct,
+                amount,
+                ..
+            } if e.source_id.as_deref() == Some("enemy.grizzly") => Some(amount),
+            _ => None,
+        })
+        .sum();
+    assert!(
+        u64::from(boosted_aoe) * 100 >= u64::from(turn1_single_total) * 190,
+        "Overloaded 400% * 1.5 AoE ({boosted_aoe}) should be ~2x unboosted 300% Single ({turn1_single_total})"
+    );
+}
+
+fn grizzly_plan() -> PreparedBattle {
     let mut ally_a = arlan("ally.a", 100_000_000, 80_000, 50);
     ally_a.stats.effect_resistance_bp = 0;
     let mut ally_b = natasha("ally.natasha", 99_000_000, 80_000, true);
-    ally_b.stats.effect_resistance_bp = 100_000; // resists Taunt so Natasha can cleanse ally.a
-
-    // Pick a deterministic seed where Grizzly's Skill04 (50% base chance) lands Taunt on ally.a.
-    let plan = PreparedBattle::official_encounter(
+    ally_b.stats.effect_resistance_bp = 100_000;
+    PreparedBattle::official_encounter(
         &[ally_a, ally_b],
         &[vec![enemy("enemy.grizzly", "1013010", 80)]],
         7,
         3,
     )
-    .unwrap();
-    let mut battle = Battle::start(&plan, LogMode::Detailed);
+    .unwrap()
+}
+
+fn grizzly_setup_and_verify_turn1(plan: &PreparedBattle) -> Battle<'_> {
+    let battle = Battle::start(plan, LogMode::Detailed);
 
     // Grizzly Turn 1 already happened before the first ally decision!
     // Verify 5-hit Physical Single (Skill01) + 2 summoned Automaton Spiders (Skill05).
@@ -379,164 +453,98 @@ fn automaton_grizzly_cycle_summons_spiders_taunts_allies_and_overloads_annihilat
             .any(|u| u.unit_id == "enemy.grizzly:summon:2" && u.hp > 0),
         "Grizzly Skill05 must summon Spider 2"
     );
+    battle
+}
 
-    // Advance until Grizzly completes Turn 2 (Skill04 Taunt + Skill02 Overload).
-    let mut taunted_verified = false;
-    let mut overload_seen = false;
-    let mut annihilation_damage: Option<u32> = None;
-    let mut grizzly_turn_starts = 1_usize;
-
-    for _ in 0..20 {
-        if battle.outcome() != Outcome::Ongoing {
-            break;
-        }
-        let prev_events = battle.events().len();
-        let actor_id = battle.ordinary_actor().expect("ally decision").to_owned();
-        let legal = battle.legal_actions();
-
-        if actor_id == "ally.a" && !taunted_verified {
-            // Check if Grizzly has applied Taunt to ally.a
-            let is_taunted = battle.events().iter().any(|event| {
-                event.source_id.as_deref() == Some("enemy.grizzly")
-                    && event.target_id.as_deref() == Some("ally.a")
-                    && event.kind == EventKind::StatusApplied(StatusKind::Taunt)
-            });
-            if is_taunted {
-                taunted_verified = true;
-                let actor_legal: Vec<_> = legal
-                    .iter()
-                    .filter(|cmd| cmd.actor_id == "ally.a")
-                    .collect();
-                assert_eq!(
-                    actor_legal.len(),
-                    1,
-                    "Taunted ally must have exactly 1 legal action (Basic on taunter): {actor_legal:?}"
-                );
-                assert_eq!(actor_legal[0].action, Action::Basic);
-                assert_eq!(actor_legal[0].target_id.as_deref(), Some("enemy.grizzly"));
-
-                // Reject Skill while taunted
-                let skill_err = battle.apply(&Command {
-                    decision_index: battle.snapshot().decision_index,
-                    actor_id: "ally.a".into(),
-                    action: Action::Skill,
-                    target_id: Some("enemy.grizzly".into()),
-                });
-                assert_eq!(skill_err, Err(BattleError::IllegalTiming));
-
-                // Reject Basic targeting a Spider instead of Grizzly
-                let wrong_target_err = battle.apply(&Command {
-                    decision_index: battle.snapshot().decision_index,
-                    actor_id: "ally.a".into(),
-                    action: Action::Basic,
-                    target_id: Some("enemy.grizzly:summon:1".into()),
-                });
-                assert_eq!(wrong_target_err, Err(BattleError::InvalidTarget));
-            }
-        }
-
-        let cmd = legal
-            .iter()
-            .find(|cmd| {
-                cmd.action == Action::Basic && cmd.target_id.as_deref() == Some("enemy.grizzly")
-            })
-            .cloned()
-            .unwrap_or_else(|| legal[0].clone());
-        battle.apply(&cmd).unwrap();
-
-        for event in &battle.events()[prev_events..] {
-            if event.source_id.as_deref() == Some("enemy.grizzly") {
-                if event.kind == EventKind::TurnStarted {
-                    grizzly_turn_starts += 1;
-                }
-                if event.kind == EventKind::StatusApplied(StatusKind::EnemyEnhanced) {
-                    overload_seen = true;
-                }
-            }
-        }
-        if grizzly_turn_starts >= 3 && overload_seen && annihilation_damage.is_none() {
-            // Collect Turn 3 Annihilation Order damage on ally.a (2 AoE hits = 70% + 30%).
-            let t3_start = battle
-                .events()
-                .iter()
-                .enumerate()
-                .filter(|(_, e)| {
-                    e.source_id.as_deref() == Some("enemy.grizzly")
-                        && e.kind == EventKind::TurnStarted
-                })
-                .nth(2)
-                .map(|(idx, _)| idx);
-            let t3_end = battle
-                .events()
-                .iter()
-                .enumerate()
-                .filter(|(_, e)| {
-                    e.source_id.as_deref() == Some("enemy.grizzly")
-                        && e.kind == EventKind::TurnStarted
-                })
-                .nth(3)
-                .map(|(idx, _)| idx)
-                .unwrap_or_else(|| battle.events().len());
-            if let Some(start_idx) = t3_start {
-                let hits_on_a: Vec<u32> = battle.events()[start_idx..t3_end]
-                    .iter()
-                    .filter_map(|e| match e.kind {
-                        EventKind::Damage {
-                            kind: DamageKind::Direct,
-                            amount,
-                            ..
-                        } if e.source_id.as_deref() == Some("enemy.grizzly")
-                            && e.target_id.as_deref() == Some("ally.a") =>
-                        {
-                            Some(amount)
-                        }
-                        _ => None,
-                    })
-                    .collect();
-                assert_eq!(
-                    hits_on_a.len(),
-                    2,
-                    "Grizzly Skill03 must hit each ally twice (70%/30%)"
-                );
-                // First hit is 70%, second hit is 30% (~2.33x ratio).
-                assert!(
-                    hits_on_a[0] > hits_on_a[1] * 2,
-                    "Skill03 70%/30% split mismatch: {hits_on_a:?}"
-                );
-                annihilation_damage = Some(hits_on_a.iter().sum());
-            }
-        }
-        if grizzly_turn_starts >= 4 {
-            break;
-        }
+fn assert_grizzly_taunt_restrictions(battle: &mut Battle, legal: &[Command]) -> bool {
+    // Check if Grizzly has applied Taunt to ally.a
+    let is_taunted = battle.events().iter().any(|event| {
+        event.source_id.as_deref() == Some("enemy.grizzly")
+            && event.target_id.as_deref() == Some("ally.a")
+            && event.kind == EventKind::StatusApplied(StatusKind::Taunt)
+    });
+    if !is_taunted {
+        return false;
     }
-
-    assert!(
-        taunted_verified,
-        "Grizzly Skill04 must apply Taunt to ally.a"
+    let actor_legal: Vec<_> = legal
+        .iter()
+        .filter(|cmd| cmd.actor_id == "ally.a")
+        .collect();
+    assert_eq!(
+        actor_legal.len(),
+        1,
+        "Taunted ally must have exactly 1 legal action (Basic on taunter): {actor_legal:?}"
     );
-    assert!(overload_seen, "Grizzly Skill02 must apply Overload buff");
-    let boosted_aoe = annihilation_damage.expect("Grizzly Turn 3 Annihilation Order");
+    assert_eq!(actor_legal[0].action, Action::Basic);
+    assert_eq!(actor_legal[0].target_id.as_deref(), Some("enemy.grizzly"));
 
-    // Verify Turn 3 Annihilation Order was boosted by +50% DMG from Overload:
-    // Skill01 total (300% ATK unboosted) vs Skill03 total (400% ATK * 1.5 = 600% effective -> ~2.0x Skill01).
-    let turn1_single_total: u32 = battle
+    // Reject Skill while taunted
+    let skill_err = battle.apply(&Command {
+        decision_index: battle.snapshot().decision_index,
+        actor_id: "ally.a".into(),
+        action: Action::Skill,
+        target_id: Some("enemy.grizzly".into()),
+    });
+    assert_eq!(skill_err, Err(BattleError::IllegalTiming));
+
+    // Reject Basic targeting a Spider instead of Grizzly
+    let wrong_target_err = battle.apply(&Command {
+        decision_index: battle.snapshot().decision_index,
+        actor_id: "ally.a".into(),
+        action: Action::Basic,
+        target_id: Some("enemy.grizzly:summon:1".into()),
+    });
+    assert_eq!(wrong_target_err, Err(BattleError::InvalidTarget));
+    true
+}
+
+fn collect_grizzly_turn3_annihilation(battle: &Battle) -> Option<u32> {
+    // Collect Turn 3 Annihilation Order damage on ally.a (2 AoE hits = 70% + 30%).
+    let t3_start = battle
         .events()
         .iter()
-        .take(30)
+        .enumerate()
+        .filter(|(_, e)| {
+            e.source_id.as_deref() == Some("enemy.grizzly") && e.kind == EventKind::TurnStarted
+        })
+        .nth(2)
+        .map(|(idx, _)| idx)?;
+    let t3_end = battle
+        .events()
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| {
+            e.source_id.as_deref() == Some("enemy.grizzly") && e.kind == EventKind::TurnStarted
+        })
+        .nth(3)
+        .map(|(idx, _)| idx)
+        .unwrap_or_else(|| battle.events().len());
+    let hits_on_a: Vec<u32> = battle.events()[t3_start..t3_end]
+        .iter()
         .filter_map(|e| match e.kind {
             EventKind::Damage {
                 kind: DamageKind::Direct,
                 amount,
                 ..
-            } if e.source_id.as_deref() == Some("enemy.grizzly") => Some(amount),
+            } if e.source_id.as_deref() == Some("enemy.grizzly")
+                && e.target_id.as_deref() == Some("ally.a") =>
+            {
+                Some(amount)
+            }
             _ => None,
         })
-        .sum();
-    assert!(
-        u64::from(boosted_aoe) * 100 >= u64::from(turn1_single_total) * 190,
-        "Overloaded 400% * 1.5 AoE ({boosted_aoe}) should be ~2x unboosted 300% Single ({turn1_single_total})"
+        .collect();
+    assert_eq!(
+        hits_on_a.len(),
+        2,
+        "Grizzly Skill03 must hit each ally twice (70%/30%)"
     );
+    // First hit is 70%, second hit is 30% (~2.33x ratio).
+    assert!(
+        hits_on_a[0] > hits_on_a[1] * 2,
+        "Skill03 70%/30% split mismatch: {hits_on_a:?}"
+    );
+    Some(hits_on_a.iter().sum())
 }
 
 #[test]
@@ -649,8 +657,11 @@ fn automaton_grizzly_break_during_overload_clears_buff_and_resets_to_recharge() 
 }
 
 #[test]
-#[expect(clippy::too_many_lines)]
 fn disciples_shape_shifter_draining_hit_heals_per_hit_and_clears_when_rebirth_dispelled() {
+    shape_shifter_part1_setup_and_turn2_heals();
+}
+
+fn shape_shifter_part1_setup_and_turn2_heals() {
     // Shape Shifter (2023010, 158.4 SPD at Lv80 -> T1 at 63.1 AV, T2 at 126.3 AV)
     // Pela & Natasha at 100 SPD act at 100 AV (right between Shape Shifter T1 and T2!).
     // Turn 1: Skill01 (震击, 1 hit) + Skill04 (召遣: -10% Max HP, summons 2x 2022010, enters Draining Hit 采气).
@@ -740,7 +751,10 @@ fn disciples_shape_shifter_draining_hit_heals_per_hit_and_clears_when_rebirth_di
     );
     let expected_per_hit_heal = (u64::from(shifter_t1.max_hp) * 250 / 10_000) as u32;
     assert_eq!(t2_heals[0], expected_per_hit_heal);
+    shape_shifter_part2_dispel_and_verify_no_heals(&mut battle);
+}
 
+fn shape_shifter_part2_dispel_and_verify_no_heals(battle: &mut Battle) {
     // Now have Pela use Skill to dispel Rebirth from BOTH summoned Mara-Struck Soldiers!
     let mut dispelled_soldiers = 0_usize;
     let mut draining_expired = false;

@@ -1,7 +1,7 @@
 //! Official enemy integration tests (batch22).
 
 use star_rail_battle_core::{
-    Action, Battle, CombatPath, CombatType, DamageKind, Element, EventKind, LogMode,
+    Action, Battle, CombatPath, CombatType, Command, DamageKind, Element, EventKind, LogMode,
     OfficialCharacter, OfficialEnemy, OfficialStats, Outcome, PreparedBattle, Snapshot, StatusKind,
     UnitSnapshot, official_enemy_stats, supports_official_enemy,
 };
@@ -498,64 +498,49 @@ fn death_meme_all_allies_in_morbid_dream_triggers_defeat() {
     );
 }
 
-#[test]
-#[expect(clippy::too_many_lines)]
-fn sam_starts_weakness_locked_and_secondary_combustion_burns_sp_reduces_heal_and_exits_at_5_sp() {
-    let plan = PreparedBattle::official_encounter(
-        &[
-            arlan("ally.arlan", 160_000_000, 60_000, 500),
-            pela("ally.pela", 110_000_000, 60_000, 500),
-            natasha("ally.natasha", 108_000_000, 60_000, 500),
-            hook("ally.hook", 106_000_000, 60_000, 500),
-        ],
-        &[vec![enemy("enemy.sam", "3024020", 80)]],
-        7,
-        5,
-    )
-    .expect("3024020 encounter");
+fn sam_pick_combustion_cmd(battle: &Battle, checked_heal_reduction: bool) -> Command {
+    let legal = battle.legal_actions();
+    let turn_actor = battle
+        .snapshot()
+        .ordinary_actor_id
+        .unwrap_or_else(|| legal[0].actor_id.clone());
 
-    let mut battle = Battle::start(&plan, LogMode::Detailed);
-    let initial_toughness = unit(&battle.snapshot(), "enemy.sam").toughness;
-    assert_eq!(initial_toughness, 200);
-
-    // Arlan (Thunder, matches Sam weakness) attacks BEFORE Secondary Combustion:
-    // Sam's 弱点无效 must keep toughness untouched at 200.
-    let first_basic = battle
-        .legal_actions()
-        .into_iter()
-        .find(|c| c.actor_id == "ally.arlan" && c.action == Action::Basic)
-        .expect("arlan basic");
-    battle.apply(&first_basic).unwrap();
-    assert_eq!(
-        unit(&battle.snapshot(), "enemy.sam").toughness,
-        initial_toughness,
-        "Sam must have 弱点无效 (toughness locked) before entering 次级燃烧"
-    );
-
-    // Step with Basics until Sam enters 次级燃烧.
-    let mut entered_combustion = false;
-    for _ in 0..20 {
-        if battle.outcome() != Outcome::Ongoing {
-            break;
-        }
-        let entered_now = battle.events().iter().any(|e| {
-            e.source_id.as_deref() == Some("enemy.sam")
-                && e.kind == EventKind::StatusApplied(StatusKind::EnemyEnhanced)
-        });
-        if entered_now {
-            entered_combustion = true;
-            break;
-        }
-        let legal = battle.legal_actions();
-        let cmd = legal
+    if !checked_heal_reduction && turn_actor == "ally.natasha" {
+        legal
             .iter()
-            .find(|c| c.action == Action::Basic)
-            .unwrap_or(&legal[0])
-            .clone();
-        battle.apply(&cmd).unwrap();
+            .find(|c| {
+                c.actor_id == "ally.natasha"
+                    && c.action == Action::Skill
+                    && c.target_id.as_deref() != Some("ally.natasha")
+            })
+            .cloned()
+            .unwrap_or_else(|| legal[0].clone())
+    } else if turn_actor == "ally.arlan" {
+        // Arlan's Skill costs HP instead of SP; use Basic to generate SP for Pela & Hook.
+        legal
+            .iter()
+            .find(|c| c.actor_id == "ally.arlan" && c.action == Action::Basic)
+            .cloned()
+            .unwrap_or_else(|| legal[0].clone())
+    } else {
+        legal
+            .iter()
+            .find(|c| {
+                c.actor_id == turn_actor
+                    && c.action == Action::Skill
+                    && c.target_id.as_deref() == Some("enemy.sam")
+            })
+            .or_else(|| {
+                legal
+                    .iter()
+                    .find(|c| c.actor_id == turn_actor && c.action == Action::Basic)
+            })
+            .cloned()
+            .unwrap_or_else(|| legal[0].clone())
     }
-    assert!(entered_combustion, "Sam must enter 次级燃烧 on Turn 2");
+}
 
+fn sam_verify_secondary_combustion(battle: &mut Battle) {
     let mut saw_burning_sp_hp_loss = false;
     let mut saw_burning_sp_additional_dmg = false;
     let mut checked_heal_reduction = false;
@@ -568,45 +553,7 @@ fn sam_starts_weakness_locked_and_secondary_combustion_burns_sp_reduces_heal_and
             break;
         }
         let events_before = battle.events().len();
-        let legal = battle.legal_actions();
-        let turn_actor = battle
-            .snapshot()
-            .ordinary_actor_id
-            .unwrap_or_else(|| legal[0].actor_id.clone());
-
-        let cmd = if !checked_heal_reduction && turn_actor == "ally.natasha" {
-            legal
-                .iter()
-                .find(|c| {
-                    c.actor_id == "ally.natasha"
-                        && c.action == Action::Skill
-                        && c.target_id.as_deref() != Some("ally.natasha")
-                })
-                .cloned()
-                .unwrap_or_else(|| legal[0].clone())
-        } else if turn_actor == "ally.arlan" {
-            // Arlan's Skill costs HP instead of SP; use Basic to generate SP for Pela & Hook.
-            legal
-                .iter()
-                .find(|c| c.actor_id == "ally.arlan" && c.action == Action::Basic)
-                .cloned()
-                .unwrap_or_else(|| legal[0].clone())
-        } else {
-            legal
-                .iter()
-                .find(|c| {
-                    c.actor_id == turn_actor
-                        && c.action == Action::Skill
-                        && c.target_id.as_deref() == Some("enemy.sam")
-                })
-                .or_else(|| {
-                    legal
-                        .iter()
-                        .find(|c| c.actor_id == turn_actor && c.action == Action::Basic)
-                })
-                .cloned()
-                .unwrap_or_else(|| legal[0].clone())
-        };
+        let cmd = sam_pick_combustion_cmd(battle, checked_heal_reduction);
 
         let is_natasha_other_heal = cmd.actor_id == "ally.natasha"
             && cmd.action == Action::Skill
@@ -691,6 +638,66 @@ fn sam_starts_weakness_locked_and_secondary_combustion_burns_sp_reduces_heal_and
         }),
         "exiting 次级燃烧 must apply +50% Vulnerability to Sam"
     );
+}
+
+#[test]
+fn sam_starts_weakness_locked_and_secondary_combustion_burns_sp_reduces_heal_and_exits_at_5_sp() {
+    let plan = PreparedBattle::official_encounter(
+        &[
+            arlan("ally.arlan", 160_000_000, 60_000, 500),
+            pela("ally.pela", 110_000_000, 60_000, 500),
+            natasha("ally.natasha", 108_000_000, 60_000, 500),
+            hook("ally.hook", 106_000_000, 60_000, 500),
+        ],
+        &[vec![enemy("enemy.sam", "3024020", 80)]],
+        7,
+        5,
+    )
+    .expect("3024020 encounter");
+
+    let mut battle = Battle::start(&plan, LogMode::Detailed);
+    let initial_toughness = unit(&battle.snapshot(), "enemy.sam").toughness;
+    assert_eq!(initial_toughness, 200);
+
+    // Arlan (Thunder, matches Sam weakness) attacks BEFORE Secondary Combustion:
+    // Sam's 弱点无效 must keep toughness untouched at 200.
+    let first_basic = battle
+        .legal_actions()
+        .into_iter()
+        .find(|c| c.actor_id == "ally.arlan" && c.action == Action::Basic)
+        .expect("arlan basic");
+    battle.apply(&first_basic).unwrap();
+    assert_eq!(
+        unit(&battle.snapshot(), "enemy.sam").toughness,
+        initial_toughness,
+        "Sam must have 弱点无效 (toughness locked) before entering 次级燃烧"
+    );
+
+    // Step with Basics until Sam enters 次级燃烧.
+    let mut entered_combustion = false;
+    for _ in 0..20 {
+        if battle.outcome() != Outcome::Ongoing {
+            break;
+        }
+        let entered_now = battle.events().iter().any(|e| {
+            e.source_id.as_deref() == Some("enemy.sam")
+                && e.kind == EventKind::StatusApplied(StatusKind::EnemyEnhanced)
+        });
+        if entered_now {
+            entered_combustion = true;
+            break;
+        }
+        let legal = battle.legal_actions();
+        let cmd = legal
+            .iter()
+            .find(|c| c.action == Action::Basic)
+            .unwrap_or(&legal[0])
+            .clone();
+        battle.apply(&cmd).unwrap();
+    }
+    assert!(entered_combustion, "Sam must enter 次级燃烧 on Turn 2");
+
+    sam_verify_secondary_combustion(&mut battle);
 }
 
 #[test]

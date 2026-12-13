@@ -305,8 +305,13 @@ fn batch6_space_station_enemies_are_supported_match_4_7_0_stats_and_log_off_dete
 }
 
 #[test]
-#[expect(clippy::too_many_lines)]
 fn imaginary_weaver_blast_grants_hou_shou_boosts_3hit_burst_and_break_or_dispel_forces_fallback() {
+    let base_single = imaginary_weaver_part1_cycle();
+    imaginary_weaver_part2_break(base_single);
+    imaginary_weaver_part3_dispel(base_single);
+}
+
+fn imaginary_weaver_part1_cycle() -> u32 {
     // Part 1: Normal 2-turn cycle vs 3 slow allies:
     // Turn 1: Skill03 颂歌震荡 (Imaginary Blast 250%/250%, SP 10/10) + 后手 (+100% DMG).
     // Turn 2: Skill02 颂歌爆发 (3-hit 30%/30%/40% of 250% with +100% DMG active, SP 15), clears 后手.
@@ -336,7 +341,12 @@ fn imaginary_weaver_blast_grants_hou_shou_boosts_3hit_burst_and_break_or_dispel_
         attacks.len() >= 2,
         "Weaver (SPD 120) must act at least twice before SPD 40 allies"
     );
+    let base_single = imaginary_weaver_part1_turn1(&battle, &attacks);
+    imaginary_weaver_part1_turn2(&battle, &attacks, base_single);
+    base_single
+}
 
+fn imaginary_weaver_part1_turn1(battle: &Battle, attacks: &[usize]) -> u32 {
     let turn1_events = &battle.events()[attacks[0]..attacks[1]];
     let turn1_hits: Vec<_> = turn1_events
         .iter()
@@ -382,7 +392,10 @@ fn imaginary_weaver_blast_grants_hou_shou_boosts_3hit_burst_and_break_or_dispel_
         turn1_energy_gains.iter().all(|&delta| delta == 10_000),
         "Skill03 Blast must grant 10_000 energy to main and adjacent targets: {turn1_energy_gains:?}"
     );
+    turn1_hits[0]
+}
 
+fn imaginary_weaver_part1_turn2(battle: &Battle, attacks: &[usize], base_single: u32) {
     let turn2_end = attacks.get(2).copied().unwrap_or(battle.events().len());
     let turn2_events = &battle.events()[attacks[1]..turn2_end];
     let turn2_hits: Vec<_> = turn2_events
@@ -410,7 +423,6 @@ fn imaginary_weaver_blast_grants_hou_shou_boosts_3hit_burst_and_break_or_dispel_
         "hit 3 (40% split) must exceed hit 1 (30% split)"
     );
     let boosted_total: u32 = turn2_hits.iter().sum();
-    let base_single = turn1_hits[0];
     assert!(
         boosted_total > base_single * 19 / 10 && boosted_total < base_single * 21 / 10,
         "后手 (+100% DMG) must double Skill02 total damage vs unboosted 250% ({base_single} -> {boosted_total})"
@@ -435,7 +447,9 @@ fn imaginary_weaver_blast_grants_hou_shou_boosts_3hit_burst_and_break_or_dispel_
         }),
         "Skill02 must consume 后手 after attacking"
     );
+}
 
+fn imaginary_weaver_part2_break(base_single: u32) {
     // Part 2: Breaking Weaver (Thunder weak, 20 toughness) after Turn 1 clears 后手 -> Turn 2 falls back to 1-hit Skill01.
     let break_plan = PreparedBattle::official_encounter(
         &[arlan("ally.arlan", 105_000_000, 80_000, 1_500, 125)],
@@ -513,7 +527,9 @@ fn imaginary_weaver_blast_grants_hou_shou_boosts_3hit_burst_and_break_or_dispel_
         fallback_hits[0], base_single,
         "unboosted Skill01 must match unboosted 250% Imaginary damage"
     );
+}
 
+fn imaginary_weaver_part3_dispel(base_single: u32) {
     // Part 3: Pela Skill dispels 后手 (CanDispel: true) -> Weaver also falls back to 1-hit Skill01.
     let dispel_plan = PreparedBattle::official_encounter(
         &[pela("ally.pela", 110_000_000, 80_000)],

@@ -534,8 +534,60 @@ fn ballistarius_bounce_deals_six_hits_and_grants_exact_30_energy_total() {
     assert_eq!(unit(&battle.snapshot(), "ally.arlan").energy_milli, 85_000);
 }
 
+fn verify_dracolion_weaken() {
+    let arlan_basic_dmg = |battle: &mut Battle| {
+        battle
+            .apply(&Command {
+                decision_index: 0,
+                actor_id: "ally.arlan".into(),
+                action: Action::Basic,
+                target_id: Some("enemy.lion".into()),
+            })
+            .unwrap();
+        battle
+            .events()
+            .iter()
+            .find_map(|event| match event.kind {
+                EventKind::Damage {
+                    kind: DamageKind::Direct,
+                    amount,
+                    ..
+                } if event.source_id.as_deref() == Some("ally.arlan") => Some(amount),
+                _ => None,
+            })
+            .unwrap()
+    };
+
+    let clean_plan = PreparedBattle::official_encounter(
+        &[arlan("ally.arlan", 200_000_000, 30_000, 100)],
+        &[vec![enemy("enemy.lion", "2011010", 80)]],
+        23,
+        3,
+    )
+    .unwrap();
+    let mut clean_battle = Battle::start(&clean_plan, LogMode::Detailed);
+    let unweakened_dmg = arlan_basic_dmg(&mut clean_battle);
+
+    let weak_plan = PreparedBattle::official_encounter(
+        &[arlan("ally.arlan", 60_000_000, 30_000, 100)],
+        &[vec![enemy("enemy.lion", "2011010", 80)]],
+        23,
+        3,
+    )
+    .unwrap();
+    let mut weak_battle = Battle::start(&weak_plan, LogMode::Detailed);
+    assert!(weak_battle.events().iter().any(|event| {
+        event.kind == EventKind::StatusApplied(StatusKind::Weaken)
+            && event.target_id.as_deref() == Some("ally.arlan")
+    }));
+    let weakened_dmg = arlan_basic_dmg(&mut weak_battle);
+    assert!(
+        weakened_dmg < unweakened_dmg * 8 / 10,
+        "Weaken should cut ally damage by ~30% ({weakened_dmg} vs {unweakened_dmg})"
+    );
+}
+
 #[test]
-#[expect(clippy::too_many_lines)]
 fn enemy_debuffs_dots_delays_weaken_and_reverberation_work_on_allies() {
     // 1. Silvermane Marksman (1002050) inflicts Bleed that ticks at ally turn start.
     let bleed_plan = PreparedBattle::official_encounter(
@@ -574,71 +626,7 @@ fn enemy_debuffs_dots_delays_weaken_and_reverberation_work_on_allies() {
     );
 
     // 3. Obedient Dracolion (2011010) applies Weaken (30%) reducing ally outgoing damage.
-    let clean_plan = PreparedBattle::official_encounter(
-        &[arlan("ally.arlan", 200_000_000, 30_000, 100)],
-        &[vec![enemy("enemy.lion", "2011010", 80)]],
-        23,
-        3,
-    )
-    .unwrap();
-    let mut clean_battle = Battle::start(&clean_plan, LogMode::Detailed);
-    clean_battle
-        .apply(&Command {
-            decision_index: 0,
-            actor_id: "ally.arlan".into(),
-            action: Action::Basic,
-            target_id: Some("enemy.lion".into()),
-        })
-        .unwrap();
-    let unweakened_dmg = clean_battle
-        .events()
-        .iter()
-        .find_map(|event| match event.kind {
-            EventKind::Damage {
-                kind: DamageKind::Direct,
-                amount,
-                ..
-            } if event.source_id.as_deref() == Some("ally.arlan") => Some(amount),
-            _ => None,
-        })
-        .unwrap();
-
-    let weak_plan = PreparedBattle::official_encounter(
-        &[arlan("ally.arlan", 60_000_000, 30_000, 100)],
-        &[vec![enemy("enemy.lion", "2011010", 80)]],
-        23,
-        3,
-    )
-    .unwrap();
-    let mut weak_battle = Battle::start(&weak_plan, LogMode::Detailed);
-    assert!(weak_battle.events().iter().any(|event| {
-        event.kind == EventKind::StatusApplied(StatusKind::Weaken)
-            && event.target_id.as_deref() == Some("ally.arlan")
-    }));
-    weak_battle
-        .apply(&Command {
-            decision_index: 0,
-            actor_id: "ally.arlan".into(),
-            action: Action::Basic,
-            target_id: Some("enemy.lion".into()),
-        })
-        .unwrap();
-    let weakened_dmg = weak_battle
-        .events()
-        .iter()
-        .find_map(|event| match event.kind {
-            EventKind::Damage {
-                kind: DamageKind::Direct,
-                amount,
-                ..
-            } if event.source_id.as_deref() == Some("ally.arlan") => Some(amount),
-            _ => None,
-        })
-        .unwrap();
-    assert!(
-        weakened_dmg < unweakened_dmg * 8 / 10,
-        "Weaken should cut ally damage by ~30% ({weakened_dmg} vs {unweakened_dmg})"
-    );
+    verify_dracolion_weaken();
 
     // 4. Wraith Warden (2002030) applies Reverberation -> second hit upgrades to StrongReverberation and skips ally turn.
     let mut observed_skip = false;

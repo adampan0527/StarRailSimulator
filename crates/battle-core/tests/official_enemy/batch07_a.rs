@@ -387,8 +387,12 @@ fn vagrant_inspires_teammate_with_atk_buff_and_advance_and_falls_back_when_alone
 }
 
 #[test]
-#[expect(clippy::too_many_lines)]
 fn silvermane_cannoneer_supporting_fire_triggers_blast_and_clears_on_break_or_death() {
+    silvermane_cannoneer_part1_blast();
+    silvermane_cannoneer_part2_break();
+}
+
+fn silvermane_cannoneer_part1_blast() {
     // Part 1: On wave start, Cannoneer (1002030) links Flamespawn (8001010).
     // When Flamespawn attacks the center ally (slot 1), Cannoneer immediately fires SkillP01 Blast
     // (Physical 220% main / 150% adjacent, SP 12 each) and consumes the link.
@@ -492,7 +496,9 @@ fn silvermane_cannoneer_supporting_fire_triggers_blast_and_clears_on_break_or_de
         energy_gain, 12_000,
         "Supporting Fire SkillP01 must grant 12_000 energy (spHitBase=12)"
     );
+}
 
+fn silvermane_cannoneer_part2_break() {
     // Part 2: Breaking Cannoneer (Ice-weak, 30 toughness) clears Supporting Fire link,
     // so Flamespawn's subsequent attack does NOT trigger Cannoneer follow-up!
     let break_plan = PreparedBattle::official_encounter(

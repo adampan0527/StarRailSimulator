@@ -2,12 +2,18 @@
 
 use super::batch10_a::*;
 use star_rail_battle_core::{
-    Action, Battle, DamageKind, EventKind, LogMode, PreparedBattle, StatusKind,
+    Action, Battle, Command, DamageKind, EventKind, LogMode, PreparedBattle, StatusKind,
 };
 
 #[test]
-#[expect(clippy::too_many_lines)]
 fn ipc_grunts_gain_consume_and_transfer_performance_points_on_break_and_defeat() {
+    ipc_grunts_part1_alternating_pp();
+    let base_hook_skill_dmg = ipc_grunts_measure_hook_baseline();
+    ipc_grunts_part2_break_transfer(base_hook_skill_dmg);
+    ipc_grunts_part3_simultaneous_break_and_kill();
+}
+
+fn ipc_grunts_part1_alternating_pp() {
     // Part 1: 8032010 Field Personnel (Single 280% Phys) & 8032020 Security Personnel (Blast 200%/160% Phys)
     // alternate unboosted attack (+1 PP) -> boosted +50% attack (consumes PP) -> unboosted attack!
     let grunt_plan = PreparedBattle::official_encounter(
@@ -55,7 +61,9 @@ fn ipc_grunts_gain_consume_and_transfer_performance_points_on_break_and_defeat()
         hits[1] * 100 >= hits[0] * 145 && hits[1] * 100 <= hits[0] * 155,
         "Turn 2 with 1 Performance Point must deal ~1.5x Turn 1 damage: {hits:?}"
     );
+}
 
+fn ipc_grunts_measure_hook_baseline() -> u32 {
     // Part 2: Security Personnel (8032020) Blast hits main (200%) + adjacent (160%) and transfers 1 PP on Break
     // to Hook (Fire, 20 toughness Skill vs 30 max toughness -> Basic 10 + Skill 20 breaks!).
     // Compare Hook's Skill damage on a target dummy enemy WITHOUT PP vs WITH 1 stolen PP (+50% DMG)!
@@ -73,7 +81,7 @@ fn ipc_grunts_gain_consume_and_transfer_performance_points_on_break_and_defeat()
         .find(|c| c.action == Action::Skill)
         .unwrap();
     baseline.apply(&base_skill_cmd).unwrap();
-    let base_hook_skill_dmg = baseline
+    baseline
         .events()
         .iter()
         .find_map(|e| match e.kind {
@@ -84,8 +92,10 @@ fn ipc_grunts_gain_consume_and_transfer_performance_points_on_break_and_defeat()
             } if e.source_id.as_deref() == Some("ally.hook") => Some(amount),
             _ => None,
         })
-        .expect("baseline Hook skill dmg");
+        .expect("baseline Hook skill dmg")
+}
 
+fn ipc_grunts_part2_break_transfer(base_hook_skill_dmg: u32) {
     // Now pair Security Personnel (8032020, Fire weak, 30 toughness) + Flamespawn (8001010).
     // Let Security attack first (Hook slower at 90 SPD) so Security gains 1 Performance Point!
     let transfer_plan = PreparedBattle::official_encounter(
@@ -160,6 +170,10 @@ fn ipc_grunts_gain_consume_and_transfer_performance_points_on_break_and_defeat()
         "Breaking IPC Grunt with Performance Point must transfer it to Hook"
     );
 
+    ipc_grunts_assert_boosted_skill(&mut transfer, base_hook_skill_dmg);
+}
+
+fn ipc_grunts_assert_boosted_skill(transfer: &mut Battle, base_hook_skill_dmg: u32) {
     // Hook's NEXT Skill on Flamespawn must deal ~1.5x base damage (+50% DMG dealt) and consume the PP!
     let prev_boosted = transfer.events().len();
     let cmd_boosted = transfer
@@ -195,7 +209,9 @@ fn ipc_grunts_gain_consume_and_transfer_performance_points_on_break_and_defeat()
         }),
         "Performance Point buff must be consumed after the ally's boosted attack"
     );
+}
 
+fn ipc_grunts_part3_simultaneous_break_and_kill() {
     // Part 3: Defeating an IPC Grunt holding 1 PP (even if the same hit simultaneously breaks & kills it!)
     // must transfer exactly 1 PP (+50% DMG, never double-counted via AlreadyAdd guard).
     let kill_plan = PreparedBattle::official_encounter(
@@ -233,8 +249,12 @@ fn ipc_grunts_gain_consume_and_transfer_performance_points_on_break_and_defeat()
 }
 
 #[test]
-#[expect(clippy::too_many_lines)]
 fn senior_staff_team_leader_summons_absorbs_performance_points_and_transfers_3_stacks_on_break() {
+    team_leader_part1_full_cycle();
+    team_leader_part2_break_steal_3_pp();
+}
+
+fn team_leader_part1_full_cycle() {
     // Part 1: Verify Team Leader (8033010) full 3-turn cycle:
     // Turn 1: Skill01 (处分 320% Phys Single -> gains 1 PP) + Skill05 (团建: summons 3 grunts + grants 1 PP to each grunt).
     // Turn 2: Skill04 (720度考核: absorbs PP from all grunts -> reaches max 3 PP = +150% DMG!) + Skill02 (培训中… Charge).
@@ -307,7 +327,10 @@ fn senior_staff_team_leader_summons_absorbs_performance_points_and_transfers_3_s
             .count();
     }
     assert!(boss_turns >= 3, "Team Leader must reach Turn 3");
+    team_leader_assert_turn3_aoe(&battle, turn1_single_dmg);
+}
 
+fn team_leader_assert_turn3_aoe(battle: &Battle, turn1_single_dmg: u32) {
     // Find Turn 3 start index and verify 8 hits on ally.a from Skill03 (企业文化冲击)
     // boosted by 3 Performance Points (+150% DMG = 2.5x): 360% * 2.5 = 900% vs Turn 1 320% (~2.81x).
     let t3_start = battle
@@ -347,7 +370,9 @@ fn senior_staff_team_leader_summons_absorbs_performance_points_and_transfers_3_s
         u64::from(skill03_total_on_a) * 100 >= u64::from(turn1_single_dmg) * 265,
         "3-PP Skill03 ({skill03_total_on_a}) must be ~2.81x unboosted Skill01 ({turn1_single_dmg})"
     );
+}
 
+fn team_leader_measure_hook_baseline() -> u32 {
     // Part 2: Break Team Leader while it holds 3 Performance Points (right after Turn 2 Appraisal + Charge!)
     // and verify the breaking ally receives all 3 stacks (+150% DMG -> ~2.5x Skill damage)!
     // Use Flamespawn (8001010, 83 base SPD -> slower than Team Leader's 120 base SPD, and NOT Fire weak!)
@@ -366,7 +391,7 @@ fn senior_staff_team_leader_summons_absorbs_performance_points_and_transfers_3_s
         .find(|c| c.action == Action::Skill)
         .unwrap();
     base_hook.apply(&base_cmd).unwrap();
-    let base_dmg = base_hook
+    base_hook
         .events()
         .iter()
         .find_map(|e| match e.kind {
@@ -377,7 +402,67 @@ fn senior_staff_team_leader_summons_absorbs_performance_points_and_transfers_3_s
             } if e.source_id.as_deref() == Some("ally.hook") => Some(amount),
             _ => None,
         })
-        .unwrap();
+        .unwrap()
+}
+
+fn team_leader_choose_break_cmd(break_battle: &Battle, hook_stole_3_pp: bool) -> (String, Command) {
+    let snap = break_battle.snapshot();
+    let boss_tough = unit(&snap, "enemy.boss").toughness;
+    let actor_id = break_battle.ordinary_actor().unwrap().to_owned();
+    let legal = break_battle.legal_actions();
+
+    let cmd = if actor_id == "ally.hook" {
+        if hook_stole_3_pp {
+            // Unleash Hook Skill on untouched, unbroken Direwolf dummy to measure 3-stack (+150% DMG) boost!
+            legal
+                .iter()
+                .find(|c| {
+                    c.actor_id == "ally.hook"
+                        && c.action == Action::Skill
+                        && c.target_id.as_deref() == Some("enemy.target")
+                })
+                .cloned()
+                .unwrap()
+        } else {
+            // Round 1 chips Boss (80 -> 60); Round 2 breaks Boss (20 -> 0) right after Turn 2 Appraisal!
+            legal
+                .iter()
+                .find(|c| {
+                    c.actor_id == "ally.hook"
+                        && c.action == Action::Skill
+                        && c.target_id.as_deref() == Some("enemy.boss")
+                })
+                .cloned()
+                .unwrap()
+        }
+    } else if actor_id == "ally.pela" && !hook_stole_3_pp && boss_tough > 20 {
+        // Pela uses Skill on Boss (-20 toughness in Round 1 and Round 2).
+        legal
+            .iter()
+            .find(|c| {
+                c.actor_id == "ally.pela"
+                    && c.action == Action::Skill
+                    && c.target_id.as_deref() == Some("enemy.boss")
+            })
+            .cloned()
+            .unwrap()
+    } else {
+        // March & Herta always use Basic on Boss (-10 each, +1 SP, never touching Direwolf dummy!).
+        legal
+            .iter()
+            .find(|c| {
+                c.actor_id == actor_id
+                    && c.action == Action::Basic
+                    && c.target_id.as_deref() == Some("enemy.boss")
+            })
+            .cloned()
+            .unwrap_or_else(|| legal[0].clone())
+    };
+    (actor_id, cmd)
+}
+
+fn team_leader_part2_break_steal_3_pp() {
+    let base_dmg = team_leader_measure_hook_baseline();
 
     // Pela (Ice, 143 SPD) + March 7th (Ice, 142 SPD) + Herta (Ice, 141 SPD) + Hook (Fire, 140 SPD)
     // vs Team Leader (Fire/Ice weak, 120 toughness) + Flamespawn dummy (83 base SPD -> acts AFTER Boss Turn 1!).
@@ -410,58 +495,7 @@ fn senior_staff_team_leader_summons_absorbs_performance_points_and_transfers_3_s
 
     for _ in 0..30 {
         let prev = break_battle.events().len();
-        let snap = break_battle.snapshot();
-        let boss_tough = unit(&snap, "enemy.boss").toughness;
-        let actor_id = break_battle.ordinary_actor().unwrap().to_owned();
-        let legal = break_battle.legal_actions();
-
-        let cmd = if actor_id == "ally.hook" {
-            if hook_stole_3_pp {
-                // Unleash Hook Skill on untouched, unbroken Direwolf dummy to measure 3-stack (+150% DMG) boost!
-                legal
-                    .iter()
-                    .find(|c| {
-                        c.actor_id == "ally.hook"
-                            && c.action == Action::Skill
-                            && c.target_id.as_deref() == Some("enemy.target")
-                    })
-                    .cloned()
-                    .unwrap()
-            } else {
-                // Round 1 chips Boss (80 -> 60); Round 2 breaks Boss (20 -> 0) right after Turn 2 Appraisal!
-                legal
-                    .iter()
-                    .find(|c| {
-                        c.actor_id == "ally.hook"
-                            && c.action == Action::Skill
-                            && c.target_id.as_deref() == Some("enemy.boss")
-                    })
-                    .cloned()
-                    .unwrap()
-            }
-        } else if actor_id == "ally.pela" && !hook_stole_3_pp && boss_tough > 20 {
-            // Pela uses Skill on Boss (-20 toughness in Round 1 and Round 2).
-            legal
-                .iter()
-                .find(|c| {
-                    c.actor_id == "ally.pela"
-                        && c.action == Action::Skill
-                        && c.target_id.as_deref() == Some("enemy.boss")
-                })
-                .cloned()
-                .unwrap()
-        } else {
-            // March & Herta always use Basic on Boss (-10 each, +1 SP, never touching Direwolf dummy!).
-            legal
-                .iter()
-                .find(|c| {
-                    c.actor_id == actor_id
-                        && c.action == Action::Basic
-                        && c.target_id.as_deref() == Some("enemy.boss")
-                })
-                .cloned()
-                .unwrap_or_else(|| legal[0].clone())
-        };
+        let (actor_id, cmd) = team_leader_choose_break_cmd(&break_battle, hook_stole_3_pp);
         break_battle.apply(&cmd).unwrap();
 
         let new_events = &break_battle.events()[prev..];
@@ -514,6 +548,10 @@ fn senior_staff_team_leader_summons_absorbs_performance_points_and_transfers_3_s
         boosted * 100 >= base_dmg * 245 && boosted * 100 <= base_dmg * 255,
         "3 stolen Performance Points must boost ally DMG by +150% (2.5x): base={base_dmg}, boosted={boosted}"
     );
+    team_leader_assert_break_reset_turn3(&break_battle);
+}
+
+fn team_leader_assert_break_reset_turn3(break_battle: &Battle) {
     // Also verify Team Leader's Break reset (AIFlag <= 5 -> 9): find Turn 3 (the recovered turn right after Break)
     // and assert it did NOT unleash the 8-hit AoE Skill03!
     let t3_start = break_battle

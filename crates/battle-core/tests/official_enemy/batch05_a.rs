@@ -464,8 +464,13 @@ fn batch5_penacony_elites_are_supported_and_match_4_7_0_stats() {
 }
 
 #[test]
-#[expect(clippy::too_many_lines)]
 fn beyond_overcooked_stove_heating_ignites_and_branches_to_aoe_or_kitchen_mishap() {
+    beyond_overcooked_part1_aoe();
+    beyond_overcooked_part2_mishap_trigger();
+    beyond_overcooked_part3_dot();
+}
+
+fn beyond_overcooked_part1_aoe() {
     // Branch A: 6 non-weakness attacks in Calm ignite Stove Heating -> enters Fury (1 action/turn);
     // failing to reach 6 more stacks before its next turn unleashes 烈焰爆炒 (620% Fire AoE, +20 SP, Slow).
     let plan_aoe = PreparedBattle::official_encounter(
@@ -563,7 +568,9 @@ fn beyond_overcooked_stove_heating_ignites_and_branches_to_aoe_or_kitchen_mishap
         }),
         "under-threshold Fury must cast 烈焰爆炒 rather than Kitchen Mishap"
     );
+}
 
+fn beyond_overcooked_part2_mishap_trigger() {
     // Branch B: Reaching 6 hits in Fury triggers 厨房事故 immediately:
     // 30% Dino MaxHP self-damage, 5% Dino MaxHP to teammate Flamespawn, permanent -50% DEF on Dino.
     let plan_mishap = PreparedBattle::official_encounter(
@@ -655,7 +662,10 @@ fn beyond_overcooked_stove_heating_ignites_and_branches_to_aoe_or_kitchen_mishap
             && event.target_id.as_deref() == Some("enemy.dino")
             && event.kind == EventKind::StatusApplied(StatusKind::DefenseDown)
     }));
+    beyond_overcooked_part2_mishap_def_down(mishap, dmg_before_def_down);
+}
 
+fn beyond_overcooked_part2_mishap_def_down(mut mishap: Battle, dmg_before_def_down: u32) {
     // Next Herta Basic deals noticeably higher damage due to permanent -50% DEF on Dino.
     let mut step = 12;
     while mishap.ordinary_actor() != Some("ally.herta") {
@@ -698,7 +708,9 @@ fn beyond_overcooked_stove_heating_ignites_and_branches_to_aoe_or_kitchen_mishap
         dmg_after_def_down > dmg_before_def_down * 13 / 10,
         "permanent -50% DEF must significantly boost damage ({dmg_before_def_down} -> {dmg_after_def_down})"
     );
+}
 
+fn beyond_overcooked_part3_dot() {
     // Branch C: DoT ticks also increment Stove Heating stacks (Hook Skill applies Fire Burn).
     let plan_dot = PreparedBattle::official_encounter(
         &[
@@ -743,8 +755,33 @@ fn beyond_overcooked_stove_heating_ignites_and_branches_to_aoe_or_kitchen_mishap
 }
 
 #[test]
-#[expect(clippy::too_many_lines)]
 fn past_confined_and_caged_splits_evangelism_across_locked_targets_and_break_interrupts() {
+    past_confined_and_caged_part1_split();
+    past_confined_and_caged_part2_break();
+}
+
+fn collect_evangelism_hits(events: &[star_rail_battle_core::Event]) -> Vec<u32> {
+    let mut hits = Vec::new();
+    for event in events {
+        if event.target_id.as_deref() == Some("enemy.cage")
+            && event.kind == EventKind::StatusExpired(StatusKind::EnemyEnhanced)
+        {
+            break;
+        }
+        if event.source_id.as_deref() == Some("enemy.cage")
+            && let EventKind::Damage {
+                kind: DamageKind::Direct,
+                amount,
+                ..
+            } = event.kind
+        {
+            hits.push(amount);
+        }
+    }
+    hits
+}
+
+fn past_confined_and_caged_part1_split() {
     // Compare two identical branches from the moment Skill04 (使者带锁链) locks 1 random ally:
     // - b1: no other ally attacks during charge -> Skill05 hits 1 locked ally for 1500% Physical.
     // - b2: all 4 allies attack during charge -> all 4 are locked and split 1500% -> 375% each.
@@ -825,27 +862,6 @@ fn past_confined_and_caged_splits_evangelism_across_locked_targets_and_break_int
         s2 += 1;
     }
 
-    let collect_evangelism_hits = |events: &[star_rail_battle_core::Event]| -> Vec<u32> {
-        let mut hits = Vec::new();
-        for event in events {
-            if event.target_id.as_deref() == Some("enemy.cage")
-                && event.kind == EventKind::StatusExpired(StatusKind::EnemyEnhanced)
-            {
-                break;
-            }
-            if event.source_id.as_deref() == Some("enemy.cage")
-                && let EventKind::Damage {
-                    kind: DamageKind::Direct,
-                    amount,
-                    ..
-                } = event.kind
-            {
-                hits.push(amount);
-            }
-        }
-        hits
-    };
-
     let solo_hits = collect_evangelism_hits(&b1.events()[idx1..]);
     let split_hits = collect_evangelism_hits(&b2.events()[idx1..]);
     assert_eq!(
@@ -862,7 +878,9 @@ fn past_confined_and_caged_splits_evangelism_across_locked_targets_and_break_int
         (i64::from(solo_hits[0]) - i64::from(split_hits[0] * 4)).abs() <= 4,
         "4-way split damage should be 1/4 of solo damage ({solo_hits:?} vs {split_hits:?})"
     );
+}
 
+fn past_confined_and_caged_part2_break() {
     // Branch B: Breaking `enemy.cage` during `IsAiming` interrupts `Skill05` and adds 50% extra delay (75% total break delay).
     let break_plan = PreparedBattle::official_encounter(
         &[

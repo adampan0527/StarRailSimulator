@@ -538,8 +538,12 @@ fn civilian_mech_cycles_charge_punch_and_elation_hit_forces_friendly_fire() {
 }
 
 #[test]
-#[expect(clippy::too_many_lines)]
 fn magical_troupe_seven_hit_split_rain_deathrattle_and_sun_weather_switch() {
+    magical_troupe_part1_rain_hits_and_deathrattle();
+    magical_troupe_part2_sun_switch_and_deathrattle();
+}
+
+fn magical_troupe_part1_rain_hits_and_deathrattle() {
     // Part A: Exact 7-hit split (6x10% + 1x40%) + Rain Deathrattle (5 bounces Thunder + Shock)
     let prepared = PreparedBattle::official_encounter(
         &[arlan("arlan", 100_000_000, 50_000, 100_000)],
@@ -604,7 +608,9 @@ fn magical_troupe_seven_hit_split_rain_deathrattle_and_sun_weather_switch() {
         5,
         "Magical Rain Deathrattle (Skill02) must deal exactly 5 Thunder bounces"
     );
+}
 
+fn magical_troupe_part2_sun_switch_and_deathrattle() {
     // Part B: Sun switch via ElationSkill (+2 Punchline, +25% self delay) and Sun Deathrattle (+25% CRIT DMG 2 turns, no 5-bounce)
     // Yao SPD 150 => Aha SPD = 80 + 30 = 110; Arlan SPD 105 acts right after Aha switches magical to Sun!
     let mut killer = arlan("arlan", 105_000_000, 50_000, 100_000);
@@ -667,7 +673,10 @@ fn magical_troupe_seven_hit_split_rain_deathrattle_and_sun_weather_switch() {
         magical_rain_hits, 0,
         "Sun Deathrattle (Skill03) must NOT trigger Rain 5-bounce Thunder attack"
     );
+    magical_troupe_part3_verify_sun_crit_dmg_boost(&mut battle_sun);
+}
 
+fn magical_troupe_part3_verify_sun_crit_dmg_boost(battle_sun: &mut Battle) {
     // Control battle without Magical's Sun Deathrattle to verify +25% CRIT DMG increase
     let mut killer_base = arlan("arlan", 105_000_000, 50_000, 100_000);
     killer_base.stats.crit_rate_bp = 10_000;
@@ -704,7 +713,7 @@ fn magical_troupe_seven_hit_split_rain_deathrattle_and_sun_weather_switch() {
         let next = battle_sun.legal_actions()[0].clone();
         if next.actor_id == "arlan" {
             let sun_before = battle_sun.events().len();
-            let cmd = choose_action(&battle_sun, "arlan", Action::Basic, Some("dummy_target"));
+            let cmd = choose_action(battle_sun, "arlan", Action::Basic, Some("dummy_target"));
             battle_sun.apply(&cmd).expect("sun arlan basic");
             let boosted_crit = battle_sun.events()[sun_before..]
                 .iter()

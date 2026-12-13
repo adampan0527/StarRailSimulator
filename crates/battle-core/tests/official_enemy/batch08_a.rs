@@ -555,7 +555,6 @@ fn frigid_prowler_failed_devour_applies_self_def_down_until_next_action() {
 }
 
 #[test]
-#[expect(clippy::too_many_lines)]
 fn aurumaton_gatekeeper_sanction_mode_advances_summons_locks_toughness_and_exits_after_two_turns() {
     // Ally 1: March 7th (200 SPD, Ice — non-attacking Skill shields, must NOT increment Sanction Rate!)
     // Ally 2: Serval (190 SPD, Thunder — attacking Skill & Ult increment Sanction Rate!)
@@ -605,6 +604,11 @@ fn aurumaton_gatekeeper_sanction_mode_advances_summons_locks_toughness_and_exits
         "Thunder Basic must reduce Gatekeeper toughness by 10 when not in Sanction Mode"
     );
 
+    run_gatekeeper_sanction_loop(&mut battle, base_speed);
+    assert_gatekeeper_sanction_exited(&battle, base_speed);
+}
+
+fn run_gatekeeper_sanction_loop(battle: &mut Battle, base_speed: u64) {
     // 3. Gatekeeper Turn 1 (normal mode = 1 action: Skill01 Dread AoE + Weaken -> Sanction Rate 0 -> 1).
     // Next ally turn arrives (March 7th or Serval). Let's advance until Serval casts 2 attacking Skills
     // (Sanction Rate 1 -> 2 -> 3 -> IMMEDIATE Sanction Mode!).
@@ -653,7 +657,7 @@ fn aurumaton_gatekeeper_sanction_mode_advances_summons_locks_toughness_and_exits
                     .find(|u| u.unit_id == "enemy.gate")
                     .unwrap()
                     .toughness;
-                act_basic(&mut battle, "ally.serval", "enemy.gate");
+                act_basic(battle, "ally.serval", "enemy.gate");
                 toughness_after_locked_hit = battle
                     .snapshot()
                     .units
@@ -663,13 +667,13 @@ fn aurumaton_gatekeeper_sanction_mode_advances_summons_locks_toughness_and_exits
                     .toughness;
                 checked_toughness_lock = true;
             } else if !in_sanction && serval_skills < 2 && snap.skill_points > 0 {
-                act_skill(&mut battle, "ally.serval", Some("enemy.gate"));
+                act_skill(battle, "ally.serval", Some("enemy.gate"));
                 serval_skills += 1;
             } else {
-                act_basic(&mut battle, "ally.serval", "enemy.gate");
+                act_basic(battle, "ally.serval", "enemy.gate");
             }
         } else {
-            act_basic(&mut battle, "ally.march", "enemy.gate");
+            act_basic(battle, "ally.march", "enemy.gate");
         }
 
         if battle.events().iter().any(|e| {
@@ -698,7 +702,9 @@ fn aurumaton_gatekeeper_sanction_mode_advances_summons_locks_toughness_and_exits
         toughness_after_locked_hit, toughness_before_locked_hit,
         "Sanction Mode must lock toughness against Thunder weakness attacks"
     );
+}
 
+fn assert_gatekeeper_sanction_exited(battle: &Battle, base_speed: u64) {
     // Verify Imprisoned was inflicted during Sanction Mode Enchainment, and Sanction Mode exited after 2 turns!
     let saw_imprisoned = battle.events().iter().any(|e| {
         e.source_id.as_deref() == Some("enemy.gate")

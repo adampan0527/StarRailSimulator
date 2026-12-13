@@ -544,8 +544,13 @@ fn domescreen_break_forces_fright_channel_and_blocks_flip_while_broken() {
 }
 
 #[test]
-#[expect(clippy::too_many_lines)]
 fn fortune_seller_attack_and_lucky_draw_deathrattle_tiers() {
+    fortune_seller_part1_attack_and_basic();
+    fortune_seller_part2_skill_and_ultimate();
+    fortune_seller_part3_followup_and_dot();
+}
+
+fn fortune_seller_part1_attack_and_basic() {
     // 1. Verify Fortune Seller active attack 摇奖热身 (300% Physical Single, +15 Energy on hit).
     {
         let slow_ally = asta("ally.asta", 100_000_000, 30_000, 100, 100);
@@ -596,7 +601,9 @@ fn fortune_seller_attack_and_lucky_draw_deathrattle_tiers() {
         assert_eq!(snap.skill_points, 4);
         assert_eq!(unit(&snap, "ally.nat").energy_milli, nat_energy_before);
     }
+}
 
+fn fortune_seller_part2_skill_and_ultimate() {
     // 3. Killed by Skill -> 保底！ (+20 Energy to ALL living allies, NO +2 SP).
     {
         let killer = arlan("ally.arlan", 200_000_000, 10_000, 50_000, 100);
@@ -679,7 +686,9 @@ fn fortune_seller_attack_and_lucky_draw_deathrattle_tiers() {
             "出货！ must grant +20 Energy to all living allies"
         );
     }
+}
 
+fn fortune_seller_part3_followup_and_dot() {
     // 5. Killed by Follow-Up ATK (Herta Talent spin) -> 保底！ (+20 Energy to all allies, NO +2 SP).
     {
         let poker = natasha("ally.nat", 200_000_000, 10_000, 200, 100);

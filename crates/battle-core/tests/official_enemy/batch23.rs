@@ -209,8 +209,135 @@ fn verifies_batch23_support_stats_and_weaknesses() {
     assert_eq!(aventurine.resist_bp[Element::Ice.index()], 0);
 }
 
+fn herta_last_direct_dmg_to_argenti(battle: &Battle) -> Option<u32> {
+    battle
+        .events()
+        .iter()
+        .filter_map(|e| match e.kind {
+            EventKind::Damage {
+                kind: DamageKind::Direct,
+                amount,
+                ..
+            } if e.source_id.as_deref() == Some("ally.herta")
+                && e.target_id.as_deref() == Some("enemy.argenti") =>
+            {
+                Some(amount)
+            }
+            _ => None,
+        })
+        .next_back()
+}
+
+fn argenti_scan_deathrattle_events(
+    battle: &Battle,
+    saw_soulfree: &mut bool,
+    saw_speartip: &mut bool,
+    saw_shield: &mut bool,
+) {
+    for event in battle.events() {
+        if event.kind == EventKind::StatusApplied(StatusKind::EnemyEnhanced)
+            && event.source_id.as_deref() == Some("enemy.argenti")
+            && event
+                .target_id
+                .as_deref()
+                .is_some_and(|id| id.starts_with("enemy.argenti:summon:"))
+        {
+            *saw_soulfree = true;
+        }
+        if matches!(
+            event.kind,
+            EventKind::Damage {
+                hp_loss,
+                absorbed,
+                ..
+            } if hp_loss > 0 || absorbed > 0
+        ) && event
+            .source_id
+            .as_deref()
+            .is_some_and(|id| id.starts_with("enemy.argenti:summon:"))
+            && event.target_id.as_deref() == Some("enemy.argenti")
+        {
+            *saw_speartip = true;
+        }
+        if event.kind == EventKind::StatusApplied(StatusKind::Barrier)
+            && event.target_id.as_deref() == Some("ally.herta")
+        {
+            *saw_shield = true;
+        }
+    }
+}
+
+fn argenti_step_seed(
+    seed: u32,
+    saw_soulfree: &mut bool,
+    saw_speartip: &mut bool,
+    saw_shield: &mut bool,
+    saw_honored: &mut bool,
+) {
+    let p = PreparedBattle::official_encounter(
+        &[herta("ally.herta", 85_000_000, 90_000, 50_000)],
+        &[vec![official_enemy("enemy.argenti", "3024010", 80)]],
+        seed,
+        3,
+    )
+    .unwrap();
+    let mut b = Battle::start(&p, LogMode::Detailed);
+    // Let Argenti act a second time so Skill04 Soulfree fires before killing statues.
+    for turn in 0..4 {
+        if b.outcome() != Outcome::Ongoing {
+            break;
+        }
+        let snap_now = b.snapshot();
+        let living = living_summons(&snap_now, "enemy.argenti:summon:");
+        // Prefer killing a statue type whose deathrattle we haven't observed yet.
+        let chosen_statue = living
+            .iter()
+            .find(|u| {
+                let slot: usize = u
+                    .unit_id
+                    .rsplit(':')
+                    .next()
+                    .and_then(|s| s.parse().ok())
+                    .unwrap_or(0);
+                (!*saw_speartip && (5..=8).contains(&slot))
+                    || (!*saw_shield && (9..=12).contains(&slot))
+                    || (!*saw_honored && (1..=4).contains(&slot))
+            })
+            .or_else(|| living.first())
+            .map(|u| u.unit_id.clone());
+        if turn == 0 {
+            // Hit Argenti first so statues survive to Turn 2 for Soulfree.
+            step_with(&mut b, Some(Action::Basic), Some("enemy.argenti"));
+        } else if let Some(statue_id) = chosen_statue {
+            let slot: usize = statue_id
+                .rsplit(':')
+                .next()
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(0);
+            let target_is_honored = (1..=4).contains(&slot);
+            let dmg_before = herta_last_direct_dmg_to_argenti(&b);
+            step_with(&mut b, Some(Action::Basic), Some(&statue_id));
+            if target_is_honored
+                && unit(&b.snapshot(), &statue_id).hp == 0
+                && b.outcome() == Outcome::Ongoing
+            {
+                // Attack Argenti on next opportunity to verify DMG increased.
+                step_with(&mut b, Some(Action::Basic), Some("enemy.argenti"));
+                let dmg_after = herta_last_direct_dmg_to_argenti(&b);
+                if let (Some(before), Some(after)) = (dmg_before, dmg_after)
+                    && after > before
+                {
+                    *saw_honored = true;
+                }
+            }
+        } else {
+            step_with(&mut b, Some(Action::Basic), Some("enemy.argenti"));
+        }
+    }
+    argenti_scan_deathrattle_events(&b, saw_soulfree, saw_speartip, saw_shield);
+}
+
 #[test]
-#[expect(clippy::too_many_lines)]
 fn argenti_summons_statues_soulfrees_them_and_triggers_deathrattles() {
     // Argenti (Lv80 SPD 144 * 1.32 = 190.08) acts before slow ally (SPD 90).
     // Turn 1: Skill03 (summon 2 statues) + Skill01 (Single Physical, +15 energy).
@@ -244,126 +371,13 @@ fn argenti_summons_statues_soulfrees_them_and_triggers_deathrattles() {
     let mut saw_honored_deathrattle = false;
 
     for seed in 1..=25 {
-        let p = PreparedBattle::official_encounter(
-            &[herta("ally.herta", 85_000_000, 90_000, 50_000)],
-            &[vec![official_enemy("enemy.argenti", "3024010", 80)]],
+        argenti_step_seed(
             seed,
-            3,
-        )
-        .unwrap();
-        let mut b = Battle::start(&p, LogMode::Detailed);
-        // Let Argenti act a second time so Skill04 Soulfree fires before killing statues.
-        for turn in 0..4 {
-            if b.outcome() != Outcome::Ongoing {
-                break;
-            }
-            let snap_now = b.snapshot();
-            let living = living_summons(&snap_now, "enemy.argenti:summon:");
-            // Prefer killing a statue type whose deathrattle we haven't observed yet.
-            let chosen_statue = living
-                .iter()
-                .find(|u| {
-                    let slot: usize = u
-                        .unit_id
-                        .rsplit(':')
-                        .next()
-                        .and_then(|s| s.parse().ok())
-                        .unwrap_or(0);
-                    (!saw_speartip_deathrattle && (5..=8).contains(&slot))
-                        || (!saw_shield_deathrattle && (9..=12).contains(&slot))
-                        || (!saw_honored_deathrattle && (1..=4).contains(&slot))
-                })
-                .or_else(|| living.first())
-                .map(|u| u.unit_id.clone());
-            if turn == 0 {
-                // Hit Argenti first so statues survive to Turn 2 for Soulfree.
-                step_with(&mut b, Some(Action::Basic), Some("enemy.argenti"));
-            } else if let Some(statue_id) = chosen_statue {
-                let slot: usize = statue_id
-                    .rsplit(':')
-                    .next()
-                    .and_then(|s| s.parse().ok())
-                    .unwrap_or(0);
-                let target_is_honored = (1..=4).contains(&slot);
-                let dmg_before = b
-                    .events()
-                    .iter()
-                    .filter_map(|e| match e.kind {
-                        EventKind::Damage {
-                            kind: DamageKind::Direct,
-                            amount,
-                            ..
-                        } if e.source_id.as_deref() == Some("ally.herta")
-                            && e.target_id.as_deref() == Some("enemy.argenti") =>
-                        {
-                            Some(amount)
-                        }
-                        _ => None,
-                    })
-                    .next_back();
-                step_with(&mut b, Some(Action::Basic), Some(&statue_id));
-                if target_is_honored && unit(&b.snapshot(), &statue_id).hp == 0 {
-                    // Attack Argenti on next opportunity to verify DMG increased.
-                    if b.outcome() == Outcome::Ongoing {
-                        step_with(&mut b, Some(Action::Basic), Some("enemy.argenti"));
-                        let dmg_after = b
-                            .events()
-                            .iter()
-                            .filter_map(|e| match e.kind {
-                                EventKind::Damage {
-                                    kind: DamageKind::Direct,
-                                    amount,
-                                    ..
-                                } if e.source_id.as_deref() == Some("ally.herta")
-                                    && e.target_id.as_deref() == Some("enemy.argenti") =>
-                                {
-                                    Some(amount)
-                                }
-                                _ => None,
-                            })
-                            .next_back();
-                        if let (Some(before), Some(after)) = (dmg_before, dmg_after)
-                            && after > before
-                        {
-                            saw_honored_deathrattle = true;
-                        }
-                    }
-                }
-            } else {
-                step_with(&mut b, Some(Action::Basic), Some("enemy.argenti"));
-            }
-        }
-        for event in b.events() {
-            if event.kind == EventKind::StatusApplied(StatusKind::EnemyEnhanced)
-                && event.source_id.as_deref() == Some("enemy.argenti")
-                && event
-                    .target_id
-                    .as_deref()
-                    .is_some_and(|id| id.starts_with("enemy.argenti:summon:"))
-            {
-                saw_soulfree = true;
-            }
-            if matches!(
-                event.kind,
-                EventKind::Damage {
-                    hp_loss,
-                    absorbed,
-                    ..
-                } if hp_loss > 0 || absorbed > 0
-            ) && event
-                .source_id
-                .as_deref()
-                .is_some_and(|id| id.starts_with("enemy.argenti:summon:"))
-                && event.target_id.as_deref() == Some("enemy.argenti")
-            {
-                saw_speartip_deathrattle = true;
-            }
-            if event.kind == EventKind::StatusApplied(StatusKind::Barrier)
-                && event.target_id.as_deref() == Some("ally.herta")
-            {
-                saw_shield_deathrattle = true;
-            }
-        }
+            &mut saw_soulfree,
+            &mut saw_speartip_deathrattle,
+            &mut saw_shield_deathrattle,
+            &mut saw_honored_deathrattle,
+        );
         if saw_soulfree
             && saw_speartip_deathrattle
             && saw_shield_deathrattle
@@ -458,8 +472,77 @@ fn argenti_phase2_transition_clears_statues_summons_four_and_reaches_victory() {
     );
 }
 
+fn aventurine_verify_phase1_gamble_win_and_lose() {
+    // Across deterministic seeds, verify both Gamble Win (Energy filled to 100%) and Gamble Lose (Skill06 Imprisonment + Vulnerability).
+    let mut saw_win_full_energy = false;
+    let mut saw_lose_imprison = false;
+    for seed in 1..=20 {
+        // Test Win: Herta uses AoE Skill hitting both dice (2 rolls of 1..=6 vs boss 1..=6).
+        let wp = PreparedBattle::official_encounter(
+            &[herta("ally.herta", 95_000_000, 100_000, 2_000)],
+            &[vec![official_enemy("enemy.aven", "8034010", 80)]],
+            seed,
+            3,
+        )
+        .unwrap();
+        let mut wb = Battle::start(&wp, LogMode::Detailed);
+        step_with(&mut wb, Some(Action::Basic), Some("enemy.aven"));
+        if !living_summons(&wb.snapshot(), "enemy.aven:summon:").is_empty() {
+            let ev_len = wb.events().len();
+            step_with(&mut wb, Some(Action::Skill), None);
+            if wb.events()[ev_len..].iter().any(|e| {
+                matches!(
+                    e.kind,
+                    EventKind::Energy {
+                        after_milli: 110_000,
+                        ..
+                    }
+                ) && e.source_id.as_deref() == Some("enemy.aven")
+                    && e.target_id.as_deref() == Some("ally.herta")
+            }) {
+                saw_win_full_energy = true;
+            }
+        }
+        // Test Lose: March 7th uses non-attacking Skill (0 dice score < boss 1..=6) -> guaranteed loss!
+        let lp = PreparedBattle::official_encounter(
+            &[march_7th("ally.march", 95_000_000, 100_000)],
+            &[vec![official_enemy("enemy.aven", "8034010", 80)]],
+            seed,
+            3,
+        )
+        .unwrap();
+        let mut lb = Battle::start(&lp, LogMode::Detailed);
+        step_with(&mut lb, Some(Action::Basic), Some("enemy.aven"));
+        if !living_summons(&lb.snapshot(), "enemy.aven:summon:").is_empty() {
+            let ev_len = lb.events().len();
+            step_with(&mut lb, Some(Action::Skill), Some("ally.march"));
+            let has_imprison = lb.events()[ev_len..].iter().any(|e| {
+                e.kind == EventKind::StatusApplied(StatusKind::Imprisoned)
+                    && e.source_id.as_deref() == Some("enemy.aven")
+            });
+            let has_vuln = lb.events()[ev_len..].iter().any(|e| {
+                e.kind == EventKind::StatusApplied(StatusKind::Vulnerability)
+                    && e.source_id.as_deref() == Some("enemy.aven")
+            });
+            if has_imprison && has_vuln {
+                saw_lose_imprison = true;
+            }
+        }
+        if saw_win_full_energy && saw_lose_imprison {
+            break;
+        }
+    }
+    assert!(
+        saw_win_full_energy,
+        "Winning Phase 1 Gamble must restore ally Energy to 100%"
+    );
+    assert!(
+        saw_lose_imprison,
+        "Losing Phase 1 Gamble must apply Vulnerability and Skill06 Imprisonment"
+    );
+}
+
 #[test]
-#[expect(clippy::too_many_lines)]
 fn aventurine_phase1_points_fountain_bounce_and_single_gamble_win_and_lose() {
     // Turn 1 (Aventurine SPD 120 * 1.32 = 158.4 > allies SPD 95):
     // Action 1: Skill01 (Single Imaginary, +10 energy)
@@ -546,73 +629,7 @@ fn aventurine_phase1_points_fountain_bounce_and_single_gamble_win_and_lose() {
         "Dice must be dismissed when Phase 1 Gamble resolves"
     );
 
-    // Across deterministic seeds, verify both Gamble Win (Energy filled to 100%) and Gamble Lose (Skill06 Imprisonment + Vulnerability).
-    let mut saw_win_full_energy = false;
-    let mut saw_lose_imprison = false;
-    for seed in 1..=20 {
-        // Test Win: Herta uses AoE Skill hitting both dice (2 rolls of 1..=6 vs boss 1..=6).
-        let wp = PreparedBattle::official_encounter(
-            &[herta("ally.herta", 95_000_000, 100_000, 2_000)],
-            &[vec![official_enemy("enemy.aven", "8034010", 80)]],
-            seed,
-            3,
-        )
-        .unwrap();
-        let mut wb = Battle::start(&wp, LogMode::Detailed);
-        step_with(&mut wb, Some(Action::Basic), Some("enemy.aven"));
-        if !living_summons(&wb.snapshot(), "enemy.aven:summon:").is_empty() {
-            let ev_len = wb.events().len();
-            step_with(&mut wb, Some(Action::Skill), None);
-            if wb.events()[ev_len..].iter().any(|e| {
-                matches!(
-                    e.kind,
-                    EventKind::Energy {
-                        after_milli: 110_000,
-                        ..
-                    }
-                ) && e.source_id.as_deref() == Some("enemy.aven")
-                    && e.target_id.as_deref() == Some("ally.herta")
-            }) {
-                saw_win_full_energy = true;
-            }
-        }
-        // Test Lose: March 7th uses non-attacking Skill (0 dice score < boss 1..=6) -> guaranteed loss!
-        let lp = PreparedBattle::official_encounter(
-            &[march_7th("ally.march", 95_000_000, 100_000)],
-            &[vec![official_enemy("enemy.aven", "8034010", 80)]],
-            seed,
-            3,
-        )
-        .unwrap();
-        let mut lb = Battle::start(&lp, LogMode::Detailed);
-        step_with(&mut lb, Some(Action::Basic), Some("enemy.aven"));
-        if !living_summons(&lb.snapshot(), "enemy.aven:summon:").is_empty() {
-            let ev_len = lb.events().len();
-            step_with(&mut lb, Some(Action::Skill), Some("ally.march"));
-            let has_imprison = lb.events()[ev_len..].iter().any(|e| {
-                e.kind == EventKind::StatusApplied(StatusKind::Imprisoned)
-                    && e.source_id.as_deref() == Some("enemy.aven")
-            });
-            let has_vuln = lb.events()[ev_len..].iter().any(|e| {
-                e.kind == EventKind::StatusApplied(StatusKind::Vulnerability)
-                    && e.source_id.as_deref() == Some("enemy.aven")
-            });
-            if has_imprison && has_vuln {
-                saw_lose_imprison = true;
-            }
-        }
-        if saw_win_full_energy && saw_lose_imprison {
-            break;
-        }
-    }
-    assert!(
-        saw_win_full_energy,
-        "Winning Phase 1 Gamble must restore ally Energy to 100%"
-    );
-    assert!(
-        saw_lose_imprison,
-        "Losing Phase 1 Gamble must apply Vulnerability and Skill06 Imprisonment"
-    );
+    aventurine_verify_phase1_gamble_win_and_lose();
 }
 
 #[test]

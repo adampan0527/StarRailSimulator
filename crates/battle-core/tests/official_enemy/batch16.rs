@@ -361,20 +361,7 @@ fn black_tide_devourer_skill06_self_def_down_when_no_corrosion() {
     );
 }
 
-#[test]
-#[expect(clippy::too_many_lines)]
-fn black_tide_claymore_duel_taunt_dr_and_break_victory() {
-    let team = vec![
-        arlan("duelist", 120_000_000, 25_000, 8_000),
-        pela("outsider", 115_000_000, 25_000, 1_500),
-    ];
-    let waves = vec![vec![
-        enemy("claymore", "4033020", 80),
-        enemy("grunt", "4032050", 80),
-    ]];
-    let prepared = PreparedBattle::official_encounter(&team, &waves, 202_603, 3).unwrap();
-    let mut battle = Battle::start(&prepared, LogMode::Detailed);
-
+fn claymore_advance_to_duel(battle: &mut Battle) -> (String, Option<u32>) {
     // Advance until Claymore casts Skill02 (TargetLock applied to one ally)
     let mut duelist_id: Option<String> = None;
     let mut outsider_pre_duel_dmg: Option<u32> = None;
@@ -389,7 +376,7 @@ fn black_tide_claymore_duel_taunt_dr_and_break_victory() {
         let actions = battle.legal_actions();
         let actor = actions[0].actor_id.clone();
         let start = battle.events().len();
-        basic_target(&mut battle, "claymore");
+        basic_target(battle, "claymore");
         if actor == "outsider" && outsider_pre_duel_dmg.is_none() {
             outsider_pre_duel_dmg = battle.events()[start..].iter().find_map(|e| match e.kind {
                 EventKind::Damage {
@@ -406,6 +393,14 @@ fn black_tide_claymore_duel_taunt_dr_and_break_victory() {
         }
     }
     let locked_ally = duelist_id.expect("Claymore should initiate Duel on Turn 2");
+    (locked_ally, outsider_pre_duel_dmg)
+}
+
+fn claymore_verify_taunt_and_dr(
+    battle: &mut Battle,
+    locked_ally: &str,
+    outsider_pre_duel_dmg: Option<u32>,
+) {
     let other_ally = if locked_ally == "duelist" {
         "outsider"
     } else {
@@ -420,7 +415,7 @@ fn black_tide_claymore_duel_taunt_dr_and_break_victory() {
         if actor == locked_ally && !checked_taunt {
             let err = battle.apply(&Command {
                 decision_index: battle.snapshot().decision_index,
-                actor_id: locked_ally.clone(),
+                actor_id: locked_ally.to_owned(),
                 action: Action::Basic,
                 target_id: Some("grunt".into()),
             });
@@ -441,10 +436,10 @@ fn black_tide_claymore_duel_taunt_dr_and_break_victory() {
                     .collect::<Vec<_>>()
             );
             checked_taunt = true;
-            basic_target(&mut battle, "claymore");
+            basic_target(battle, "claymore");
         } else if actor == other_ally && !checked_outsider_dr {
             let start = battle.events().len();
-            basic_target(&mut battle, "claymore");
+            basic_target(battle, "claymore");
             let duel_dmg = battle.events()[start..]
                 .iter()
                 .find_map(|e| match e.kind {
@@ -470,13 +465,30 @@ fn black_tide_claymore_duel_taunt_dr_and_break_victory() {
             }
             checked_outsider_dr = true;
         } else {
-            basic_target(&mut battle, "claymore");
+            basic_target(battle, "claymore");
         }
         if checked_taunt && checked_outsider_dr {
             break;
         }
     }
     assert!(checked_taunt, "should have verified Duel taunt restriction");
+}
+
+#[test]
+fn black_tide_claymore_duel_taunt_dr_and_break_victory() {
+    let team = vec![
+        arlan("duelist", 120_000_000, 25_000, 8_000),
+        pela("outsider", 115_000_000, 25_000, 1_500),
+    ];
+    let waves = vec![vec![
+        enemy("claymore", "4033020", 80),
+        enemy("grunt", "4032050", 80),
+    ]];
+    let prepared = PreparedBattle::official_encounter(&team, &waves, 202_603, 3).unwrap();
+    let mut battle = Battle::start(&prepared, LogMode::Detailed);
+
+    let (locked_ally, outsider_pre_duel_dmg) = claymore_advance_to_duel(&mut battle);
+    claymore_verify_taunt_and_dr(&mut battle, &locked_ally, outsider_pre_duel_dmg);
 
     // Continue attacking Claymore with Thunder Skill/Basic until Duel ends via Break or 30% HP threshold
     let mut duel_won_buff = false;

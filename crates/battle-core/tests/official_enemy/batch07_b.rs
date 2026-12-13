@@ -6,8 +6,13 @@ use star_rail_battle_core::{
 };
 
 #[test]
-#[expect(clippy::too_many_lines)]
 fn mara_struck_soldier_wind_shear_rebirth_once_and_dispel_prevents_revival() {
+    mara_struck_soldier_part1_attack();
+    mara_struck_soldier_part2_rebirth();
+    mara_struck_soldier_part3_dispel();
+}
+
+fn mara_struck_soldier_part1_attack() {
     // Part 1: 3-hit Wind attack (25%/25%/50% of 200%, SP 15_000) + 2-stack Wind Shear (50% ATK each, 3t).
     let attack_plan = PreparedBattle::official_encounter(
         &[arlan("ally.tank", 90_000_000, 60_000, 100)],
@@ -79,7 +84,9 @@ fn mara_struck_soldier_wind_shear_rebirth_once_and_dispel_prevents_revival() {
         "2-stack Wind Shear (2 x 50% ATK) must match ~2x Hit 1 (50% ATK): dot={dot_dmg}, hit1={}",
         direct_hits[0]
     );
+}
 
+fn mara_struck_soldier_part2_rebirth() {
     // Part 2: Natural Rebirth (复起) revives ONCE at 50% Max HP, full toughness, +50% SPD; second lethal hit kills!
     let revive_plan = PreparedBattle::official_encounter(
         &[
@@ -164,7 +171,9 @@ fn mara_struck_soldier_wind_shear_rebirth_once_and_dispel_prevents_revival() {
         .unwrap();
     assert_eq!(revive_battle.outcome(), Outcome::Victory);
     assert_eq!(unit(&revive_battle.snapshot(), "enemy.mara").hp, 0);
+}
 
+fn mara_struck_soldier_part3_dispel() {
     // Part 3: Dispelled Rebirth (Pela Skill BEFORE lethal hit) prevents revival completely!
     let dispel_plan = PreparedBattle::official_encounter(
         &[
@@ -217,8 +226,13 @@ fn mara_struck_soldier_wind_shear_rebirth_once_and_dispel_prevents_revival() {
 }
 
 #[test]
-#[expect(clippy::too_many_lines)]
 fn internal_alchemist_marks_up_to_two_detonates_on_death_and_cleanse_avoids_blast() {
+    internal_alchemist_part1_marks_and_death();
+    internal_alchemist_part2_turn3_fallback();
+    internal_alchemist_part3_cleanse();
+}
+
+fn internal_alchemist_part1_marks_and_death() {
     // Part 1: Alchemist (2022020) marks 2 distinct allies over Turn 1 & Turn 2, then uses Skill02 (役雷) on Turn 3.
     // Killing it detonates 丹毁 (Thunder 450% ATK, SP 15) ONLY on the 2 marked allies!
     let plan = PreparedBattle::official_encounter(
@@ -304,7 +318,9 @@ fn internal_alchemist_marks_up_to_two_detonates_on_death_and_cleanse_avoids_blas
             );
         }
     }
+}
 
+fn internal_alchemist_part2_turn3_fallback() {
     // Part 2: Turn 3 fallback to Skill02 (役雷, Thunder 250%, SP 10) when AttackCount == 2.
     let turn3_plan = PreparedBattle::official_encounter(
         &[
@@ -333,7 +349,9 @@ fn internal_alchemist_marks_up_to_two_detonates_on_death_and_cleanse_avoids_blas
         }),
         "Alchemist must switch to Skill02 (役雷) once AttackCount reaches 2"
     );
+}
 
+fn internal_alchemist_part3_cleanse() {
     // Part 3: Cleansing the mark (Natasha Skill with cleanse trace) prevents 丹毁 damage on death!
     let cleanse_plan = PreparedBattle::official_encounter(
         &[

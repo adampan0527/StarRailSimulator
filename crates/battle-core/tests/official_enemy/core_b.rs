@@ -245,65 +245,7 @@ fn malefic_ape_transfers_lock_to_last_ally_using_skill_and_buffs_then_slams() {
     assert!(unit(&battle.snapshot(), other_ally).hp < 80_000);
 }
 
-#[test]
-#[expect(clippy::too_many_lines)]
-fn decaying_shadow_charges_nine_layers_loses_layers_on_hit_fires_remaining_and_breaks_cleanly() {
-    // Decaying Shadow (8003040, Lv80 SPD 206.4 -> Turn 1 ~48.4 AV, Turn 2 ~96.9 AV, Turn 3 ~145.4 AV charge, Turn 4 ~193.8 AV Liberation).
-    // 1. Uninterrupted charge: slow Arlan (SPD 35, ~285.7 AV) lets Decaying Shadow take Turns 1-4 untouched.
-    // Turn 1: Skill02 (1 hit), Turn 2: Skill03 (2 hits), Turn 3: Skill05 (charge 9 layers), Turn 4: Skill04 (9 hits) -> 12 direct hits!
-    let mut saw_imprisoned = false;
-    let mut full_hits = 0;
-    for seed in 1..=20 {
-        let plan = PreparedBattle::official_encounter(
-            &[arlan("ally.arlan", 35_000_000, 80_000, 100)],
-            &[vec![enemy("enemy.decay", "8003040", 80)]],
-            seed,
-            3,
-        )
-        .unwrap();
-        let battle = Battle::start(&plan, LogMode::Detailed);
-        let hits = battle
-            .events()
-            .iter()
-            .filter(|event| {
-                matches!(
-                    event.kind,
-                    EventKind::Damage {
-                        kind: DamageKind::Direct,
-                        ..
-                    }
-                ) && event.source_id.as_deref() == Some("enemy.decay")
-            })
-            .count();
-        if seed == 1 {
-            full_hits = hits;
-            assert!(battle.events().iter().any(|event| {
-                event.kind == EventKind::StatusApplied(StatusKind::EnemyEnhanced)
-                    && event.target_id.as_deref() == Some("enemy.decay")
-            }));
-            assert!(battle.events().iter().any(|event| {
-                event.kind == EventKind::StatusExpired(StatusKind::EnemyEnhanced)
-                    && event.target_id.as_deref() == Some("enemy.decay")
-            }));
-        }
-        if battle.events().iter().any(|event| {
-            event.kind == EventKind::StatusApplied(StatusKind::Imprisoned)
-                && event.target_id.as_deref() == Some("ally.arlan")
-        }) {
-            saw_imprisoned = true;
-            break;
-        }
-    }
-    assert!(
-        full_hits >= 12,
-        "uninterrupted Decaying Shadow Turns 1-4 must deal 1 + 2 + 9 = 12 hits (got {full_hits})"
-    );
-    assert!(
-        saw_imprisoned,
-        "Decaying Shadow Veil must be able to inflict Imprisoned on hit"
-    );
-
-    // 2. Attacking Decaying Shadow during charge strips Gauge Recollection layers 1-for-1.
+fn decaying_shadow_verify_layer_strip() {
     // Two 100%-RES Ice allies at SPD 60 (~166.7 AV) act right between Turn 3 Charge (~145.4 AV) and Turn 4 Liberation (~193.8 AV).
     let mut strip_herta = herta("ally.herta", 60_000_000, 80_000, 100);
     strip_herta.stats.effect_resistance_bp = 10_000;
@@ -371,6 +313,67 @@ fn decaying_shadow_charges_nine_layers_loses_layers_on_hit_fires_remaining_and_b
         liberation_hits, 7,
         "2 ally attacks during 9-layer charge must reduce Liberation to exactly 7 hits"
     );
+}
+
+#[test]
+fn decaying_shadow_charges_nine_layers_loses_layers_on_hit_fires_remaining_and_breaks_cleanly() {
+    // Decaying Shadow (8003040, Lv80 SPD 206.4 -> Turn 1 ~48.4 AV, Turn 2 ~96.9 AV, Turn 3 ~145.4 AV charge, Turn 4 ~193.8 AV Liberation).
+    // 1. Uninterrupted charge: slow Arlan (SPD 35, ~285.7 AV) lets Decaying Shadow take Turns 1-4 untouched.
+    // Turn 1: Skill02 (1 hit), Turn 2: Skill03 (2 hits), Turn 3: Skill05 (charge 9 layers), Turn 4: Skill04 (9 hits) -> 12 direct hits!
+    let mut saw_imprisoned = false;
+    let mut full_hits = 0;
+    for seed in 1..=20 {
+        let plan = PreparedBattle::official_encounter(
+            &[arlan("ally.arlan", 35_000_000, 80_000, 100)],
+            &[vec![enemy("enemy.decay", "8003040", 80)]],
+            seed,
+            3,
+        )
+        .unwrap();
+        let battle = Battle::start(&plan, LogMode::Detailed);
+        let hits = battle
+            .events()
+            .iter()
+            .filter(|event| {
+                matches!(
+                    event.kind,
+                    EventKind::Damage {
+                        kind: DamageKind::Direct,
+                        ..
+                    }
+                ) && event.source_id.as_deref() == Some("enemy.decay")
+            })
+            .count();
+        if seed == 1 {
+            full_hits = hits;
+            assert!(battle.events().iter().any(|event| {
+                event.kind == EventKind::StatusApplied(StatusKind::EnemyEnhanced)
+                    && event.target_id.as_deref() == Some("enemy.decay")
+            }));
+            assert!(battle.events().iter().any(|event| {
+                event.kind == EventKind::StatusExpired(StatusKind::EnemyEnhanced)
+                    && event.target_id.as_deref() == Some("enemy.decay")
+            }));
+        }
+        if battle.events().iter().any(|event| {
+            event.kind == EventKind::StatusApplied(StatusKind::Imprisoned)
+                && event.target_id.as_deref() == Some("ally.arlan")
+        }) {
+            saw_imprisoned = true;
+            break;
+        }
+    }
+    assert!(
+        full_hits >= 12,
+        "uninterrupted Decaying Shadow Turns 1-4 must deal 1 + 2 + 9 = 12 hits (got {full_hits})"
+    );
+    assert!(
+        saw_imprisoned,
+        "Decaying Shadow Veil must be able to inflict Imprisoned on hit"
+    );
+
+    // 2. Attacking Decaying Shadow during charge strips Gauge Recollection layers 1-for-1.
+    decaying_shadow_verify_layer_strip();
 
     // 3. Weakness Break during charge cancels Liberation and expires EnemyEnhanced immediately.
     // 3 Fire/Thunder allies at SPD 60 break 100 toughness between Turn 3 (~145.4 AV) and Turn 4 (~193.8 AV).
@@ -410,8 +413,82 @@ fn decaying_shadow_charges_nine_layers_loses_layers_on_hit_fires_remaining_and_b
     }));
 }
 
+fn guardian_shadow_verify_tranquility_edict() {
+    let mut tested_tranquility = false;
+    for seed in 1..=20 {
+        let plan = PreparedBattle::official_encounter(
+            &[
+                arlan("ally.arlan", 120_000_000, 80_000, 100),
+                herta("ally.herta", 110_000_000, 80_000, 100),
+            ],
+            &[vec![
+                enemy("enemy.guardian", "8003030", 80),
+                enemy("enemy.flame", "8001010", 80),
+            ]],
+            seed,
+            2,
+        )
+        .unwrap();
+        let mut hit_guardian = Battle::start(&plan, LogMode::Detailed);
+        let mut hit_flame = hit_guardian.clone();
+        let before = hit_guardian
+            .events()
+            .iter()
+            .filter(|event| {
+                event.kind == EventKind::EnemyAttack
+                    && event.source_id.as_deref() == Some("enemy.guardian")
+            })
+            .count();
+        // Arlan uses Basic (does not violate BanSkill; only violates BanAttackCaster if Tranquility Edict was chosen!)
+        hit_guardian
+            .apply(&Command {
+                decision_index: 0,
+                actor_id: "ally.arlan".into(),
+                action: Action::Basic,
+                target_id: Some("enemy.guardian".into()),
+            })
+            .unwrap();
+        let after_guardian = hit_guardian
+            .events()
+            .iter()
+            .filter(|event| {
+                event.kind == EventKind::EnemyAttack
+                    && event.source_id.as_deref() == Some("enemy.guardian")
+            })
+            .count();
+        if after_guardian == before + 1 {
+            // Confirm attacking Flamespawn instead does NOT trigger Guardian's counter!
+            hit_flame
+                .apply(&Command {
+                    decision_index: 0,
+                    actor_id: "ally.arlan".into(),
+                    action: Action::Basic,
+                    target_id: Some("enemy.flame".into()),
+                })
+                .unwrap();
+            let after_flame = hit_flame
+                .events()
+                .iter()
+                .filter(|event| {
+                    event.kind == EventKind::EnemyAttack
+                        && event.source_id.as_deref() == Some("enemy.guardian")
+                })
+                .count();
+            assert_eq!(
+                after_flame, before,
+                "attacking teammate under Tranquility Edict must not trigger Guardian counter"
+            );
+            tested_tranquility = true;
+            break;
+        }
+    }
+    assert!(
+        tested_tranquility,
+        "Guardian Shadow with teammate must select Tranquility Edict and counter only attacks on herself"
+    );
+}
+
 #[test]
-#[expect(clippy::too_many_lines)]
 fn guardian_shadow_enforces_edicts_with_immediate_punishment_and_clears_on_break() {
     // 1. Solo Guardian Shadow (8003030, Lv80 SPD 158.4, 2 actions/turn) with SP=2 forces Skill05 (缄默禁令 = BanSkill)
     // on Turn 1 Action 2 (~63.1 AV).
@@ -496,78 +573,7 @@ fn guardian_shadow_enforces_edicts_with_immediate_punishment_and_clears_on_break
 
     // 3. Tranquility Edict (宁静禁令 = BanAttackCaster) with a teammate enemy:
     // attacking Guardian Shadow triggers immediate counter, while attacking teammate does not.
-    let mut tested_tranquility = false;
-    for seed in 1..=20 {
-        let plan = PreparedBattle::official_encounter(
-            &[
-                arlan("ally.arlan", 120_000_000, 80_000, 100),
-                herta("ally.herta", 110_000_000, 80_000, 100),
-            ],
-            &[vec![
-                enemy("enemy.guardian", "8003030", 80),
-                enemy("enemy.flame", "8001010", 80),
-            ]],
-            seed,
-            2,
-        )
-        .unwrap();
-        let mut hit_guardian = Battle::start(&plan, LogMode::Detailed);
-        let mut hit_flame = hit_guardian.clone();
-        let before = hit_guardian
-            .events()
-            .iter()
-            .filter(|event| {
-                event.kind == EventKind::EnemyAttack
-                    && event.source_id.as_deref() == Some("enemy.guardian")
-            })
-            .count();
-        // Arlan uses Basic (does not violate BanSkill; only violates BanAttackCaster if Tranquility Edict was chosen!)
-        hit_guardian
-            .apply(&Command {
-                decision_index: 0,
-                actor_id: "ally.arlan".into(),
-                action: Action::Basic,
-                target_id: Some("enemy.guardian".into()),
-            })
-            .unwrap();
-        let after_guardian = hit_guardian
-            .events()
-            .iter()
-            .filter(|event| {
-                event.kind == EventKind::EnemyAttack
-                    && event.source_id.as_deref() == Some("enemy.guardian")
-            })
-            .count();
-        if after_guardian == before + 1 {
-            // Confirm attacking Flamespawn instead does NOT trigger Guardian's counter!
-            hit_flame
-                .apply(&Command {
-                    decision_index: 0,
-                    actor_id: "ally.arlan".into(),
-                    action: Action::Basic,
-                    target_id: Some("enemy.flame".into()),
-                })
-                .unwrap();
-            let after_flame = hit_flame
-                .events()
-                .iter()
-                .filter(|event| {
-                    event.kind == EventKind::EnemyAttack
-                        && event.source_id.as_deref() == Some("enemy.guardian")
-                })
-                .count();
-            assert_eq!(
-                after_flame, before,
-                "attacking teammate under Tranquility Edict must not trigger Guardian counter"
-            );
-            tested_tranquility = true;
-            break;
-        }
-    }
-    assert!(
-        tested_tranquility,
-        "Guardian Shadow with teammate must select Tranquility Edict and counter only attacks on herself"
-    );
+    guardian_shadow_verify_tranquility_edict();
 }
 
 #[test]
@@ -630,8 +636,59 @@ fn the_ascended_applies_wind_shear_and_prana_siphon_reduces_max_hp_until_cleanse
     );
 }
 
+fn howling_casket_verify_break_exits_moon_rage(base_speed: u64, expected_rage_speed: u64) {
+    // 4 distinct allies with Thunder (weakness!) at SPD 55 (~181.8 AV) act right after Howling Casket enters Moon Rage (~138.9 AV).
+    let break_plan = PreparedBattle::official_encounter(
+        &[
+            arlan("ally.arlan", 55_000_000, 80_000, 100),
+            serval("ally.serval", 55_000_000, 80_000),
+            hook("ally.hook", 55_000_000, 80_000),
+            herta("ally.herta", 55_000_000, 80_000, 75),
+        ],
+        &[vec![enemy("enemy.casket", "2033010", 80)]],
+        7,
+        5,
+    )
+    .unwrap();
+    let mut break_battle = Battle::start(&break_plan, LogMode::Detailed);
+    assert_eq!(
+        unit(&break_battle.snapshot(), "enemy.casket").speed_micros,
+        expected_rage_speed
+    );
+    // Keep attacking until Thunder allies break all 120 toughness while in Moon Rage.
+    for _ in 0..16 {
+        if unit(&break_battle.snapshot(), "enemy.casket").toughness == 0 {
+            break;
+        }
+        let cmd = break_battle
+            .legal_actions()
+            .into_iter()
+            .find(|cmd| cmd.action == Action::Ultimate)
+            .or_else(|| {
+                break_battle
+                    .legal_actions()
+                    .into_iter()
+                    .find(|cmd| cmd.action == Action::Skill)
+            })
+            .unwrap_or_else(|| break_battle.legal_actions()[0].clone());
+        break_battle.apply(&cmd).unwrap();
+    }
+    assert_eq!(unit(&break_battle.snapshot(), "enemy.casket").toughness, 0);
+    assert_eq!(
+        unit(&break_battle.snapshot(), "enemy.casket").speed_micros,
+        base_speed,
+        "Weakness Break must exit Moon Rage and restore base speed"
+    );
+    assert!(
+        !break_battle
+            .action_order()
+            .iter()
+            .any(|entry| entry.unit_id == "countdown:moon_rage"),
+        "exiting Moon Rage on break must remove countdown:moon_rage"
+    );
+}
+
 #[test]
-#[expect(clippy::too_many_lines)]
 fn howling_casket_enters_moon_rage_applies_terrified_to_fear_counterplay_and_breaks_out() {
     // Howling Casket (2033010, Lv80 base SPD 144.0, 2 actions/turn normal) + Flamespawn (Lv80 SPD 109.56):
     // Together they reach 4 enemy attacks before Arlan (SPD 48, ~208.3 AV), triggering Moon Rage (+30% SPD = 187.2,
@@ -720,53 +777,5 @@ fn howling_casket_enters_moon_rage_applies_terrified_to_fear_counterplay_and_bre
     );
 
     // 2. Weakness Break immediately exits Moon Rage, restores base speed, and clears moon_rage countdown!
-    // 4 distinct allies with Thunder (weakness!) at SPD 55 (~181.8 AV) act right after Howling Casket enters Moon Rage (~138.9 AV).
-    let break_plan = PreparedBattle::official_encounter(
-        &[
-            arlan("ally.arlan", 55_000_000, 80_000, 100),
-            serval("ally.serval", 55_000_000, 80_000),
-            hook("ally.hook", 55_000_000, 80_000),
-            herta("ally.herta", 55_000_000, 80_000, 75),
-        ],
-        &[vec![enemy("enemy.casket", "2033010", 80)]],
-        7,
-        5,
-    )
-    .unwrap();
-    let mut break_battle = Battle::start(&break_plan, LogMode::Detailed);
-    assert_eq!(
-        unit(&break_battle.snapshot(), "enemy.casket").speed_micros,
-        expected_rage_speed
-    );
-    // Keep attacking until Thunder allies break all 120 toughness while in Moon Rage.
-    for _ in 0..16 {
-        if unit(&break_battle.snapshot(), "enemy.casket").toughness == 0 {
-            break;
-        }
-        let cmd = break_battle
-            .legal_actions()
-            .into_iter()
-            .find(|cmd| cmd.action == Action::Ultimate)
-            .or_else(|| {
-                break_battle
-                    .legal_actions()
-                    .into_iter()
-                    .find(|cmd| cmd.action == Action::Skill)
-            })
-            .unwrap_or_else(|| break_battle.legal_actions()[0].clone());
-        break_battle.apply(&cmd).unwrap();
-    }
-    assert_eq!(unit(&break_battle.snapshot(), "enemy.casket").toughness, 0);
-    assert_eq!(
-        unit(&break_battle.snapshot(), "enemy.casket").speed_micros,
-        base_speed,
-        "Weakness Break must exit Moon Rage and restore base speed"
-    );
-    assert!(
-        !break_battle
-            .action_order()
-            .iter()
-            .any(|entry| entry.unit_id == "countdown:moon_rage"),
-        "exiting Moon Rage on break must remove countdown:moon_rage"
-    );
+    howling_casket_verify_break_exits_moon_rage(base_speed, expected_rage_speed);
 }

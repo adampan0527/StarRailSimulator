@@ -127,9 +127,14 @@ fn voidranger_distorter_locks_with_teammates_clears_on_skill02_or_death_and_skip
 }
 
 #[test]
-#[expect(clippy::too_many_lines)]
 fn voidranger_eliminator_3hit_cannon_applies_detonate_mark_overheats_and_detonates_on_subsequent_hits()
  {
+    eliminator_part1_solo();
+    eliminator_part2_cleanse();
+    eliminator_part3_count();
+}
+
+fn eliminator_part1_solo() {
     // Part 1: Solo 8012030 vs slow ally:
     // Turn 1: Skill01 虚灼炮攻 (3 hits 33%/33%/34% of 400% Imaginary, SP 15) -> applies 起爆 (no self-detonate!) + 超负荷.
     // Turn 2: Skill02 热障阻塞 (clears 超负荷, 0 attacks).
@@ -157,9 +162,12 @@ fn voidranger_eliminator_3hit_cannon_applies_detonate_mark_overheats_and_detonat
         2,
         "in 3 Eliminator turns (SPD 100 vs SPD 25), Turn 1 & Turn 3 attack while Turn 2 cools down via 热障阻塞"
     );
+    let direct_total = eliminator_part1_turn1(&battle.events()[attacks[0]..attacks[1]]);
+    eliminator_part1_turn3(&battle.events()[attacks[1]..], direct_total);
+}
 
+fn eliminator_part1_turn1(t1: &[star_rail_battle_core::Event]) -> u32 {
     // Turn 1: 3 direct hits, 15_000 energy, 0 additional damage, applies DetonateMark.
-    let t1 = &battle.events()[attacks[0]..attacks[1]];
     let t1_direct: Vec<_> = t1
         .iter()
         .filter_map(|event| match event.kind {
@@ -206,9 +214,11 @@ fn voidranger_eliminator_3hit_cannon_applies_detonate_mark_overheats_and_detonat
         }),
         "Skill01 must grant exact 15_000 energy"
     );
+    t1_direct.iter().sum()
+}
 
+fn eliminator_part1_turn3(t3: &[star_rail_battle_core::Event], direct_total: u32) {
     // Turn 3: triggers 1 Imaginary Additional DMG (75% ATK) from existing 起爆!
-    let t3 = &battle.events()[attacks[1]..];
     let t3_add: Vec<_> = t3
         .iter()
         .filter_map(|event| match event.kind {
@@ -225,14 +235,15 @@ fn voidranger_eliminator_3hit_cannon_applies_detonate_mark_overheats_and_detonat
         1,
         "attacking a target with 起爆 must trigger 1 instance of Imaginary Additional DMG"
     );
-    let direct_total: u32 = t1_direct.iter().sum();
     let expected_add = u32::try_from(u64::from(direct_total) * 75 / 400).unwrap();
     assert!(
         t3_add[0].abs_diff(expected_add) <= 5,
         "起爆 Additional DMG (75% ATK) must match 75/400 of Skill01 total (direct={direct_total}, expected~{expected_add}, got={})",
         t3_add[0]
     );
+}
 
+fn eliminator_part2_cleanse() {
     // Part 2: Natasha cleanse removes 起爆 before a companion Baryon hits -> 0 Additional DMG!
     let cleanse_plan = PreparedBattle::official_encounter(
         &[natasha("ally.nat", 95_000_000, 80_000, true)],
@@ -281,7 +292,9 @@ fn voidranger_eliminator_3hit_cannon_applies_detonate_mark_overheats_and_detonat
         }),
         "cleansed 起爆 must not detonate when Baryon attacks"
     );
+}
 
+fn eliminator_part3_count() {
     // Part 3: 起爆 survives caster death (UseSnapshotEntity) and expires after 4 triggers (Count: 4).
     let count_plan = PreparedBattle::official_encounter(
         &[arlan("ally.arlan", 10_000_000, 80_000, 1_000, 125)],
@@ -333,9 +346,14 @@ fn voidranger_eliminator_3hit_cannon_applies_detonate_mark_overheats_and_detonat
 }
 
 #[test]
-#[expect(clippy::too_many_lines)]
 fn juvenile_sting_prefers_entangled_adds_extra_stack_and_deathrattle_explodes_with_stacking_vulnerability()
  {
+    juvenile_sting_part1_active();
+    juvenile_sting_part2_entangled();
+    juvenile_sting_part3_first_death();
+}
+
+fn juvenile_sting_part1_active() {
     // Part 1: Active Skill01 角击 deals 2 equal Quantum hits (160% + 160% = 320%, SP 10).
     let active_plan = PreparedBattle::official_encounter(
         &[herta("ally.herta", 50_000_000, 40_000, 1_000, 75)],
@@ -383,7 +401,9 @@ fn juvenile_sting_prefers_entangled_adds_extra_stack_and_deathrattle_explodes_wi
             }),
         "角击 must grant exact 10_000 energy"
     );
+}
 
+fn juvenile_sting_part2_entangled() {
     // Part 2: Entanglement priority + extra stack:
     // Trampler (8013010) inflicts Entanglement on Turn 2 Action 1 (1 stack) + Blast (2 stacks);
     // Herta (SPD 79) immediately eliminates Trampler right after Turn 2 so ONLY the partner hits once
@@ -470,7 +490,9 @@ fn juvenile_sting_prefers_entangled_adds_extra_stack_and_deathrattle_explodes_wi
         sting_detonation.abs_diff(expected_4_vs_3) <= 5,
         "Juvenile Sting extra Entanglement stack must raise detonation from 3 stacks to 4 stacks (Sting={sting_detonation}, Weaver={weaver_detonation}, expected~{expected_4_vs_3})"
     );
+}
 
+fn juvenile_sting_part3_first_death() {
     // Part 3: Deathrattle 蚀亡语 explodes on all enemy teammates:
     // 60% Sting Max HP Quantum + 10 Quantum Toughness + stacking +10% Vulnerability (max 10, 3t).
     let boom_plan = PreparedBattle::official_encounter(
@@ -545,7 +567,10 @@ fn juvenile_sting_prefers_entangled_adds_extra_stack_and_deathrattle_explodes_wi
             _ => None,
         })
         .expect("probe hit after 1st sting death");
+    juvenile_sting_part3_second_death(boom, dmg_1_stack);
+}
 
+fn juvenile_sting_part3_second_death(mut boom: Battle, dmg_1_stack: u32) {
     // 3. Kill sting2 with ally.nuke1 -> breaks Weaver (10 -> 0) and stacks Vulnerability to 2 stacks (+20%) on Distorter!
     let mut step = 2;
     while boom.ordinary_actor() != Some("ally.nuke1") {

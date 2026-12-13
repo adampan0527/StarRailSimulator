@@ -7,8 +7,12 @@ use star_rail_battle_core::{
 };
 
 #[test]
-#[expect(clippy::too_many_lines)]
 fn winder_goon_charge_alarm_advances_teammates_and_breaks_cleanly() {
+    winder_goon_part1_charge_and_alarm();
+    winder_goon_part2_break_interrupt();
+}
+
+fn winder_goon_part1_charge_and_alarm() {
     // Part 1: Pair Winder Goon (Lv80, 105.6 SPD -> Turn 1 at 94.7 AV, Turn 2 at 189.4 AV)
     // with a slower enemy (8001010 Lv1, 83 SPD -> Turn 1 at 120.5 AV, Turn 2 normally at 241.0 AV).
     let slow_ally = asta("ally.asta", 40_000_000, 50_000, 100, 100);
@@ -90,7 +94,9 @@ fn winder_goon_charge_alarm_advances_teammates_and_breaks_cleanly() {
         "Teammate's 2nd turn must be advanced to ~208.33 AV (was {})",
         mate_turns[1]
     );
+}
 
+fn winder_goon_part2_break_interrupt() {
     // Part 2: Breaking Winder Goon while charging cancels Charge + OneMorePerTurn and resets AIFlag to 1!
     let s = serval("ally.serval", 90_000_000, 30_000, 100, 100);
     let a = arlan("ally.arlan", 89_000_000, 30_000, 100, 100);
@@ -162,8 +168,13 @@ fn winder_goon_charge_alarm_advances_teammates_and_breaks_cleanly() {
 }
 
 #[test]
-#[expect(clippy::too_many_lines)]
 fn insatiable_vanity_possesses_highest_rank_heals_adds_weaknesses_break_vuln_and_self_destructs() {
+    insatiable_vanity_part1_possession_and_heal();
+    insatiable_vanity_part2_break_vuln();
+    insatiable_vanity_part3_cleanse_and_self_destruct();
+}
+
+fn insatiable_vanity_part1_possession_and_heal() {
     // Part 1: Rank priority (Elite > Regular), Physical/Fire weakness implant, 35% post-attack heal.
     let nat = natasha("ally.nat", 150_000_000, 30_000, 2_000, 100);
     let ast = asta("ally.asta", 145_000_000, 30_000, 2_000, 100);
@@ -238,82 +249,84 @@ fn insatiable_vanity_possesses_highest_rank_heals_adds_weaknesses_break_vuln_and
         (u64::from(direct_hp_loss) * 3_500 / 10_000) as u32,
         "Possessed enemy must heal exactly 35% of non-DoT/non-Break damage taken"
     );
+}
 
-    // Part 2: +100% Break DMG vulnerability AND Crown removal on Break (no heal on breaking attack!).
-    let run_break_scenario = |with_ghost: bool| -> (u32, u32, bool, u16) {
-        let ast_b = asta("ally.asta", 120_000_000, 30_000, 500, 100);
-        let nat_b = natasha("ally.nat", 115_000_000, 30_000, 500, 100);
-        let mut wave = vec![OfficialEnemy {
-            unit_id: "enemy.target".into(),
-            enemy_id: "8001020".into(), // 霜晶造物: 10 toughness, weak to Fire/Wind (NOT Physical!)
+fn insatiable_vanity_run_break_scenario(with_ghost: bool) -> (u32, u32, bool, u16) {
+    let ast_b = asta("ally.asta", 120_000_000, 30_000, 500, 100);
+    let nat_b = natasha("ally.nat", 115_000_000, 30_000, 500, 100);
+    let mut wave = vec![OfficialEnemy {
+        unit_id: "enemy.target".into(),
+        enemy_id: "8001020".into(), // 霜晶造物: 10 toughness, weak to Fire/Wind (NOT Physical!)
+        level: 80,
+    }];
+    if with_ghost {
+        wave.push(OfficialEnemy {
+            unit_id: "enemy.ghost".into(),
+            enemy_id: "3012040".into(),
             level: 80,
-        }];
-        if with_ghost {
-            wave.push(OfficialEnemy {
-                unit_id: "enemy.ghost".into(),
-                enemy_id: "3012040".into(),
-                level: 80,
-            });
-        }
-        let plan_b = PreparedBattle::official_encounter(&[ast_b, nat_b], &[wave], 31, 5).unwrap();
-        let mut b = Battle::start(&plan_b, LogMode::Detailed);
-        // Asta Basic (10 Fire toughness -> 0/10 BREAK!) immediately breaks Frostspawn on Turn 1!
-        let before_break = b.events().len();
-        act(&mut b, "ally.asta", Action::Basic, Some("enemy.target"));
-        let break_dmg = b.events()[before_break..]
-            .iter()
-            .filter_map(|ev| match ev.kind {
-                EventKind::Damage {
-                    kind: DamageKind::WeaknessBreak,
-                    amount,
-                    ..
-                } if ev.target_id.as_deref() == Some("enemy.target") => Some(amount),
-                _ => None,
-            })
-            .sum::<u32>();
-        let heal_on_break = b.events()[before_break..]
-            .iter()
-            .filter_map(|ev| match ev.kind {
-                EventKind::Heal { amount } if ev.target_id.as_deref() == Some("enemy.target") => {
-                    Some(amount)
-                }
-                _ => None,
-            })
-            .sum::<u32>();
-        let crown_expired = b.events()[before_break..].iter().any(|ev| {
-            ev.target_id.as_deref() == Some("enemy.target")
-                && ev.kind == EventKind::StatusExpired(StatusKind::EnemyEnhanced)
         });
-        let mut toughness_after_post_recovery_physical = 0;
-        for _ in 0..8 {
-            if b.outcome() != Outcome::Ongoing {
-                break;
+    }
+    let plan_b = PreparedBattle::official_encounter(&[ast_b, nat_b], &[wave], 31, 5).unwrap();
+    let mut b = Battle::start(&plan_b, LogMode::Detailed);
+    // Asta Basic (10 Fire toughness -> 0/10 BREAK!) immediately breaks Frostspawn on Turn 1!
+    let before_break = b.events().len();
+    act(&mut b, "ally.asta", Action::Basic, Some("enemy.target"));
+    let break_dmg = b.events()[before_break..]
+        .iter()
+        .filter_map(|ev| match ev.kind {
+            EventKind::Damage {
+                kind: DamageKind::WeaknessBreak,
+                amount,
+                ..
+            } if ev.target_id.as_deref() == Some("enemy.target") => Some(amount),
+            _ => None,
+        })
+        .sum::<u32>();
+    let heal_on_break = b.events()[before_break..]
+        .iter()
+        .filter_map(|ev| match ev.kind {
+            EventKind::Heal { amount } if ev.target_id.as_deref() == Some("enemy.target") => {
+                Some(amount)
             }
-            let actor = b.ordinary_actor().unwrap().to_string();
-            if actor == "ally.nat" && unit(&b.snapshot(), "enemy.target").toughness > 0 {
-                let before_t = unit(&b.snapshot(), "enemy.target").toughness;
-                act(&mut b, &actor, Action::Basic, Some("enemy.target"));
-                let after_t = unit(&b.snapshot(), "enemy.target").toughness;
-                toughness_after_post_recovery_physical = before_t - after_t;
-                break;
-            }
-            if actor == "ally.nat" {
-                act(&mut b, &actor, Action::Skill, Some("ally.nat"));
-            } else {
-                act(&mut b, &actor, Action::Basic, Some("enemy.target"));
-            }
+            _ => None,
+        })
+        .sum::<u32>();
+    let crown_expired = b.events()[before_break..].iter().any(|ev| {
+        ev.target_id.as_deref() == Some("enemy.target")
+            && ev.kind == EventKind::StatusExpired(StatusKind::EnemyEnhanced)
+    });
+    let mut toughness_after_post_recovery_physical = 0;
+    for _ in 0..8 {
+        if b.outcome() != Outcome::Ongoing {
+            break;
         }
-        (
-            break_dmg,
-            heal_on_break,
-            crown_expired,
-            toughness_after_post_recovery_physical,
-        )
-    };
+        let actor = b.ordinary_actor().unwrap().to_string();
+        if actor == "ally.nat" && unit(&b.snapshot(), "enemy.target").toughness > 0 {
+            let before_t = unit(&b.snapshot(), "enemy.target").toughness;
+            act(&mut b, &actor, Action::Basic, Some("enemy.target"));
+            let after_t = unit(&b.snapshot(), "enemy.target").toughness;
+            toughness_after_post_recovery_physical = before_t - after_t;
+            break;
+        }
+        if actor == "ally.nat" {
+            act(&mut b, &actor, Action::Skill, Some("ally.nat"));
+        } else {
+            act(&mut b, &actor, Action::Basic, Some("enemy.target"));
+        }
+    }
+    (
+        break_dmg,
+        heal_on_break,
+        crown_expired,
+        toughness_after_post_recovery_physical,
+    )
+}
 
-    let (base_break_dmg, _, _, _) = run_break_scenario(false);
+fn insatiable_vanity_part2_break_vuln() {
+    // Part 2: +100% Break DMG vulnerability AND Crown removal on Break (no heal on breaking attack!).
+    let (base_break_dmg, _, _, _) = insatiable_vanity_run_break_scenario(false);
     let (crown_break_dmg, heal_on_break, crown_expired, post_recovery_phys_drop) =
-        run_break_scenario(true);
+        insatiable_vanity_run_break_scenario(true);
     assert!(base_break_dmg > 0);
     assert!(
         crown_break_dmg.abs_diff(base_break_dmg * 2) <= 1,
@@ -331,7 +344,9 @@ fn insatiable_vanity_possesses_highest_rank_heals_adds_weaknesses_break_vuln_and
         post_recovery_phys_drop, 0,
         "After 虚骄冠冕 is removed on Break, extra Physical weakness must be gone"
     );
+}
 
+fn insatiable_vanity_part3_cleanse_and_self_destruct() {
     // Part 2b: When a target is already Weakness Broken & Frozen before 3012040 acts,
     // 浮名加封 cleanses Frozen and immediately restores full Toughness!
     let fast_herta = herta("ally.herta", 250_000_000, 30_000, 200, 100);
@@ -396,8 +411,12 @@ fn insatiable_vanity_possesses_highest_rank_heals_adds_weaknesses_break_vuln_and
 }
 
 #[test]
-#[expect(clippy::too_many_lines)]
 fn wooden_lupus_summons_shadow_jackhyena_with_inherited_hp_delay_and_no_resummon() {
+    wooden_lupus_part1_summon_and_attack();
+    wooden_lupus_part2_full_field_fallback();
+}
+
+fn wooden_lupus_part1_summon_and_attack() {
     // Part 1: Fast ally damages Wooden Lupus (2022050) before its Turn 1.
     let ally = natasha("ally.nat", 150_000_000, 50_000, 2_000, 100);
     let plan = PreparedBattle::official_encounter(
@@ -493,7 +512,9 @@ fn wooden_lupus_summons_shadow_jackhyena_with_inherited_hp_delay_and_no_resummon
         shock_dot_ticked,
         "狼餐 must inflict Shock (100% base chance) that ticks for DoT damage at ally turn start"
     );
+}
 
+fn wooden_lupus_part2_full_field_fallback() {
     // Part 2: When field is already full (5 living enemies), Wooden Lupus Turn 1 uses 狼餐 instead of 啸聚!
     let slow_ally = natasha("ally.nat", 80_000_000, 50_000, 100, 100);
     let plan_full = PreparedBattle::official_encounter(

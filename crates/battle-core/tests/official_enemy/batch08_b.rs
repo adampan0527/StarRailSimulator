@@ -6,7 +6,6 @@ use star_rail_battle_core::{
 };
 
 #[test]
-#[expect(clippy::too_many_lines)]
 fn sweet_gorilla_shield_bounce_deals_max_hp_damage_def_down_summons_and_locks_toughness_on_charge()
 {
     // Compare shielded vs unshielded Sweet Gorilla (3003020, Lv80, Physical/Fire/Imaginary weak, 140 toughness).
@@ -47,6 +46,59 @@ fn sweet_gorilla_shield_bounce_deals_max_hp_damage_def_down_summons_and_locks_to
         "Fire Basic must reduce Sweet Gorilla toughness by 10 before charge"
     );
 
+    assert_sweet_gorilla_shield_bounce_cycle(&mut b_shield);
+}
+
+fn step_sweet_gorilla_turn(b_shield: &mut Battle, saw_toughness_protected: &mut bool) {
+    let actor = b_shield.ordinary_actor().unwrap().to_owned();
+    let snap = b_shield.snapshot();
+    let charging = b_shield.events().iter().any(|e| {
+        e.source_id.as_deref() == Some("enemy.ape")
+            && e.kind == EventKind::StatusApplied(StatusKind::EnemyEnhanced)
+    }) && !b_shield.events().iter().any(|e| {
+        e.source_id.as_deref() == Some("enemy.ape")
+            && e.kind == EventKind::StatusExpired(StatusKind::EnemyEnhanced)
+    });
+
+    if actor == "ally.march" {
+        if snap.skill_points > 0 {
+            // Keep both allies shielded so Skill01 & Skill02 bounce back.
+            let unshielded = snap
+                .units
+                .iter()
+                .find(|u| u.is_ally && u.shield == 0)
+                .map(|u| u.unit_id.clone())
+                .unwrap_or_else(|| "ally.march".into());
+            act_skill(b_shield, "ally.march", Some(&unshielded));
+        } else {
+            act_basic(b_shield, "ally.march", "enemy.ape");
+        }
+    } else if charging && !*saw_toughness_protected {
+        let ape_t_before = snap
+            .units
+            .iter()
+            .find(|u| u.unit_id == "enemy.ape")
+            .unwrap()
+            .toughness;
+        act_basic(b_shield, "ally.hook", "enemy.ape");
+        let ape_t_after = b_shield
+            .snapshot()
+            .units
+            .iter()
+            .find(|u| u.unit_id == "enemy.ape")
+            .unwrap()
+            .toughness;
+        assert_eq!(
+            ape_t_after, ape_t_before,
+            "Skill04 酬宾喷泉 Toughness Protection must block Fire toughness damage"
+        );
+        *saw_toughness_protected = true;
+    } else {
+        act_basic(b_shield, "ally.hook", "enemy.ape");
+    }
+}
+
+fn assert_sweet_gorilla_shield_bounce_cycle(b_shield: &mut Battle) {
     // Shield March 7th too if she acts before Sweet Gorilla, then let Sweet Gorilla take Turns 1, 2, 3.
     let mut saw_self_bounce_damage = false;
     let mut saw_self_def_down = false;
@@ -58,52 +110,7 @@ fn sweet_gorilla_shield_bounce_deals_max_hp_damage_def_down_summons_and_locks_to
         if b_shield.outcome() != Outcome::Ongoing {
             break;
         }
-        let actor = b_shield.ordinary_actor().unwrap().to_owned();
-        let snap = b_shield.snapshot();
-        let charging = b_shield.events().iter().any(|e| {
-            e.source_id.as_deref() == Some("enemy.ape")
-                && e.kind == EventKind::StatusApplied(StatusKind::EnemyEnhanced)
-        }) && !b_shield.events().iter().any(|e| {
-            e.source_id.as_deref() == Some("enemy.ape")
-                && e.kind == EventKind::StatusExpired(StatusKind::EnemyEnhanced)
-        });
-
-        if actor == "ally.march" {
-            if snap.skill_points > 0 {
-                // Keep both allies shielded so Skill01 & Skill02 bounce back.
-                let unshielded = snap
-                    .units
-                    .iter()
-                    .find(|u| u.is_ally && u.shield == 0)
-                    .map(|u| u.unit_id.clone())
-                    .unwrap_or_else(|| "ally.march".into());
-                act_skill(&mut b_shield, "ally.march", Some(&unshielded));
-            } else {
-                act_basic(&mut b_shield, "ally.march", "enemy.ape");
-            }
-        } else if charging && !saw_toughness_protected {
-            let ape_t_before = snap
-                .units
-                .iter()
-                .find(|u| u.unit_id == "enemy.ape")
-                .unwrap()
-                .toughness;
-            act_basic(&mut b_shield, "ally.hook", "enemy.ape");
-            let ape_t_after = b_shield
-                .snapshot()
-                .units
-                .iter()
-                .find(|u| u.unit_id == "enemy.ape")
-                .unwrap()
-                .toughness;
-            assert_eq!(
-                ape_t_after, ape_t_before,
-                "Skill04 酬宾喷泉 Toughness Protection must block Fire toughness damage"
-            );
-            saw_toughness_protected = true;
-        } else {
-            act_basic(&mut b_shield, "ally.hook", "enemy.ape");
-        }
+        step_sweet_gorilla_turn(b_shield, &mut saw_toughness_protected);
 
         let after_snap = b_shield.snapshot();
         if after_snap

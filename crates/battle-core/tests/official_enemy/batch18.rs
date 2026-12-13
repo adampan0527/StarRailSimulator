@@ -340,8 +340,48 @@ fn xp_elite02_03_ai_cycle_bounce_elation_control_and_spiral_punish() {
     );
 }
 
+fn hook_kill_summon_and_measure_punchline(battle: &mut Battle, target_id: &str) -> Option<u32> {
+    let mut punchline_delta = None;
+    for _ in 0..10 {
+        if battle.outcome() != Outcome::Ongoing {
+            break;
+        }
+        let legal = battle.legal_actions();
+        if let Some(cmd) = legal
+            .iter()
+            .find(|c| {
+                c.actor_id == "hook"
+                    && c.action == Action::Skill
+                    && c.target_id.as_deref() == Some(target_id)
+            })
+            .cloned()
+        {
+            let before = battle.events().len();
+            battle.apply(&cmd).expect("hook kills summon");
+            punchline_delta = battle.events()[before..].iter().find_map(|e| match e.kind {
+                EventKind::Punchline { before, after }
+                    if e.source_id.as_deref() == Some(target_id) =>
+                {
+                    Some(after.saturating_sub(before))
+                }
+                _ => None,
+            });
+            if unit_by_id(&battle.snapshot(), target_id).hp == 0 {
+                break;
+            }
+            continue;
+        }
+        let fallback = legal
+            .iter()
+            .find(|c| c.action == Action::Basic)
+            .cloned()
+            .unwrap_or_else(|| legal[0].clone());
+        battle.apply(&fallback).expect("advance to hook");
+    }
+    punchline_delta
+}
+
 #[test]
-#[expect(clippy::too_many_lines)]
 fn xp_elite02_03_deathrattle_lv1_and_lv2_split_and_punchline() {
     // High-ATK Fire + Elation team so we can observe LV1 -> 2x LV2 (+5 Punchline) -> 2x LV3 (+5 Punchline) -> no further split.
     let team = vec![
@@ -393,43 +433,7 @@ fn xp_elite02_03_deathrattle_lv1_and_lv2_split_and_punchline() {
     }
 
     let lv2_id = living_lv2[0].unit_id.clone();
-    let mut lv2_punchline_delta = None;
-    for _ in 0..10 {
-        if battle.outcome() != Outcome::Ongoing {
-            break;
-        }
-        let legal = battle.legal_actions();
-        if let Some(cmd) = legal
-            .iter()
-            .find(|c| {
-                c.actor_id == "hook"
-                    && c.action == Action::Skill
-                    && c.target_id.as_deref() == Some(lv2_id.as_str())
-            })
-            .cloned()
-        {
-            let before = battle.events().len();
-            battle.apply(&cmd).expect("hook kills lv2");
-            lv2_punchline_delta = battle.events()[before..].iter().find_map(|e| match e.kind {
-                EventKind::Punchline { before, after }
-                    if e.source_id.as_deref() == Some(lv2_id.as_str()) =>
-                {
-                    Some(after.saturating_sub(before))
-                }
-                _ => None,
-            });
-            if unit_by_id(&battle.snapshot(), &lv2_id).hp == 0 {
-                break;
-            }
-            continue;
-        }
-        let fallback = legal
-            .iter()
-            .find(|c| c.action == Action::Basic)
-            .cloned()
-            .unwrap_or_else(|| legal[0].clone());
-        battle.apply(&fallback).expect("advance to hook");
-    }
+    let lv2_punchline_delta = hook_kill_summon_and_measure_punchline(&mut battle, &lv2_id);
 
     let snap_after_lv2 = battle.snapshot();
     assert_eq!(unit_by_id(&snap_after_lv2, &lv2_id).hp, 0);
@@ -460,43 +464,7 @@ fn xp_elite02_03_deathrattle_lv1_and_lv2_split_and_punchline() {
     let lv3_id = lv3.unit_id.clone();
 
     let living_before_lv3_kill = living_after_lv2.len();
-    let mut lv3_punchline_delta = None;
-    for _ in 0..10 {
-        if battle.outcome() != Outcome::Ongoing {
-            break;
-        }
-        let legal = battle.legal_actions();
-        if let Some(cmd) = legal
-            .iter()
-            .find(|c| {
-                c.actor_id == "hook"
-                    && c.action == Action::Skill
-                    && c.target_id.as_deref() == Some(lv3_id.as_str())
-            })
-            .cloned()
-        {
-            let before = battle.events().len();
-            battle.apply(&cmd).expect("hook kills lv3");
-            lv3_punchline_delta = battle.events()[before..].iter().find_map(|e| match e.kind {
-                EventKind::Punchline { before, after }
-                    if e.source_id.as_deref() == Some(lv3_id.as_str()) =>
-                {
-                    Some(after.saturating_sub(before))
-                }
-                _ => None,
-            });
-            if unit_by_id(&battle.snapshot(), &lv3_id).hp == 0 {
-                break;
-            }
-            continue;
-        }
-        let fallback = legal
-            .iter()
-            .find(|c| c.action == Action::Basic)
-            .cloned()
-            .unwrap_or_else(|| legal[0].clone());
-        battle.apply(&fallback).expect("advance to hook");
-    }
+    let lv3_punchline_delta = hook_kill_summon_and_measure_punchline(&mut battle, &lv3_id);
 
     let snap_after_lv3 = battle.snapshot();
     let living_after_lv3 = snap_after_lv3
