@@ -172,238 +172,237 @@ pub(super) fn select_skill(
     }
 }
 
-#[expect(clippy::too_many_lines)]
 pub(super) fn build_kit(raw: &RawEnemy) -> Result<Option<EliteKitSpec>, BattleError> {
     match raw.id.as_str() {
-        "1004010" => {
-            let s6 = find_skill(raw, "100401001")?;
-            let s2 = find_skill(raw, "100401002")?;
-            let s3 = find_skill(raw, "100401003")?;
-            let s4 = find_skill(raw, "100401004")?;
-            let s5 = find_skill(raw, "100401005")?;
-            let skills = vec![
-                EnemySkillPlan {
-                    id: s6.id.clone(),
-                    action: boss_action(Skill::CocoliaChillingSpikes {
-                        element: Element::Ice,
-                        multiplier_bp: param_bp(raw, s6, 0)?,
-                        sp_hit_milli: sp_milli(raw, s6)?,
-                    }),
-                },
-                EnemySkillPlan {
-                    id: s2.id.clone(),
-                    action: boss_action(Skill::CocoliaSummonIceEdges),
-                },
-                EnemySkillPlan {
-                    id: s3.id.clone(),
-                    action: boss_action(Skill::CocoliaPunishment {
-                        element: Element::Ice,
-                        multiplier_bp: param_bp(raw, s3, 0)?,
-                        sp_hit_milli: sp_milli(raw, s3)?,
-                    }),
-                },
-                EnemySkillPlan {
-                    id: s4.id.clone(),
-                    action: EnemySkillAction::SingleAttack {
-                        element: Element::Ice,
-                        multiplier_bp: param_bp(raw, s4, 0)?,
-                        sp_hit_milli: sp_milli(raw, s4)?,
-                        on_hit: Some(EnemyOnHit::Freeze {
-                            base_chance_bp: 10_000,
-                            damage_multiplier_bp: param_u16_bp(raw, s4, 2)?,
-                            turns: param_turns(raw, s4, 1)?,
-                        }),
-                    },
-                },
-                EnemySkillPlan {
-                    id: s5.id.clone(),
-                    action: boss_action(Skill::CocoliaCharge {
-                        damage_bonus_bp: param_bp(raw, s5, 0)?,
-                    }),
-                },
-            ];
-            Ok(Some(EliteKitSpec {
-                selector: EnemyActionSelector::Elite(EliteAiKind::Jarilo(super::Ai::Boss(
-                    Ai::Cocolia,
-                ))),
-                actions_per_turn: 2,
-                summon_specs: vec!["1002011".into(), "1002012".into()],
-                passive: EnemyPassiveKind::None,
-                skills,
-            }))
-        }
-        // 1004020 杰帕德 (Monster_W1_Gepard_00) — 2-phase Boss + summons 1002030 & 1002050.
-        // Verified against Monster_W1_Gepard_00_AI.json & Monster_W1_Gepard_00_Ability.json:
-        // 2 actions/turn (OneMorePerTurn); Skill04 ends turn.
-        // Skill01 (100402001): 300% Ice Single, SP 10; Skill02 (100402002): 450% Ice Single, SP 15;
-        // Skill03 (100402003): Barrier all other teammates; Skill04 (100402004): 350% Ice AoE, SP 15, ends turn;
-        // Skill12 (100402005): Summon 1002030 / 2x 1002050 + Target Lock (2t).
-        "1004020" => {
-            let s1 = find_skill(raw, "100402001")?;
-            let s2 = find_skill(raw, "100402002")?;
-            let s3 = find_skill(raw, "100402003")?;
-            let s4 = find_skill(raw, "100402004")?;
-            let s12 = find_skill(raw, "100402005")?;
-            let skills = vec![
-                EnemySkillPlan {
-                    id: s1.id.clone(),
-                    action: EnemySkillAction::SingleAttack {
-                        element: Element::Ice,
-                        multiplier_bp: param_bp(raw, s1, 0)?,
-                        sp_hit_milli: sp_milli(raw, s1)?,
-                        on_hit: None,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s2.id.clone(),
-                    action: EnemySkillAction::SingleAttack {
-                        element: Element::Ice,
-                        multiplier_bp: param_bp(raw, s2, 0)?,
-                        sp_hit_milli: sp_milli(raw, s2)?,
-                        on_hit: None,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s3.id.clone(),
-                    action: boss_action(Skill::GepardBarrierAllTeammates),
-                },
-                EnemySkillPlan {
-                    id: s4.id.clone(),
-                    action: boss_action(Skill::GepardFrigidWaterfall {
-                        element: Element::Ice,
-                        multiplier_bp: param_bp(raw, s4, 0)?,
-                        sp_hit_milli: sp_milli(raw, s4)?,
-                    }),
-                },
-                EnemySkillPlan {
-                    id: s12.id.clone(),
-                    action: boss_action(Skill::GepardSummonAndLock {
-                        lock_turns: param_turns(raw, s12, 0)?,
-                    }),
-                },
-            ];
-            Ok(Some(EliteKitSpec {
-                selector: EnemyActionSelector::Elite(EliteAiKind::Jarilo(super::Ai::Boss(
-                    Ai::Gepard,
-                ))),
-                actions_per_turn: 2,
-                summon_specs: vec!["1002030".into(), "1002050".into(), "1002050".into()],
-                passive: EnemyPassiveKind::None,
-                skills,
-            }))
-        }
-        // 1004030 布洛妮娅 (Monster_W1_Bronya_00) — 2-phase Boss + summons 1002040 & 1002050.
-        // Verified against Monster_W1_Bronya_00_AI.json & Monster_W1_Bronya_00_Ability.json:
-        // 2 actions/turn (OneMorePerTurn); Weakness Lock while any teammate is alive.
-        // Skill01 (100403001): 300% Wind Single, SP 10; Skill02 (100403002): Cleanse + 100% Advance teammate;
-        // Skill03 (100403003): Summon 1002040 + 1002050; Skill04 (100403004): 500% Wind Single, SP 15, +50% Delay.
-        "1004030" => {
-            let s1 = find_skill(raw, "100403001")?;
-            let s2 = find_skill(raw, "100403002")?;
-            let s3 = find_skill(raw, "100403003")?;
-            let s4 = find_skill(raw, "100403004")?;
-            let skills = vec![
-                EnemySkillPlan {
-                    id: s1.id.clone(),
-                    action: EnemySkillAction::SingleAttack {
-                        element: Element::Wind,
-                        multiplier_bp: param_bp(raw, s1, 0)?,
-                        sp_hit_milli: sp_milli(raw, s1)?,
-                        on_hit: None,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s2.id.clone(),
-                    action: boss_action(Skill::BronyaRedeployTeammate),
-                },
-                EnemySkillPlan {
-                    id: s3.id.clone(),
-                    action: boss_action(Skill::BronyaSummonGuards),
-                },
-                EnemySkillPlan {
-                    id: s4.id.clone(),
-                    action: EnemySkillAction::SingleAttack {
-                        element: Element::Wind,
-                        multiplier_bp: param_bp(raw, s4, 0)?,
-                        sp_hit_milli: sp_milli(raw, s4)?,
-                        on_hit: Some(EnemyOnHit::ActionDelay {
-                            base_chance_bp: 10_000,
-                            delay_bp: param_u16_bp(raw, s4, 1)?,
-                        }),
-                    },
-                },
-            ];
-            Ok(Some(EliteKitSpec {
-                selector: EnemyActionSelector::Elite(EliteAiKind::Jarilo(super::Ai::Boss(
-                    Ai::Bronya,
-                ))),
-                actions_per_turn: 2,
-                summon_specs: vec!["1002040".into(), "1002050".into()],
-                passive: EnemyPassiveKind::BronyaWeaknessLock,
-                skills,
-            }))
-        }
-        // 1014010 史瓦罗 (Monster_W1_Svarog_00) — 2-phase Boss + summon 1012040 (辅助机械臂单元).
-        // Verified against Monster_W1_Svarog_00_AI.json & Monster_W1_Svarog_00_Ability.json:
-        // 2 actions/turn (OneMorePerTurn).
-        // Skill01 (101401001): 300% Physical Single, SP 15;
-        // Skill02 (101401002): 300% Physical Single, SP 15, +30% Action Delay;
-        // Skill04 (101401004): 12 random hits x 20% Physical (SP 2 each) + 100% 30% DEF Down (2t) on all allies;
-        // Skill07 (101401007): Summon 1012040 (Auxiliary Robot Arm) at delay 0.
-        "1014010" => {
-            let s1 = find_skill(raw, "101401001")?;
-            let s2 = find_skill(raw, "101401002")?;
-            let s4 = find_skill(raw, "101401004")?;
-            let s7 = find_skill(raw, "101401007")?;
-            let skills = vec![
-                EnemySkillPlan {
-                    id: s1.id.clone(),
-                    action: EnemySkillAction::SingleAttack {
-                        element: Element::Physical,
-                        multiplier_bp: param_bp(raw, s1, 0)?,
-                        sp_hit_milli: sp_milli(raw, s1)?,
-                        on_hit: None,
-                    },
-                },
-                EnemySkillPlan {
-                    id: s2.id.clone(),
-                    action: EnemySkillAction::SingleAttack {
-                        element: Element::Physical,
-                        multiplier_bp: param_bp(raw, s2, 0)?,
-                        sp_hit_milli: sp_milli(raw, s2)?,
-                        on_hit: Some(EnemyOnHit::ActionDelay {
-                            base_chance_bp: 10_000,
-                            delay_bp: param_u16_bp(raw, s2, 1)?,
-                        }),
-                    },
-                },
-                EnemySkillPlan {
-                    id: s4.id.clone(),
-                    action: boss_action(Skill::SvarogBombardment {
-                        element: Element::Physical,
-                        hit_count: 12,
-                        per_hit_multiplier_bp: param_bp(raw, s4, 0)?,
-                        per_hit_sp_milli: sp_milli(raw, s4)?,
-                        def_down_chance_bp: 10_000,
-                        def_down_bp: param_bp(raw, s4, 1)?,
-                        def_down_turns: param_turns(raw, s4, 2)?,
-                    }),
-                },
-                EnemySkillPlan {
-                    id: s7.id.clone(),
-                    action: boss_action(Skill::SvarogSummonArm),
-                },
-            ];
-            Ok(Some(EliteKitSpec {
-                selector: EnemyActionSelector::Elite(EliteAiKind::Jarilo(super::Ai::Boss(
-                    Ai::Svarog,
-                ))),
-                actions_per_turn: 2,
-                summon_specs: vec!["1012040".into()],
-                passive: EnemyPassiveKind::None,
-                skills,
-            }))
-        }
+        "1004010" => Ok(Some(build_cocolia_kit(raw)?)),
+        "1004020" => Ok(Some(build_gepard_kit(raw)?)),
+        "1004030" => Ok(Some(build_bronya_kit(raw)?)),
+        "1014010" => Ok(Some(build_svarog_kit(raw)?)),
         _ => Ok(None),
     }
+}
+
+fn build_cocolia_kit(raw: &RawEnemy) -> Result<EliteKitSpec, BattleError> {
+    let s6 = find_skill(raw, "100401001")?;
+    let s2 = find_skill(raw, "100401002")?;
+    let s3 = find_skill(raw, "100401003")?;
+    let s4 = find_skill(raw, "100401004")?;
+    let s5 = find_skill(raw, "100401005")?;
+    let skills = vec![
+        EnemySkillPlan {
+            id: s6.id.clone(),
+            action: boss_action(Skill::CocoliaChillingSpikes {
+                element: Element::Ice,
+                multiplier_bp: param_bp(raw, s6, 0)?,
+                sp_hit_milli: sp_milli(raw, s6)?,
+            }),
+        },
+        EnemySkillPlan {
+            id: s2.id.clone(),
+            action: boss_action(Skill::CocoliaSummonIceEdges),
+        },
+        EnemySkillPlan {
+            id: s3.id.clone(),
+            action: boss_action(Skill::CocoliaPunishment {
+                element: Element::Ice,
+                multiplier_bp: param_bp(raw, s3, 0)?,
+                sp_hit_milli: sp_milli(raw, s3)?,
+            }),
+        },
+        EnemySkillPlan {
+            id: s4.id.clone(),
+            action: EnemySkillAction::SingleAttack {
+                element: Element::Ice,
+                multiplier_bp: param_bp(raw, s4, 0)?,
+                sp_hit_milli: sp_milli(raw, s4)?,
+                on_hit: Some(EnemyOnHit::Freeze {
+                    base_chance_bp: 10_000,
+                    damage_multiplier_bp: param_u16_bp(raw, s4, 2)?,
+                    turns: param_turns(raw, s4, 1)?,
+                }),
+            },
+        },
+        EnemySkillPlan {
+            id: s5.id.clone(),
+            action: boss_action(Skill::CocoliaCharge {
+                damage_bonus_bp: param_bp(raw, s5, 0)?,
+            }),
+        },
+    ];
+    Ok(EliteKitSpec {
+        selector: EnemyActionSelector::Elite(EliteAiKind::Jarilo(super::Ai::Boss(Ai::Cocolia))),
+        actions_per_turn: 2,
+        summon_specs: vec!["1002011".into(), "1002012".into()],
+        passive: EnemyPassiveKind::None,
+        skills,
+    })
+}
+
+// 1004020 杰帕德 (Monster_W1_Gepard_00) — 2-phase Boss + summons 1002030 & 1002050.
+// Verified against Monster_W1_Gepard_00_AI.json & Monster_W1_Gepard_00_Ability.json:
+// 2 actions/turn (OneMorePerTurn); Skill04 ends turn.
+// Skill01 (100402001): 300% Ice Single, SP 10; Skill02 (100402002): 450% Ice Single, SP 15;
+// Skill03 (100402003): Barrier all other teammates; Skill04 (100402004): 350% Ice AoE, SP 15, ends turn;
+// Skill12 (100402005): Summon 1002030 / 2x 1002050 + Target Lock (2t).
+fn build_gepard_kit(raw: &RawEnemy) -> Result<EliteKitSpec, BattleError> {
+    let s1 = find_skill(raw, "100402001")?;
+    let s2 = find_skill(raw, "100402002")?;
+    let s3 = find_skill(raw, "100402003")?;
+    let s4 = find_skill(raw, "100402004")?;
+    let s12 = find_skill(raw, "100402005")?;
+    let skills = vec![
+        EnemySkillPlan {
+            id: s1.id.clone(),
+            action: EnemySkillAction::SingleAttack {
+                element: Element::Ice,
+                multiplier_bp: param_bp(raw, s1, 0)?,
+                sp_hit_milli: sp_milli(raw, s1)?,
+                on_hit: None,
+            },
+        },
+        EnemySkillPlan {
+            id: s2.id.clone(),
+            action: EnemySkillAction::SingleAttack {
+                element: Element::Ice,
+                multiplier_bp: param_bp(raw, s2, 0)?,
+                sp_hit_milli: sp_milli(raw, s2)?,
+                on_hit: None,
+            },
+        },
+        EnemySkillPlan {
+            id: s3.id.clone(),
+            action: boss_action(Skill::GepardBarrierAllTeammates),
+        },
+        EnemySkillPlan {
+            id: s4.id.clone(),
+            action: boss_action(Skill::GepardFrigidWaterfall {
+                element: Element::Ice,
+                multiplier_bp: param_bp(raw, s4, 0)?,
+                sp_hit_milli: sp_milli(raw, s4)?,
+            }),
+        },
+        EnemySkillPlan {
+            id: s12.id.clone(),
+            action: boss_action(Skill::GepardSummonAndLock {
+                lock_turns: param_turns(raw, s12, 0)?,
+            }),
+        },
+    ];
+    Ok(EliteKitSpec {
+        selector: EnemyActionSelector::Elite(EliteAiKind::Jarilo(super::Ai::Boss(Ai::Gepard))),
+        actions_per_turn: 2,
+        summon_specs: vec!["1002030".into(), "1002050".into(), "1002050".into()],
+        passive: EnemyPassiveKind::None,
+        skills,
+    })
+}
+
+// 1004030 布洛妮娅 (Monster_W1_Bronya_00) — 2-phase Boss + summons 1002040 & 1002050.
+// Verified against Monster_W1_Bronya_00_AI.json & Monster_W1_Bronya_00_Ability.json:
+// 2 actions/turn (OneMorePerTurn); Weakness Lock while any teammate is alive.
+// Skill01 (100403001): 300% Wind Single, SP 10; Skill02 (100403002): Cleanse + 100% Advance teammate;
+// Skill03 (100403003): Summon 1002040 + 1002050; Skill04 (100403004): 500% Wind Single, SP 15, +50% Delay.
+fn build_bronya_kit(raw: &RawEnemy) -> Result<EliteKitSpec, BattleError> {
+    let s1 = find_skill(raw, "100403001")?;
+    let s2 = find_skill(raw, "100403002")?;
+    let s3 = find_skill(raw, "100403003")?;
+    let s4 = find_skill(raw, "100403004")?;
+    let skills = vec![
+        EnemySkillPlan {
+            id: s1.id.clone(),
+            action: EnemySkillAction::SingleAttack {
+                element: Element::Wind,
+                multiplier_bp: param_bp(raw, s1, 0)?,
+                sp_hit_milli: sp_milli(raw, s1)?,
+                on_hit: None,
+            },
+        },
+        EnemySkillPlan {
+            id: s2.id.clone(),
+            action: boss_action(Skill::BronyaRedeployTeammate),
+        },
+        EnemySkillPlan {
+            id: s3.id.clone(),
+            action: boss_action(Skill::BronyaSummonGuards),
+        },
+        EnemySkillPlan {
+            id: s4.id.clone(),
+            action: EnemySkillAction::SingleAttack {
+                element: Element::Wind,
+                multiplier_bp: param_bp(raw, s4, 0)?,
+                sp_hit_milli: sp_milli(raw, s4)?,
+                on_hit: Some(EnemyOnHit::ActionDelay {
+                    base_chance_bp: 10_000,
+                    delay_bp: param_u16_bp(raw, s4, 1)?,
+                }),
+            },
+        },
+    ];
+    Ok(EliteKitSpec {
+        selector: EnemyActionSelector::Elite(EliteAiKind::Jarilo(super::Ai::Boss(Ai::Bronya))),
+        actions_per_turn: 2,
+        summon_specs: vec!["1002040".into(), "1002050".into()],
+        passive: EnemyPassiveKind::BronyaWeaknessLock,
+        skills,
+    })
+}
+
+// 1014010 史瓦罗 (Monster_W1_Svarog_00) — 2-phase Boss + summon 1012040 (辅助机械臂单元).
+// Verified against Monster_W1_Svarog_00_AI.json & Monster_W1_Svarog_00_Ability.json:
+// 2 actions/turn (OneMorePerTurn).
+// Skill01 (101401001): 300% Physical Single, SP 15;
+// Skill02 (101401002): 300% Physical Single, SP 15, +30% Action Delay;
+// Skill04 (101401004): 12 random hits x 20% Physical (SP 2 each) + 100% 30% DEF Down (2t) on all allies;
+// Skill07 (101401007): Summon 1012040 (Auxiliary Robot Arm) at delay 0.
+fn build_svarog_kit(raw: &RawEnemy) -> Result<EliteKitSpec, BattleError> {
+    let s1 = find_skill(raw, "101401001")?;
+    let s2 = find_skill(raw, "101401002")?;
+    let s4 = find_skill(raw, "101401004")?;
+    let s7 = find_skill(raw, "101401007")?;
+    let skills = vec![
+        EnemySkillPlan {
+            id: s1.id.clone(),
+            action: EnemySkillAction::SingleAttack {
+                element: Element::Physical,
+                multiplier_bp: param_bp(raw, s1, 0)?,
+                sp_hit_milli: sp_milli(raw, s1)?,
+                on_hit: None,
+            },
+        },
+        EnemySkillPlan {
+            id: s2.id.clone(),
+            action: EnemySkillAction::SingleAttack {
+                element: Element::Physical,
+                multiplier_bp: param_bp(raw, s2, 0)?,
+                sp_hit_milli: sp_milli(raw, s2)?,
+                on_hit: Some(EnemyOnHit::ActionDelay {
+                    base_chance_bp: 10_000,
+                    delay_bp: param_u16_bp(raw, s2, 1)?,
+                }),
+            },
+        },
+        EnemySkillPlan {
+            id: s4.id.clone(),
+            action: boss_action(Skill::SvarogBombardment {
+                element: Element::Physical,
+                hit_count: 12,
+                per_hit_multiplier_bp: param_bp(raw, s4, 0)?,
+                per_hit_sp_milli: sp_milli(raw, s4)?,
+                def_down_chance_bp: 10_000,
+                def_down_bp: param_bp(raw, s4, 1)?,
+                def_down_turns: param_turns(raw, s4, 2)?,
+            }),
+        },
+        EnemySkillPlan {
+            id: s7.id.clone(),
+            action: boss_action(Skill::SvarogSummonArm),
+        },
+    ];
+    Ok(EliteKitSpec {
+        selector: EnemyActionSelector::Elite(EliteAiKind::Jarilo(super::Ai::Boss(Ai::Svarog))),
+        actions_per_turn: 2,
+        summon_specs: vec!["1012040".into()],
+        passive: EnemyPassiveKind::None,
+        skills,
+    })
 }

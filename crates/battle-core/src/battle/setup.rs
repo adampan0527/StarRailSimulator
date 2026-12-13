@@ -153,7 +153,6 @@ impl PreparedBattle {
     }
 
     /// Creates an encounter pairing official 4.7.0 characters with verified official enemies.
-    #[expect(clippy::too_many_lines)]
     pub fn official_encounter(
         team: &[OfficialCharacter],
         waves: &[Vec<OfficialEnemy>],
@@ -206,105 +205,10 @@ impl PreparedBattle {
         }
         let mut wave_ends = Vec::with_capacity(waves.len());
         for wave in waves {
-            let mut pending_summons: Vec<(String, String, u16)> = Vec::new();
-            for enemy_input in wave {
-                if !valid_id(&enemy_input.unit_id) || !ids.insert(enemy_input.unit_id.clone()) {
-                    return Err(BattleError::InvalidInput(format!(
-                        "invalid or duplicate enemy unit ID: {}",
-                        enemy_input.unit_id
-                    )));
-                }
-                let (kit, stats) = enemy::build_official_enemy(enemy_input)?;
-                for summon_id in &kit.summon_specs {
-                    pending_summons.push((
-                        enemy_input.unit_id.clone(),
-                        summon_id.clone(),
-                        enemy_input.level,
-                    ));
-                }
-                units.push(UnitPlan {
-                    id: enemy_input.unit_id.clone(),
-                    official_form: None,
-                    combat_type: None,
-                    has_control_resistance: false,
-                    elation_bp: 0,
-                    kit: Kit::OfficialEnemy(Arc::new(kit)),
-                    stats,
-                    starting_energy_milli: 0,
-                });
-            }
-            let remaining_slots = 5_usize.saturating_sub(wave.len());
-            let mut normal_slots_used = 0_usize;
-            for (slot, (owner_id, summon_enemy_id, level)) in
-                pending_summons.into_iter().enumerate()
-            {
-                let is_typed_pool_summon = matches!(
-                    summon_enemy_id.as_str(),
-                    "5023011"
-                        | "5023012"
-                        | "3021020"
-                        | "3021030"
-                        | "3021040"
-                        | "4032010"
-                        | "4032030"
-                        | "5012070"
-                        | "5012080"
-                        | "5014011"
-                        | "5012120"
-                        | "8022031"
-                        | "8022021"
-                        | "2022070"
-                        | "2022080"
-                        | "2022090"
-                        | "2022100"
-                        | "2023010"
-                        | "2023030"
-                );
-                if !is_typed_pool_summon {
-                    if normal_slots_used >= remaining_slots {
-                        continue;
-                    }
-                    normal_slots_used += 1;
-                }
-                let summon_input = OfficialEnemy {
-                    unit_id: format!("{owner_id}:summon:{}", slot + 1),
-                    enemy_id: summon_enemy_id,
-                    level,
-                };
-                let (mut kit, stats) = enemy::build_official_enemy_summon(&summon_input)?;
-                kit.starts_dormant = true;
-                units.push(UnitPlan {
-                    id: summon_input.unit_id,
-                    official_form: None,
-                    combat_type: None,
-                    has_control_resistance: false,
-                    elation_bp: 0,
-                    kit: Kit::OfficialEnemy(Arc::new(kit)),
-                    stats,
-                    starting_energy_milli: 0,
-                });
-            }
+            append_official_wave_units(wave, &mut ids, &mut units)?;
             wave_ends.push(units.len());
         }
-        for owner in 0..team.len() {
-            let master = &units[owner];
-            let Kit::Official(kit) = &master.kit else {
-                continue;
-            };
-            let Some(profile) = kit.mechanics.memosprite_profile(master.stats) else {
-                continue;
-            };
-            units.push(UnitPlan {
-                id: format!("{}:{}", master.id, profile.name),
-                official_form: None,
-                combat_type: master.combat_type,
-                has_control_resistance: false,
-                elation_bp: master.elation_bp,
-                kit: Kit::Memosprite { owner },
-                stats: profile.stats,
-                starting_energy_milli: 0,
-            });
-        }
+        append_memosprite_units(team.len(), &mut units);
         Ok(Self {
             units,
             ally_count: team.len(),
@@ -474,4 +378,110 @@ fn valid_id(id: &str) -> bool {
                     byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"_-".contains(&byte)
                 })
         })
+}
+
+fn append_official_wave_units(
+    wave: &[OfficialEnemy],
+    ids: &mut BTreeSet<String>,
+    units: &mut Vec<UnitPlan>,
+) -> Result<(), BattleError> {
+    let mut pending_summons: Vec<(String, String, u16)> = Vec::new();
+    for enemy_input in wave {
+        if !valid_id(&enemy_input.unit_id) || !ids.insert(enemy_input.unit_id.clone()) {
+            return Err(BattleError::InvalidInput(format!(
+                "invalid or duplicate enemy unit ID: {}",
+                enemy_input.unit_id
+            )));
+        }
+        let (kit, stats) = enemy::build_official_enemy(enemy_input)?;
+        for summon_id in &kit.summon_specs {
+            pending_summons.push((
+                enemy_input.unit_id.clone(),
+                summon_id.clone(),
+                enemy_input.level,
+            ));
+        }
+        units.push(UnitPlan {
+            id: enemy_input.unit_id.clone(),
+            official_form: None,
+            combat_type: None,
+            has_control_resistance: false,
+            elation_bp: 0,
+            kit: Kit::OfficialEnemy(Arc::new(kit)),
+            stats,
+            starting_energy_milli: 0,
+        });
+    }
+    let remaining_slots = 5_usize.saturating_sub(wave.len());
+    let mut normal_slots_used = 0_usize;
+    for (slot, (owner_id, summon_enemy_id, level)) in pending_summons.into_iter().enumerate() {
+        let is_typed_pool_summon = matches!(
+            summon_enemy_id.as_str(),
+            "5023011"
+                | "5023012"
+                | "3021020"
+                | "3021030"
+                | "3021040"
+                | "4032010"
+                | "4032030"
+                | "5012070"
+                | "5012080"
+                | "5014011"
+                | "5012120"
+                | "8022031"
+                | "8022021"
+                | "2022070"
+                | "2022080"
+                | "2022090"
+                | "2022100"
+                | "2023010"
+                | "2023030"
+        );
+        if !is_typed_pool_summon {
+            if normal_slots_used >= remaining_slots {
+                continue;
+            }
+            normal_slots_used += 1;
+        }
+        let summon_input = OfficialEnemy {
+            unit_id: format!("{owner_id}:summon:{}", slot + 1),
+            enemy_id: summon_enemy_id,
+            level,
+        };
+        let (mut kit, stats) = enemy::build_official_enemy_summon(&summon_input)?;
+        kit.starts_dormant = true;
+        units.push(UnitPlan {
+            id: summon_input.unit_id,
+            official_form: None,
+            combat_type: None,
+            has_control_resistance: false,
+            elation_bp: 0,
+            kit: Kit::OfficialEnemy(Arc::new(kit)),
+            stats,
+            starting_energy_milli: 0,
+        });
+    }
+    Ok(())
+}
+
+fn append_memosprite_units(ally_count: usize, units: &mut Vec<UnitPlan>) {
+    for owner in 0..ally_count {
+        let master = &units[owner];
+        let Kit::Official(kit) = &master.kit else {
+            continue;
+        };
+        let Some(profile) = kit.mechanics.memosprite_profile(master.stats) else {
+            continue;
+        };
+        units.push(UnitPlan {
+            id: format!("{}:{}", master.id, profile.name),
+            official_form: None,
+            combat_type: master.combat_type,
+            has_control_resistance: false,
+            elation_bp: master.elation_bp,
+            kit: Kit::Memosprite { owner },
+            stats: profile.stats,
+            starting_energy_milli: 0,
+        });
+    }
 }

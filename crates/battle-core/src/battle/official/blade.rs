@@ -100,7 +100,6 @@ struct Blade {
     follow_up_heal_bp: u32,
 }
 
-#[expect(clippy::too_many_lines)]
 pub(super) fn build(input: &OfficialCharacter) -> Result<OfficialKit, BattleError> {
     if input.energy_capacity != MAX_ENERGY || input.eidolon > 6 {
         return Err(BattleError::InvalidInput(format!(
@@ -116,6 +115,44 @@ pub(super) fn build(input: &OfficialCharacter) -> Result<OfficialKit, BattleErro
         _ => return Err(BattleError::InvalidInput(format!("{FORM} Blade variant"))),
     };
     let basic_bp = ratio_bp(ids.basic, input.parameters(ids.basic, 1)?[0])?;
+    let basic_effect = if enhanced {
+        Effect::MaxHpHit {
+            element: WIND,
+            multiplier_bp: basic_bp,
+            toughness: 10,
+        }
+    } else {
+        Effect::Hit {
+            element: WIND,
+            multiplier_bp: basic_bp,
+            toughness: 10,
+        }
+    };
+    let mechanics = build_blade_mechanics(input, ids, enhanced)?;
+    Ok(OfficialKit {
+        max_energy_milli: MAX_ENERGY * 1_000,
+        basic: OfficialAbility {
+            target: Target::Enemy,
+            energy_milli: 20_000,
+            effects: vec![basic_effect],
+            skill_points: SkillPoints::Generate,
+        },
+        skill: OfficialAbility {
+            target: Target::SelfOnly,
+            energy_milli: 0,
+            effects: vec![],
+            skill_points: SkillPoints::Spend,
+        },
+        ultimate: blast_ability(5_000),
+        mechanics: Arc::new(mechanics),
+    })
+}
+
+fn build_blade_mechanics(
+    input: &OfficialCharacter,
+    ids: &KitIds,
+    enhanced: bool,
+) -> Result<Blade, BattleError> {
     let skill = input.parameters(ids.skill, if enhanced { 5 } else { 4 })?;
     let ultimate = input.parameters(ids.ultimate, 7)?;
     let talent = input.parameters(ids.talent, 4)?;
@@ -148,94 +185,62 @@ pub(super) fn build(input: &OfficialCharacter) -> Result<OfficialKit, BattleErro
     let [a2, a4, a6] = ids
         .traces
         .map(|trace| input.enabled_trace_ids.iter().any(|id| id == trace));
-    let basic_effect = if enhanced {
-        Effect::MaxHpHit {
-            element: WIND,
-            multiplier_bp: basic_bp,
-            toughness: 10,
-        }
-    } else {
-        Effect::Hit {
-            element: WIND,
-            multiplier_bp: basic_bp,
-            toughness: 10,
-        }
-    };
-    Ok(OfficialKit {
-        max_energy_milli: MAX_ENERGY * 1_000,
-        basic: OfficialAbility {
-            target: Target::Enemy,
-            energy_milli: 20_000,
-            effects: vec![basic_effect],
-            skill_points: SkillPoints::Generate,
+    Ok(Blade {
+        enhanced,
+        eidolon: input.eidolon,
+        a2,
+        a4,
+        a6,
+        skill_hp_cost_bp: u32::from(ratio_bp(ids.skill, skill[0])?),
+        skill_turns: skill[1] as u32,
+        skill_damage_bp: u32::from(ratio_bp(ids.skill, skill[3])?),
+        hellscape_aggro_bp: if enhanced {
+            10_000 + checked_aggro_bp(ids.skill, skill[4])?
+        } else {
+            10_000
         },
-        skill: OfficialAbility {
-            target: Target::SelfOnly,
-            energy_milli: 0,
-            effects: vec![],
-            skill_points: SkillPoints::Spend,
+        basic_hp_cost_bp: u32::from(ratio_bp(ids.enhanced_basic, enhanced_basic[0])?),
+        tally_cap_bp: u32::from(ratio_bp(ids.ultimate, ultimate[6])?),
+        enhanced_basic: blast_ability(30_000),
+        basic_blast: Blast {
+            primary: convert(
+                ids.enhanced_basic,
+                basic_ratios[0].0,
+                basic_ratios[0].1,
+                0.0,
+            )?,
+            adjacent: convert(
+                ids.enhanced_basic,
+                basic_ratios[1].0,
+                basic_ratios[1].1,
+                0.0,
+            )?,
+            adjacent_toughness: 10,
         },
-        ultimate: blast_ability(5_000),
-        mechanics: Arc::new(Blade {
-            enhanced,
-            eidolon: input.eidolon,
-            a2,
-            a4,
-            a6,
-            skill_hp_cost_bp: u32::from(ratio_bp(ids.skill, skill[0])?),
-            skill_turns: skill[1] as u32,
-            skill_damage_bp: u32::from(ratio_bp(ids.skill, skill[3])?),
-            hellscape_aggro_bp: if enhanced {
-                10_000 + checked_aggro_bp(ids.skill, skill[4])?
-            } else {
-                10_000
-            },
-            basic_hp_cost_bp: u32::from(ratio_bp(ids.enhanced_basic, enhanced_basic[0])?),
-            tally_cap_bp: u32::from(ratio_bp(ids.ultimate, ultimate[6])?),
-            enhanced_basic: blast_ability(30_000),
-            basic_blast: Blast {
-                primary: convert(
-                    ids.enhanced_basic,
-                    basic_ratios[0].0,
-                    basic_ratios[0].1,
-                    0.0,
-                )?,
-                adjacent: convert(
-                    ids.enhanced_basic,
-                    basic_ratios[1].0,
-                    basic_ratios[1].1,
-                    0.0,
-                )?,
-                adjacent_toughness: 10,
-            },
-            ultimate_blast: Blast {
-                primary: convert(
-                    ids.ultimate,
-                    ultimate_ratios[0].0,
-                    ultimate_ratios[0].1,
-                    ultimate[4],
-                )?,
-                adjacent: convert(
-                    ids.ultimate,
-                    ultimate_ratios[1].0,
-                    ultimate_ratios[1].1,
-                    ultimate[5],
-                )?,
-                adjacent_toughness: 20,
-            },
-            follow_up_attack_bp: if enhanced {
-                0
-            } else {
-                ratio_bp(ids.talent, talent[1])?
-            },
-            follow_up_max_hp_bp: ratio_bp(
-                ids.talent,
-                if enhanced { talent[1] } else { talent[3] },
-            )?
+        ultimate_blast: Blast {
+            primary: convert(
+                ids.ultimate,
+                ultimate_ratios[0].0,
+                ultimate_ratios[0].1,
+                ultimate[4],
+            )?,
+            adjacent: convert(
+                ids.ultimate,
+                ultimate_ratios[1].0,
+                ultimate_ratios[1].1,
+                ultimate[5],
+            )?,
+            adjacent_toughness: 20,
+        },
+        follow_up_attack_bp: if enhanced {
+            0
+        } else {
+            ratio_bp(ids.talent, talent[1])?
+        },
+        follow_up_max_hp_bp: ratio_bp(ids.talent, if enhanced { talent[1] } else { talent[3] })?
             .checked_add(if input.eidolon >= 6 { E6_MAX_HP_BP } else { 0 })
             .ok_or_else(|| BattleError::InvalidInput(format!("{FORM} Blade follow-up ratio")))?,
-            follow_up_heal_bp: u32::from(ratio_bp(ids.talent, talent[2])?),
-        }),
+        follow_up_heal_bp: u32::from(ratio_bp(ids.talent, talent[2])?),
     })
 }
 

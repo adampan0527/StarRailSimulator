@@ -119,7 +119,6 @@ struct Cyrene {
     directed_ultimate: OfficialAbility,
 }
 
-#[expect(clippy::too_many_lines)]
 pub(super) fn build(input: &OfficialCharacter) -> Result<OfficialKit, BattleError> {
     if input.energy_capacity != 0
         || input.combat_type.path != CombatPath::Remembrance
@@ -129,6 +128,38 @@ pub(super) fn build(input: &OfficialCharacter) -> Result<OfficialKit, BattleErro
         return Err(invalid("resource, combat type or eidolon"));
     }
     let basic = input.parameters("skill.141501", 2)?;
+    if basic[1] != 1.0 {
+        return Err(invalid("unexpected frozen resource conditions"));
+    }
+    let mechanics = build_cyrene_mechanics(input)?;
+    let support = |target| OfficialAbility {
+        target,
+        energy_milli: 0,
+        effects: Vec::new(),
+        skill_points: SkillPoints::Unchanged,
+    };
+    Ok(OfficialKit {
+        max_energy_milli: 0,
+        basic: OfficialAbility {
+            target: Target::Enemy,
+            energy_milli: 0,
+            effects: vec![Effect::MaxHpHit {
+                element: Element::Ice,
+                multiplier_bp: bp(basic[0])? as u16,
+                toughness: 10,
+            }],
+            skill_points: SkillPoints::Generate,
+        },
+        skill: OfficialAbility {
+            skill_points: SkillPoints::Spend,
+            ..support(Target::SelfOnly)
+        },
+        ultimate: support(Target::SelfOnly),
+        mechanics: Arc::new(mechanics),
+    })
+}
+
+fn build_cyrene_mechanics(input: &OfficialCharacter) -> Result<Cyrene, BattleError> {
     let skill = input.parameters("skill.141502", 3)?;
     let ultimate = input.parameters("skill.141503", 4)?;
     let talent = input.parameters("skill.141504", 5)?;
@@ -137,8 +168,7 @@ pub(super) fn build(input: &OfficialCharacter) -> Result<OfficialKit, BattleErro
     let ode = input.parameters("skill.1141502", 3)?;
     let sprite = input.parameters("skill.1141503", 2)?;
     let story = input.parameters("skill.1141526", 2)?;
-    if basic[1] != 1.0
-        || skill[1..] != [2.0, 3.0]
+    if skill[1..] != [2.0, 3.0]
         || ultimate[0..2] != [1.0, 24.0]
         || ultimate[3] != 12.0
         || talent[0] != 1.0
@@ -190,65 +220,47 @@ pub(super) fn build(input: &OfficialCharacter) -> Result<OfficialKit, BattleErro
         effects: Vec::new(),
         skill_points: SkillPoints::Unchanged,
     };
-    Ok(OfficialKit {
-        max_energy_milli: 0,
-        basic: OfficialAbility {
-            target: Target::Enemy,
-            energy_milli: 0,
-            effects: vec![Effect::MaxHpHit {
-                element: Element::Ice,
-                multiplier_bp: bp(basic[0])? as u16,
-                toughness: 10,
-            }],
-            skill_points: SkillPoints::Generate,
+    Ok(Cyrene {
+        eidolon: input.eidolon,
+        lasting_future: trace("trace.1415101"),
+        opening_recollection: trace("trace.1415102"),
+        causality: trace("trace.1415103"),
+        true_bp: bp(skill[0])?,
+        damage_bp: bp(talent[1])?,
+        transformation_crit_bp: bp(ultimate[2])?,
+        pair_hp_bp: bp(sprite[0])?,
+        enhanced_main_bp: bp(enhanced[2])? as u16,
+        enhanced_area_bp: bp(enhanced[0])? as u16,
+        minuet_bp: bp(minuet[0])?,
+        bounce_bp: bp(story[0])?,
+        generic_ode_bp: bp(ode[1])?,
+        genesis: [bp(genesis[0])?, bp(genesis[1])?],
+        romance: [70_000, bp(romance[1])?, bp(romance[2])?],
+        passage: [1, bp(passage[1])?],
+        strife: [bp(strife[0])?, bp(strife[1])?],
+        death: [bp(death[1])?, bp(death[4])?, 2],
+        reason: [3, bp(reason[1])?, bp(reason[2])?, 1],
+        sky: [bp(sky[0])?, (sky[1] * 1_000.0).round() as u32],
+        trickery: [bp(trickery[0])?, bp(trickery[1])?, bp(trickery[2])?],
+        worldbearing: [
+            bp(worldbearing[0])?,
+            bp(worldbearing[1])?,
+            5,
+            bp(worldbearing[3])?,
+            bp(worldbearing[5])?,
+            bp(worldbearing[6])?,
+            6,
+            4,
+        ],
+        ocean: [bp(ocean[0])?, bp(ocean[1])?, bp(ocean[2])?, 60_000],
+        law: [bp(law[0])?, 1],
+        time: [bp(time[0])?, 1, bp(time[2])?],
+        earth: [bp(earth[0])?, 3, bp(earth[3])?, 15_000],
+        enhanced_basic: OfficialAbility {
+            effects: vec![Effect::DirectedAreaAttack],
+            ..support(Target::Enemy)
         },
-        skill: OfficialAbility {
-            skill_points: SkillPoints::Spend,
-            ..support(Target::SelfOnly)
-        },
-        ultimate: support(Target::SelfOnly),
-        mechanics: Arc::new(Cyrene {
-            eidolon: input.eidolon,
-            lasting_future: trace("trace.1415101"),
-            opening_recollection: trace("trace.1415102"),
-            causality: trace("trace.1415103"),
-            true_bp: bp(skill[0])?,
-            damage_bp: bp(talent[1])?,
-            transformation_crit_bp: bp(ultimate[2])?,
-            pair_hp_bp: bp(sprite[0])?,
-            enhanced_main_bp: bp(enhanced[2])? as u16,
-            enhanced_area_bp: bp(enhanced[0])? as u16,
-            minuet_bp: bp(minuet[0])?,
-            bounce_bp: bp(story[0])?,
-            generic_ode_bp: bp(ode[1])?,
-            genesis: [bp(genesis[0])?, bp(genesis[1])?],
-            romance: [70_000, bp(romance[1])?, bp(romance[2])?],
-            passage: [1, bp(passage[1])?],
-            strife: [bp(strife[0])?, bp(strife[1])?],
-            death: [bp(death[1])?, bp(death[4])?, 2],
-            reason: [3, bp(reason[1])?, bp(reason[2])?, 1],
-            sky: [bp(sky[0])?, (sky[1] * 1_000.0).round() as u32],
-            trickery: [bp(trickery[0])?, bp(trickery[1])?, bp(trickery[2])?],
-            worldbearing: [
-                bp(worldbearing[0])?,
-                bp(worldbearing[1])?,
-                5,
-                bp(worldbearing[3])?,
-                bp(worldbearing[5])?,
-                bp(worldbearing[6])?,
-                6,
-                4,
-            ],
-            ocean: [bp(ocean[0])?, bp(ocean[1])?, bp(ocean[2])?, 60_000],
-            law: [bp(law[0])?, 1],
-            time: [bp(time[0])?, 1, bp(time[2])?],
-            earth: [bp(earth[0])?, 3, bp(earth[3])?, 15_000],
-            enhanced_basic: OfficialAbility {
-                effects: vec![Effect::DirectedAreaAttack],
-                ..support(Target::Enemy)
-            },
-            directed_ultimate: support(Target::OtherAlly),
-        }),
+        directed_ultimate: support(Target::OtherAlly),
     })
 }
 

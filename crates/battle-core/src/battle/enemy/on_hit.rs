@@ -104,7 +104,29 @@ impl Battle<'_> {
         self.apply_enemy_on_hit_effect(actor, target, effect, upgraded_reverberation);
     }
 
-    #[expect(clippy::too_many_lines)]
+    fn enemy_dot_scale(scale: EnemyDotScale) -> (DotScale, u8) {
+        match scale {
+            EnemyDotScale::Attack(bp) => (DotScale::Attack(bp), 5),
+            EnemyDotScale::TargetMaxHp(hp_bp) => (
+                DotScale::TargetHp {
+                    hp_bp,
+                    attack_cap_bp: u16::MAX,
+                },
+                5,
+            ),
+            EnemyDotScale::TargetMaxHpCapped {
+                hp_bp,
+                attack_cap_bp,
+            } => (
+                DotScale::TargetHp {
+                    hp_bp,
+                    attack_cap_bp,
+                },
+                1,
+            ),
+        }
+    }
+
     pub(in crate::battle) fn apply_enemy_on_hit_effect(
         &mut self,
         actor: usize,
@@ -147,26 +169,7 @@ impl Battle<'_> {
                 base_chance_bp,
                 turns,
             } => {
-                let (damage, max_stacks) = match scale {
-                    EnemyDotScale::Attack(bp) => (DotScale::Attack(bp), 5),
-                    EnemyDotScale::TargetMaxHp(hp_bp) => (
-                        DotScale::TargetHp {
-                            hp_bp,
-                            attack_cap_bp: u16::MAX,
-                        },
-                        5,
-                    ),
-                    EnemyDotScale::TargetMaxHpCapped {
-                        hp_bp,
-                        attack_cap_bp,
-                    } => (
-                        DotScale::TargetHp {
-                            hp_bp,
-                            attack_cap_bp,
-                        },
-                        1,
-                    ),
-                };
+                let (damage, max_stacks) = Self::enemy_dot_scale(scale);
                 self.apply_skill_dot(
                     actor,
                     target,
@@ -187,20 +190,7 @@ impl Battle<'_> {
                 turns,
                 max_stacks,
             } => {
-                let damage = match scale {
-                    EnemyDotScale::Attack(bp) => DotScale::Attack(bp),
-                    EnemyDotScale::TargetMaxHp(hp_bp) => DotScale::TargetHp {
-                        hp_bp,
-                        attack_cap_bp: u16::MAX,
-                    },
-                    EnemyDotScale::TargetMaxHpCapped {
-                        hp_bp,
-                        attack_cap_bp,
-                    } => DotScale::TargetHp {
-                        hp_bp,
-                        attack_cap_bp,
-                    },
-                };
+                let (damage, _) = Self::enemy_dot_scale(scale);
                 for _ in 0..stacks {
                     self.apply_skill_dot(
                         actor,
@@ -248,81 +238,75 @@ impl Battle<'_> {
                     Action::Basic,
                 );
             }
+            other => self.apply_enemy_on_hit_control(actor, target, other),
+        }
+    }
+
+    fn apply_enemy_on_hit_control(&mut self, actor: usize, target: usize, effect: EnemyOnHit) {
+        match effect {
             EnemyOnHit::Entanglement {
                 base_chance_bp,
                 delay_bp,
                 damage_multiplier_bp,
-            } => {
-                if self.roll_status(actor, target, base_chance_bp, true) {
-                    self.apply_enemy_entanglement(actor, target, delay_bp, damage_multiplier_bp);
-                }
+            } if self.roll_status(actor, target, base_chance_bp, true) => {
+                self.apply_enemy_entanglement(actor, target, delay_bp, damage_multiplier_bp);
             }
             EnemyOnHit::Imprisonment {
                 base_chance_bp,
                 delay_bp,
                 slow_bp,
-            } => {
-                if !self.has_skill_imprisonment_from(actor, target)
-                    && self.roll_status(actor, target, base_chance_bp, true)
-                {
-                    self.apply_skill_imprisonment(actor, target, slow_bp, delay_bp);
-                }
+            } if !self.has_skill_imprisonment_from(actor, target)
+                && self.roll_status(actor, target, base_chance_bp, true) =>
+            {
+                self.apply_skill_imprisonment(actor, target, slow_bp, delay_bp);
             }
-            EnemyOnHit::Terrified { base_chance_bp } => {
+            EnemyOnHit::Terrified { base_chance_bp }
                 if !self.has_terrified_or_fear(target)
-                    && self.roll_status(actor, target, base_chance_bp, false)
-                {
-                    self.apply_terrified(actor, target);
-                }
+                    && self.roll_status(actor, target, base_chance_bp, false) =>
+            {
+                self.apply_terrified(actor, target);
             }
             EnemyOnHit::Outrage {
                 base_chance_bp,
                 turns,
-            } => {
-                if self.roll_status(actor, target, base_chance_bp, true) {
-                    self.apply_debuff(actor, target, DebuffKind::Outrage, 0, turns);
-                }
+            } if self.roll_status(actor, target, base_chance_bp, true) => {
+                self.apply_debuff(actor, target, DebuffKind::Outrage, 0, turns);
             }
             EnemyOnHit::DetonateMark {
                 base_chance_bp,
                 multiplier_bp,
                 charges,
                 turns,
-            } => {
-                if self.roll_status(actor, target, base_chance_bp, false) {
-                    self.apply_detonate_mark(actor, target, multiplier_bp, charges, turns);
-                }
+            } if self.roll_status(actor, target, base_chance_bp, false) => {
+                self.apply_detonate_mark(actor, target, multiplier_bp, charges, turns);
             }
             EnemyOnHit::DeepFreeze {
                 base_chance_bp,
                 slow_per_stack_bp,
                 ice_res_down_per_stack_bp,
                 max_stacks,
-            } => {
-                if self.roll_status(actor, target, base_chance_bp, false) {
-                    self.apply_deep_freeze(
-                        actor,
-                        target,
-                        slow_per_stack_bp,
-                        ice_res_down_per_stack_bp,
-                        max_stacks,
-                    );
-                }
+            } if self.roll_status(actor, target, base_chance_bp, false) => {
+                self.apply_deep_freeze(
+                    actor,
+                    target,
+                    slow_per_stack_bp,
+                    ice_res_down_per_stack_bp,
+                    max_stacks,
+                );
             }
             EnemyOnHit::StrongReverberation {
                 base_chance_bp,
                 delay_bp,
                 turns,
-            } => {
-                if self.roll_status(actor, target, base_chance_bp, true)
-                    && self.apply_debuff(actor, target, DebuffKind::StrongReverberation, 0, turns)
-                {
-                    if delay_bp > 0 {
-                        self.delay_action(actor, target, delay_bp);
-                    }
-                    self.notify_enemies_strong_reverberation(target);
+            } if self.roll_status(actor, target, base_chance_bp, true)
+                && self.apply_debuff(actor, target, DebuffKind::StrongReverberation, 0, turns) =>
+            {
+                if delay_bp > 0 {
+                    self.delay_action(actor, target, delay_bp);
                 }
+                self.notify_enemies_strong_reverberation(target);
             }
+            _ => {}
         }
     }
 }

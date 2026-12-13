@@ -389,163 +389,86 @@ fn build_verified_kit(
     })
 }
 
-#[expect(clippy::too_many_lines)]
 pub(super) fn resolve_verified_skill(
     enemy_id: &str,
     skill: &RawSkill,
 ) -> Result<EnemySkillAction, BattleError> {
-    let param = |idx: usize| -> Result<f64, BattleError> {
-        skill.params.get(idx).copied().ok_or_else(|| {
-            BattleError::InvalidInput(format!(
-                "enemy {enemy_id} skill {} missing param[{idx}]",
-                skill.id
-            ))
-        })
-    };
-    let sp_milli = || -> Result<u32, BattleError> {
-        let base = skill.sp_hit_base.ok_or_else(|| {
-            BattleError::InvalidInput(format!(
-                "enemy {enemy_id} skill {} missing spHitBase",
-                skill.id
-            ))
-        })?;
-        scaled_u32(base * 1_000.0, "spHitBase", enemy_id)
-    };
-    let param_bp = |idx: usize| -> Result<u32, BattleError> {
-        ratio_to_bp(param(idx)?, "skillParam", enemy_id)
-    };
-    let param_u16_bp = |idx: usize| -> Result<u16, BattleError> {
-        u16::try_from(param_bp(idx)?).map_err(|_| {
-            BattleError::InvalidInput(format!(
-                "enemy {enemy_id} skill {} param[{idx}] overflow",
-                skill.id
-            ))
-        })
-    };
-    let param_turns =
-        |idx: usize| -> Result<u32, BattleError> { scaled_u32(param(idx)?, "turns", enemy_id) };
+    if let Some(action) = resolve_verified_basic_skill(enemy_id, skill)? {
+        return Ok(action);
+    }
+    resolve_verified_status_skill(enemy_id, skill)
+}
 
+fn raw_param(enemy_id: &str, skill: &RawSkill, idx: usize) -> Result<f64, BattleError> {
+    skill.params.get(idx).copied().ok_or_else(|| {
+        BattleError::InvalidInput(format!(
+            "enemy {enemy_id} skill {} missing param[{idx}]",
+            skill.id
+        ))
+    })
+}
+
+fn raw_sp_milli(enemy_id: &str, skill: &RawSkill) -> Result<u32, BattleError> {
+    let base = skill.sp_hit_base.ok_or_else(|| {
+        BattleError::InvalidInput(format!(
+            "enemy {enemy_id} skill {} missing spHitBase",
+            skill.id
+        ))
+    })?;
+    scaled_u32(base * 1_000.0, "spHitBase", enemy_id)
+}
+
+fn raw_param_bp(enemy_id: &str, skill: &RawSkill, idx: usize) -> Result<u32, BattleError> {
+    ratio_to_bp(raw_param(enemy_id, skill, idx)?, "skillParam", enemy_id)
+}
+
+fn raw_param_u16_bp(enemy_id: &str, skill: &RawSkill, idx: usize) -> Result<u16, BattleError> {
+    u16::try_from(raw_param_bp(enemy_id, skill, idx)?).map_err(|_| {
+        BattleError::InvalidInput(format!(
+            "enemy {enemy_id} skill {} param[{idx}] overflow",
+            skill.id
+        ))
+    })
+}
+
+fn raw_param_turns(enemy_id: &str, skill: &RawSkill, idx: usize) -> Result<u32, BattleError> {
+    scaled_u32(raw_param(enemy_id, skill, idx)?, "turns", enemy_id)
+}
+
+fn resolve_verified_basic_skill(
+    enemy_id: &str,
+    skill: &RawSkill,
+) -> Result<Option<EnemySkillAction>, BattleError> {
+    let single = |element: Element, on_hit: Option<EnemyOnHit>| {
+        Ok(Some(EnemySkillAction::SingleAttack {
+            element,
+            multiplier_bp: raw_param_bp(enemy_id, skill, 0)?,
+            sp_hit_milli: raw_sp_milli(enemy_id, skill)?,
+            on_hit,
+        }))
+    };
     match (enemy_id, skill.id.as_str()) {
-        // 8001010 炎华造物: Fire Single 250%, SP 10
-        ("8001010", "800101001") => Ok(EnemySkillAction::SingleAttack {
-            element: Element::Fire,
-            multiplier_bp: param_bp(0)?,
-            sp_hit_milli: sp_milli()?,
-            on_hit: None,
-        }),
-        // 8001020 霜晶造物: Ice Single 250%, SP 10
-        ("8001020", "800102001") => Ok(EnemySkillAction::SingleAttack {
-            element: Element::Ice,
-            multiplier_bp: param_bp(0)?,
-            sp_hit_milli: sp_milli()?,
-            on_hit: None,
-        }),
-        // 1002040 银鬃近卫: Physical Single 300%, SP 10, 100% DefenseDown 50% 2 turns
-        ("1002040", "100204001") => Ok(EnemySkillAction::SingleAttack {
+        ("8001010", "800101001") => single(Element::Fire, None),
+        ("8001020", "800102001") => single(Element::Ice, None),
+        ("1012010", "101201001") => single(Element::Physical, None),
+        ("8011010", "801101001") => single(Element::Quantum, None),
+        ("8011020", "801102001") => single(Element::Imaginary, None),
+        ("1012010", "101201002") => Ok(Some(EnemySkillAction::HealAllEnemies {
+            max_hp_ratio_bp: raw_param_bp(enemy_id, skill, 0)?,
+        })),
+        ("1012030", "101203001") => Ok(Some(EnemySkillAction::SelfBarrierAndSingleAttack {
             element: Element::Physical,
-            multiplier_bp: param_bp(0)?,
-            sp_hit_milli: sp_milli()?,
-            on_hit: Some(EnemyOnHit::Debuff {
-                kind: EnemyDebuffKind::DefenseDown,
-                base_chance_bp: 10_000,
-                magnitude_bp: param_bp(1)?,
-                turns: param_turns(2)?,
-            }),
-        }),
-        // 1002050 银鬃射手: Physical Single 300%, SP 10, 100% Bleed (15% target Max HP, 2 turns)
-        ("1002050", "100205001") => Ok(EnemySkillAction::SingleAttack {
-            element: Element::Physical,
-            multiplier_bp: param_bp(0)?,
-            sp_hit_milli: sp_milli()?,
-            on_hit: Some(EnemyOnHit::Dot {
-                element: Element::Physical,
-                scale: EnemyDotScale::TargetMaxHp(param_u16_bp(2)?),
-                base_chance_bp: param_bp(1)?,
-                turns: param_turns(3)?,
-            }),
-        }),
-        // 1012010 自动机兵•战犬: Turn 1 Single 250% SP 15, Turn 2 Heal all enemies 25% Max HP
-        ("1012010", "101201001") => Ok(EnemySkillAction::SingleAttack {
-            element: Element::Physical,
-            multiplier_bp: param_bp(0)?,
-            sp_hit_milli: sp_milli()?,
-            on_hit: None,
-        }),
-        ("1012010", "101201002") => Ok(EnemySkillAction::HealAllEnemies {
-            max_hp_ratio_bp: param_bp(0)?,
-        }),
-        // 1012030 自动机兵•甲虫: Self Barrier + Physical Single 300%, SP 15
-        ("1012030", "101203001") => Ok(EnemySkillAction::SelfBarrierAndSingleAttack {
-            element: Element::Physical,
-            multiplier_bp: param_bp(0)?,
-            sp_hit_milli: sp_milli()?,
-        }),
-        // 1022010 永冬灾影: Ice Single 300%, SP 15, Action Delay 50% (100% base chance)
-        ("1022010", "102201001") => Ok(EnemySkillAction::SingleAttack {
-            element: Element::Ice,
-            multiplier_bp: param_bp(0)?,
-            sp_hit_milli: sp_milli()?,
-            on_hit: Some(EnemyOnHit::ActionDelay {
-                base_chance_bp: 10_000,
-                delay_bp: param_u16_bp(1)?,
-            }),
-        }),
-        // 1022020 火焚灾影: Fire Single 300%, SP 15, 100% Burn (50% ATK, 3 turns)
-        ("1022020", "102202001") => Ok(EnemySkillAction::SingleAttack {
-            element: Element::Fire,
-            multiplier_bp: param_bp(0)?,
-            sp_hit_milli: sp_milli()?,
-            on_hit: Some(EnemyOnHit::Dot {
-                element: Element::Fire,
-                scale: EnemyDotScale::Attack(param_u16_bp(3)?),
-                base_chance_bp: param_bp(1)?,
-                turns: param_turns(2)?,
-            }),
-        }),
-        // 2002030 幽府武弁: Physical Single 250%, SP 15, 35% Reverberation (2 turns)
-        ("2002030", "200203001") => Ok(EnemySkillAction::SingleAttack {
-            element: Element::Physical,
-            multiplier_bp: param_bp(0)?,
-            sp_hit_milli: sp_milli()?,
-            on_hit: Some(EnemyOnHit::Reverberation {
-                base_chance_bp: param_bp(1)?,
-                turns: param_turns(2)?,
-                shake_delay_bp: 0,
-            }),
-        }),
-        // 2011010 入魔机巧•率从狻猊: Fire Single 200%, SP 10, 100% Weaken 30% (2 turns)
-        ("2011010", "201101001") => Ok(EnemySkillAction::SingleAttack {
-            element: Element::Fire,
-            multiplier_bp: param_bp(0)?,
-            sp_hit_milli: sp_milli()?,
-            on_hit: Some(EnemyOnHit::Debuff {
-                kind: EnemyDebuffKind::Weaken,
-                base_chance_bp: param_bp(1)?,
-                magnitude_bp: param_bp(2)?,
-                turns: param_turns(3)?,
-            }),
-        }),
-        // 2011020 入魔机巧•浓云金蟾: Imaginary Single 200%, SP 10, 100% Slow 25% (2 turns)
-        ("2011020", "201102001") => Ok(EnemySkillAction::SingleAttack {
-            element: Element::Imaginary,
-            multiplier_bp: param_bp(0)?,
-            sp_hit_milli: sp_milli()?,
-            on_hit: Some(EnemyOnHit::Debuff {
-                kind: EnemyDebuffKind::Slow,
-                base_chance_bp: param_bp(1)?,
-                magnitude_bp: param_bp(2)?,
-                turns: param_turns(3)?,
-            }),
-        }),
-        // 2022060 「药王秘传」器元士: Thunder Bounce 1 primary (SP 15) + 5 random bounces (SP 3 each)
+            multiplier_bp: raw_param_bp(enemy_id, skill, 0)?,
+            sp_hit_milli: raw_sp_milli(enemy_id, skill)?,
+        })),
         ("2022060", "202206001") => {
-            let total_hits = scaled_u32(param(1)?, "bounceHits", enemy_id)?;
+            let total_hits = scaled_u32(raw_param(enemy_id, skill, 1)?, "bounceHits", enemy_id)?;
             let bounce_count = u8::try_from(total_hits.saturating_sub(1)).map_err(|_| {
                 BattleError::InvalidInput(format!("enemy {enemy_id} invalid bounce count"))
             })?;
-            let primary_sp = sp_milli()?;
-            let multiplier_bp = param_bp(0)?;
-            Ok(EnemySkillAction::BounceAttack {
+            let primary_sp = raw_sp_milli(enemy_id, skill)?;
+            let multiplier_bp = raw_param_bp(enemy_id, skill, 0)?;
+            Ok(Some(EnemySkillAction::BounceAttack {
                 element: Element::Thunder,
                 primary_multiplier_bp: multiplier_bp,
                 primary_sp_hit_milli: primary_sp,
@@ -553,68 +476,119 @@ pub(super) fn resolve_verified_skill(
                 bounce_multiplier_bp: multiplier_bp,
                 bounce_sp_hit_milli: primary_sp / 5,
                 on_hit: None,
-            })
+            }))
         }
-        // 8001040 鸣雷造物: Thunder Single 250%, SP 10, 100% Shock (80% ATK, 2 turns)
-        ("8001040", "800104001") => Ok(EnemySkillAction::SingleAttack {
-            element: Element::Thunder,
-            multiplier_bp: param_bp(0)?,
-            sp_hit_milli: sp_milli()?,
-            on_hit: Some(EnemyOnHit::Dot {
+        _ => Ok(None),
+    }
+}
+
+fn resolve_verified_status_skill(
+    enemy_id: &str,
+    skill: &RawSkill,
+) -> Result<EnemySkillAction, BattleError> {
+    let single = |element: Element, on_hit: EnemyOnHit| {
+        Ok(EnemySkillAction::SingleAttack {
+            element,
+            multiplier_bp: raw_param_bp(enemy_id, skill, 0)?,
+            sp_hit_milli: raw_sp_milli(enemy_id, skill)?,
+            on_hit: Some(on_hit),
+        })
+    };
+    match (enemy_id, skill.id.as_str()) {
+        ("1002040", "100204001") => single(
+            Element::Physical,
+            EnemyOnHit::Debuff {
+                kind: EnemyDebuffKind::DefenseDown,
+                base_chance_bp: 10_000,
+                magnitude_bp: raw_param_bp(enemy_id, skill, 1)?,
+                turns: raw_param_turns(enemy_id, skill, 2)?,
+            },
+        ),
+        ("1002050", "100205001") => single(
+            Element::Physical,
+            EnemyOnHit::Dot {
+                element: Element::Physical,
+                scale: EnemyDotScale::TargetMaxHp(raw_param_u16_bp(enemy_id, skill, 2)?),
+                base_chance_bp: raw_param_bp(enemy_id, skill, 1)?,
+                turns: raw_param_turns(enemy_id, skill, 3)?,
+            },
+        ),
+        ("1022010", "102201001") => single(
+            Element::Ice,
+            EnemyOnHit::ActionDelay {
+                base_chance_bp: 10_000,
+                delay_bp: raw_param_u16_bp(enemy_id, skill, 1)?,
+            },
+        ),
+        ("1022020", "102202001") => single(
+            Element::Fire,
+            EnemyOnHit::Dot {
+                element: Element::Fire,
+                scale: EnemyDotScale::Attack(raw_param_u16_bp(enemy_id, skill, 3)?),
+                base_chance_bp: raw_param_bp(enemy_id, skill, 1)?,
+                turns: raw_param_turns(enemy_id, skill, 2)?,
+            },
+        ),
+        ("2002030", "200203001") => single(
+            Element::Physical,
+            EnemyOnHit::Reverberation {
+                base_chance_bp: raw_param_bp(enemy_id, skill, 1)?,
+                turns: raw_param_turns(enemy_id, skill, 2)?,
+                shake_delay_bp: 0,
+            },
+        ),
+        ("2011010", "201101001") => single(
+            Element::Fire,
+            EnemyOnHit::Debuff {
+                kind: EnemyDebuffKind::Weaken,
+                base_chance_bp: raw_param_bp(enemy_id, skill, 1)?,
+                magnitude_bp: raw_param_bp(enemy_id, skill, 2)?,
+                turns: raw_param_turns(enemy_id, skill, 3)?,
+            },
+        ),
+        ("2011020", "201102001") => single(
+            Element::Imaginary,
+            EnemyOnHit::Debuff {
+                kind: EnemyDebuffKind::Slow,
+                base_chance_bp: raw_param_bp(enemy_id, skill, 1)?,
+                magnitude_bp: raw_param_bp(enemy_id, skill, 2)?,
+                turns: raw_param_turns(enemy_id, skill, 3)?,
+            },
+        ),
+        ("8001040", "800104001") => single(
+            Element::Thunder,
+            EnemyOnHit::Dot {
                 element: Element::Thunder,
-                scale: EnemyDotScale::Attack(param_u16_bp(3)?),
-                base_chance_bp: param_bp(1)?,
-                turns: param_turns(2)?,
-            }),
-        }),
-        // 8001050 巽风造物: Wind Single 250%, SP 10, 100% WindShear (80% ATK, 2 turns)
-        ("8001050", "800105001") => Ok(EnemySkillAction::SingleAttack {
-            element: Element::Wind,
-            multiplier_bp: param_bp(0)?,
-            sp_hit_milli: sp_milli()?,
-            on_hit: Some(EnemyOnHit::Dot {
+                scale: EnemyDotScale::Attack(raw_param_u16_bp(enemy_id, skill, 3)?),
+                base_chance_bp: raw_param_bp(enemy_id, skill, 1)?,
+                turns: raw_param_turns(enemy_id, skill, 2)?,
+            },
+        ),
+        ("8001050", "800105001") => single(
+            Element::Wind,
+            EnemyOnHit::Dot {
                 element: Element::Wind,
-                scale: EnemyDotScale::Attack(param_u16_bp(3)?),
-                base_chance_bp: param_bp(1)?,
-                turns: param_turns(2)?,
-            }),
-        }),
-        // 3001010 惊梦剧团的弹簧荷官: Physical Single 250%, SP 10, 100% EffectResDown 20% (1 turn)
-        ("3001010", "300101001") => Ok(EnemySkillAction::SingleAttack {
-            element: Element::Physical,
-            multiplier_bp: param_bp(0)?,
-            sp_hit_milli: sp_milli()?,
-            on_hit: Some(EnemyOnHit::Debuff {
+                scale: EnemyDotScale::Attack(raw_param_u16_bp(enemy_id, skill, 3)?),
+                base_chance_bp: raw_param_bp(enemy_id, skill, 1)?,
+                turns: raw_param_turns(enemy_id, skill, 2)?,
+            },
+        ),
+        ("3001010", "300101001") => single(
+            Element::Physical,
+            EnemyOnHit::Debuff {
                 kind: EnemyDebuffKind::EffectResistanceDown,
                 base_chance_bp: 10_000,
-                magnitude_bp: param_bp(1)?,
-                turns: param_turns(2)?,
-            }),
-        }),
-        // 3011010 忆域迷因「视线无处不在」: Quantum Single 250%, SP 10, Action Delay 20%
-        ("3011010", "301101001") => Ok(EnemySkillAction::SingleAttack {
-            element: Element::Quantum,
-            multiplier_bp: param_bp(0)?,
-            sp_hit_milli: sp_milli()?,
-            on_hit: Some(EnemyOnHit::ActionDelay {
+                magnitude_bp: raw_param_bp(enemy_id, skill, 1)?,
+                turns: raw_param_turns(enemy_id, skill, 2)?,
+            },
+        ),
+        ("3011010", "301101001") => single(
+            Element::Quantum,
+            EnemyOnHit::ActionDelay {
                 base_chance_bp: 10_000,
-                delay_bp: param_u16_bp(1)?,
-            }),
-        }),
-        // 8011010 重子: Quantum Single 250%, SP 10 (prefers Distorter team target lock)
-        ("8011010", "801101001") => Ok(EnemySkillAction::SingleAttack {
-            element: Element::Quantum,
-            multiplier_bp: param_bp(0)?,
-            sp_hit_milli: sp_milli()?,
-            on_hit: None,
-        }),
-        // 8011020 反重子: Imaginary Single 250%, SP 10 (prefers Distorter team target lock)
-        ("8011020", "801102001") => Ok(EnemySkillAction::SingleAttack {
-            element: Element::Imaginary,
-            multiplier_bp: param_bp(0)?,
-            sp_hit_milli: sp_milli()?,
-            on_hit: None,
-        }),
+                delay_bp: raw_param_u16_bp(enemy_id, skill, 1)?,
+            },
+        ),
         _ => Err(BattleError::UnsupportedData(format!(
             "enemy {enemy_id} skill {}",
             skill.id
