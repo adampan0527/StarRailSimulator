@@ -1,6 +1,11 @@
 //! Lifecycle hook dispatch entry points for migrated official enemy modules.
 //! Dispatches to region modules first; returns false when an enemy still uses legacy resolve.rs hooks.
 
+mod attacked;
+mod break_recovered;
+mod defeated;
+mod weakness_broken;
+
 use crate::battle::{Battle, Kit};
 
 use super::{EnemyActionSelector, OfficialEnemyKit};

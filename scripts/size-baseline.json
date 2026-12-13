@@ -4,7 +4,7 @@
   "crates/battle-core/src/battle/official.rs": 2045,
   "crates/battle-core/src/battle/official/cyrene.rs": 1018,
   "crates/battle-core/src/battle/official/phainon.rs": 827,
-  "crates/battle-core/src/battle/resolve.rs": 12235,
+  "crates/battle-core/src/battle/resolve.rs": 9270,
   "crates/battle-core/src/battle/support.rs": 905,
   "crates/battle-core/tests/official_enemy_batch10.rs": 1364,
   "crates/battle-core/tests/official_enemy_batch4.rs": 1009,
