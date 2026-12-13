@@ -1,6 +1,10 @@
 //! Core attack notifications, generic enemy turn resolution, and attack submodules.
 
+mod damage;
+mod deal;
+mod flow;
 mod follow_up;
+mod hit;
 mod toughness;
 
 use crate::{

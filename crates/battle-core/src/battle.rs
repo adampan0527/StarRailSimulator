@@ -2551,16 +2551,4 @@ impl<'a> Battle<'a> {
             }
         }
     }
-
-    fn emit(&mut self, kind: EventKind, source: Option<usize>, target: Option<usize>) {
-        if let Some(events) = &mut self.log {
-            events.push(Event {
-                av_micros: self.av_micros,
-                wave_index: self.wave_index,
-                source_id: source.map(|unit| self.plan.units[unit].id.clone()),
-                target_id: target.map(|unit| self.plan.units[unit].id.clone()),
-                kind,
-            });
-        }
-    }
 }
