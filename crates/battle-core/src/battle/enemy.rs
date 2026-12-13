@@ -13,6 +13,7 @@ pub(super) mod luofu;
 mod on_hit;
 mod passive;
 pub(super) mod penacony;
+mod resolve;
 mod runtime;
 mod summons;
 
