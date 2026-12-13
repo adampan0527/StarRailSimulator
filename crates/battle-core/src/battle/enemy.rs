@@ -3,6 +3,7 @@
 
 pub(super) mod amphoreus;
 pub(super) mod apocalyptic_shadow;
+mod attack;
 mod boss;
 mod catalog;
 pub(super) mod erxiang;
