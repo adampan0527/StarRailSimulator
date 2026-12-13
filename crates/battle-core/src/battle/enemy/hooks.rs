@@ -4,6 +4,13 @@
 mod attacked;
 mod break_recovered;
 mod defeated;
+mod mechanics_1;
+mod mechanics_2;
+mod mechanics_3;
+mod mechanics_4;
+mod mechanics_5;
+mod mechanics_6;
+mod mechanics_7;
 mod weakness_broken;
 
 use crate::battle::{Battle, Kit};
