@@ -1,6 +1,4 @@
 {
-  "crates/battle-core/src/battle/combat_status.rs": 1666,
-  "crates/battle-core/src/battle/support.rs": 905,
   "crates/battle-core/tests/official_enemy_batch10.rs": 1364,
   "crates/battle-core/tests/official_enemy_batch4.rs": 1009,
   "crates/battle-core/tests/official_enemy_batch5.rs": 1316,
