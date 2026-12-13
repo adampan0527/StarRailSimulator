@@ -215,9 +215,9 @@ npm.cmd run check                                                       # 涉及
 | --- | --- | --- | --- |
 | 0 护栏与基线 | 已完成 | `ca8c1e5`, `abc07d3` | 25 个遗留文件基线 + 66 个 `too_many_lines` 棘轮；1,184 项测试通过，`m02 replay` SHA-256 `8265CF58…07243D1` |
 | 1 敌人骨架与试点 | 已完成 | `0615000`, `ad1fc56`, `192e2f2` | 抽离 `catalog`/`runtime`/`kit`/`hooks`/`on_hit`；完成空间站「黑塔」全 3 家族试点（`fragmentum`/`voidranger`/`swarm`），`enemy.rs` 降至 17,461 行，`resolve.rs` 降至 30,563 行 |
-| 2 存量敌人迁移 | 进行中（`enemy.rs` 已达标） | `9a5a1ca`..`25c42d6`（11 个提交） | 全部 6 大星球与末日幻影敌人、被动定义、状态初始化与召唤物已迁出；`enemy.rs` 20,180 → 630 行（已移出遗留基线，剩余 24 个），`resolve.rs` 31,117 → 23,383 行；下一步在阶段 3 同步迁出 `resolve.rs` 残余敌人钩子并拆分通用结算 |
-| 3 `resolve.rs` 通用拆分 | 未开始 | | |
-| 4 `battle.rs`、状态与角色 | 未开始 | | |
-| 5 测试重组 | 未开始 | | |
-| 6 应用层、前端与脚本 | 未开始 | | |
-| 7 收尾 | 未开始 | | |
+| 2 存量敌人迁移 | 已完成 | `9a5a1ca`..`25c42d6`（11 个提交） | 全部 6 大星球与末日幻影敌人、被动定义、状态初始化与召唤物已迁出；`enemy.rs` 20,180 → 630 行（已移出遗留基线，剩余 24 个），`resolve.rs` 31,117 → 23,383 行 |
+| 3 `resolve.rs` 通用拆分 | 已完成 | `253a2f2`, `955f128`, `0780b40`, `234ec8f`, `33d79f4`, `6c6af9a`, `89b7cb4`, `1249c8a`（8 个提交） | 迁出敌人技能结算 `enemy/resolve/`、阵营辅助 `enemy/{amphoreus,erxiang,apocalyptic_shadow}/helpers/`、Boss 机制 `enemy/boss/`、敌人攻击 `enemy/attack/` 与生命周期钩子 `enemy/hooks/`；拆出通用战斗模块 `battle/ability.rs`、`battle/attack/{hit,flow,damage,deal,toughness,follow_up}.rs`、`battle/defeat.rs`；`resolve.rs` 31,117 → 788 行（已移出遗留基线，剩余 23 个），消除原 `resolve.rs` 全部 16 处 `too_many_lines` |
+| 4 `battle.rs`、状态与角色 | 已完成 | `cfa9a0c`, `710340d`, `4f3fe82`, `23a92d6`（4 个提交） | 拆分 `battle.rs`（2,554 → 699 行，`queries.rs` + `turn/{start,command,advance}.rs`）、`official.rs`（2,045 → 314 行，`types.rs` + `mechanics.rs` + `mechanics/stats.rs`）、`cyrene.rs`（1,017 → 742 行，`cyrene/ode.rs`）、`phainon.rs`（827 → 618 行，`phainon/territory.rs`）、`combat_status.rs`（1,666 → 731 行，`enemy_debuffs.rs` + `periodic_effects.rs`）、`support.rs`（904 → 407 行，`support/offense.rs`），并拆短剩余全部 7 处生产 `too_many_lines`；`crates/battle-core/src/` 已无超限文件，遗留基线降至 17 个，生产代码 `too_many_lines` 清零 |
+| 5 测试重组 | 已完成 | `b519cb8`, `75c782c`, `405a76a`（3 个提交） | 合并 32 个 `official_enemy*.rs` 集成测试 crate 为单一 `tests/official_enemy/` crate（8 个超限文件拆至 ≤ 1,000 行）；拆分 `src-tauri/src/character_archive_tests.rs`（2,629 → 566 行，`teams_a.rs` + `teams_b.rs` + `archive_import.rs`）；消除全库剩余全部 34 处测试侧 `too_many_lines`，测试总数保持 1,184 项通过、测试编译耗时从 ~85s 降至 ~24s |
+| 6 应用层、前端与脚本 | 已完成 | `9fd8486`（1 个提交） | 拆分 `RelicPage.tsx`（→ `RelicEditor.tsx`）、`Timeline.tsx`（→ `timelineFormat.ts`）、`CharacterPage.tsx`（→ `CharacterForm.tsx`）、`characters.css` / `styles.css` / `team.css`、`scripts/m03/import-enemy-combat.mjs`（→ `enemy-combat-ai.mjs` + `enemy-combat-report.mjs`）与 `scripts/m03/characters.mjs`（→ `character-variant.mjs`）；全部 8 个前端/脚本超限文件清零 |
+| 7 收尾 | 已完成 | 见收尾提交 | `scripts/size-baseline.json` 清空为 `{}`（635 个受管文件、0 遗留文件），全工作区 `#[expect(clippy::too_many_lines)]` 清零（66 → 0），完整验证与 Release `.exe` 构建通过并推送至远端 |
