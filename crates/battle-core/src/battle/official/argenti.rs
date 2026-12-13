@@ -7,7 +7,7 @@ use crate::{
 
 use super::{
     super::{Battle, support::AllyBuffKind},
-    Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
 };
 
 #[cfg(test)]
@@ -234,7 +234,9 @@ impl Mechanics for Argenti {
             battle.gain_energy(actor, actor, TALENT_ENERGY * 1_000);
         }
     }
+}
 
+impl MechanicsStats for Argenti {
     fn crit_rate_bonus_bp(
         &self,
         battle: &Battle<'_>,

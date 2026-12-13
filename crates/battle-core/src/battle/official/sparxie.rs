@@ -11,7 +11,8 @@ use super::{
         elation::AhaInstant,
         resolve::{DamageTargetAura, ElationHit},
     },
-    CombatPath, Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    CombatPath, Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit,
+    SkillPoints,
 };
 
 #[cfg(test)]
@@ -364,19 +365,6 @@ impl Mechanics for Sparxie {
         Some(144)
     }
 
-    fn keeps_turn(&self, action: Action) -> bool {
-        action == Action::Skill
-    }
-
-    fn can_use_skill(&self, battle: &Battle<'_>, actor: usize) -> bool {
-        let state = &battle.units[actor].sparxie_state;
-        state.live_interactions[live_slot(battle, actor)] < self.live_limit
-    }
-
-    fn shared_skill_point_cost(&self, battle: &Battle<'_>, actor: usize, action: Action) -> u8 {
-        u8::from(action == Action::Skill && battle.units[actor].sparxie_state.thrill == 0)
-    }
-
     fn prepare_action(&self, battle: &mut Battle<'_>, actor: usize, action: Action) -> bool {
         if action != Action::Skill {
             return false;
@@ -505,16 +493,6 @@ impl Mechanics for Sparxie {
         battle.gain_energy(actor, actor, 5_000);
     }
 
-    fn ally_defense_ignore_bp(&self, battle: &Battle<'_>, _: usize) -> u32 {
-        battle.elation_ascension().map_or(0, |ascension| {
-            if ascension.innate_level == 2 {
-                2_000
-            } else {
-                1_500
-            }
-        })
-    }
-
     fn on_aha_instant_finished(&self, battle: &mut Battle<'_>, actor: usize) {
         if self.eidolon >= 1 {
             battle.add_punchline(actor, 5);
@@ -538,6 +516,63 @@ impl Mechanics for Sparxie {
                 unit.sparxie_state.ult_elation_expires = 0;
             }
         }
+    }
+
+    fn damage_target_aura(
+        &self,
+        battle: &Battle<'_>,
+        owner: usize,
+        actor: usize,
+    ) -> DamageTargetAura {
+        let resistance_down_bp =
+            if self.eidolon >= 1 && battle.is_targetable(owner) && battle.is_party_unit(actor) {
+                battle.current_punchline().min(10) * 150
+            } else {
+                0
+            };
+        DamageTargetAura {
+            resistance_down_bp,
+            ..DamageTargetAura::default()
+        }
+    }
+
+    fn dpr_priority(
+        &self,
+        _: &Battle<'_>,
+        _: usize,
+        action: Action,
+        _: Option<usize>,
+    ) -> Option<u8> {
+        match action {
+            Action::Skill => Some(1),
+            Action::Basic => Some(2),
+            _ => None,
+        }
+    }
+}
+
+impl MechanicsStats for Sparxie {
+    fn keeps_turn(&self, action: Action) -> bool {
+        action == Action::Skill
+    }
+
+    fn can_use_skill(&self, battle: &Battle<'_>, actor: usize) -> bool {
+        let state = &battle.units[actor].sparxie_state;
+        state.live_interactions[live_slot(battle, actor)] < self.live_limit
+    }
+
+    fn shared_skill_point_cost(&self, battle: &Battle<'_>, actor: usize, action: Action) -> u8 {
+        u8::from(action == Action::Skill && battle.units[actor].sparxie_state.thrill == 0)
+    }
+
+    fn ally_defense_ignore_bp(&self, battle: &Battle<'_>, _: usize) -> u32 {
+        battle.elation_ascension().map_or(0, |ascension| {
+            if ascension.innate_level == 2 {
+                2_000
+            } else {
+                1_500
+            }
+        })
     }
 
     fn personal_elation_bp(&self, battle: &Battle<'_>, actor: usize) -> u32 {
@@ -577,39 +612,7 @@ impl Mechanics for Sparxie {
         }
     }
 
-    fn damage_target_aura(
-        &self,
-        battle: &Battle<'_>,
-        owner: usize,
-        actor: usize,
-    ) -> DamageTargetAura {
-        let resistance_down_bp =
-            if self.eidolon >= 1 && battle.is_targetable(owner) && battle.is_party_unit(actor) {
-                battle.current_punchline().min(10) * 150
-            } else {
-                0
-            };
-        DamageTargetAura {
-            resistance_down_bp,
-            ..DamageTargetAura::default()
-        }
-    }
-
     fn resistance_penetration_bp(&self, _: &Battle<'_>, _: usize, _: Element) -> u32 {
         2_000 * u32::from(self.eidolon == 6)
-    }
-
-    fn dpr_priority(
-        &self,
-        _: &Battle<'_>,
-        _: usize,
-        action: Action,
-        _: Option<usize>,
-    ) -> Option<u8> {
-        match action {
-            Action::Skill => Some(1),
-            Action::Basic => Some(2),
-            _ => None,
-        }
     }
 }

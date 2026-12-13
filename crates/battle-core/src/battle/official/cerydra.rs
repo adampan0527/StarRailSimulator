@@ -11,7 +11,8 @@ use super::{
         resolve::DamageTargetAura,
         support::{AllyBuffKind, percentage_of},
     },
-    CombatPath, Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    CombatPath, Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit,
+    SkillPoints,
 };
 
 #[cfg(test)]
@@ -275,10 +276,6 @@ impl Mechanics for Cerydra {
         }
     }
 
-    fn tracks_skill_copies(&self) -> bool {
-        true
-    }
-
     fn before_ally_skill_copy(
         &self,
         battle: &mut Battle<'_>,
@@ -381,25 +378,6 @@ impl Mechanics for Cerydra {
         }
     }
 
-    fn ally_attack_bonus_flat(&self, battle: &Battle<'_>, owner: usize, target: usize) -> u32 {
-        if holder(battle, owner) == Some(target) {
-            percentage_of(
-                battle.effective_attack_excluding(owner, Some(owner)),
-                self.merit_atk_bp,
-            )
-        } else {
-            0
-        }
-    }
-
-    fn ally_skill_crit_damage_bp(&self, battle: &Battle<'_>, owner: usize, actor: usize) -> u32 {
-        self.peerage_crit_bp * u32::from(peerage(battle, owner, actor))
-    }
-
-    fn ally_skill_defense_ignore_bp(&self, battle: &Battle<'_>, owner: usize, actor: usize) -> u32 {
-        2_000 * u32::from(self.eidolon >= 1 && peerage(battle, owner, actor))
-    }
-
     fn damage_target_aura(
         &self,
         battle: &Battle<'_>,
@@ -418,6 +396,56 @@ impl Mechanics for Cerydra {
             defense_down_bp: 1_600 * u32::from(self.eidolon >= 1 && holder == Some(actor)),
             ..DamageTargetAura::default()
         }
+    }
+
+    fn dpr_priority(
+        &self,
+        battle: &Battle<'_>,
+        owner: usize,
+        action: Action,
+        target: Option<usize>,
+    ) -> Option<u8> {
+        let recipient = preferred_holder(battle, owner);
+        match action {
+            Action::Skill
+                if target == Some(recipient)
+                    && (holder(battle, owner) != Some(recipient)
+                        || (self.vici
+                            && battle.ally_buff_value(
+                                owner,
+                                recipient,
+                                AllyBuffKind::SpeedFlat,
+                            ) == 0)) =>
+            {
+                Some(1)
+            }
+            _ => None,
+        }
+    }
+}
+
+impl MechanicsStats for Cerydra {
+    fn tracks_skill_copies(&self) -> bool {
+        true
+    }
+
+    fn ally_attack_bonus_flat(&self, battle: &Battle<'_>, owner: usize, target: usize) -> u32 {
+        if holder(battle, owner) == Some(target) {
+            percentage_of(
+                battle.effective_attack_excluding(owner, Some(owner)),
+                self.merit_atk_bp,
+            )
+        } else {
+            0
+        }
+    }
+
+    fn ally_skill_crit_damage_bp(&self, battle: &Battle<'_>, owner: usize, actor: usize) -> u32 {
+        self.peerage_crit_bp * u32::from(peerage(battle, owner, actor))
+    }
+
+    fn ally_skill_defense_ignore_bp(&self, battle: &Battle<'_>, owner: usize, actor: usize) -> u32 {
+        2_000 * u32::from(self.eidolon >= 1 && peerage(battle, owner, actor))
     }
 
     fn ally_damage_bonus_bp(
@@ -458,31 +486,6 @@ impl Mechanics for Cerydra {
             1_800 * (battle.effective_attack(owner).saturating_sub(2_000) / 100).min(20)
         } else {
             0
-        }
-    }
-
-    fn dpr_priority(
-        &self,
-        battle: &Battle<'_>,
-        owner: usize,
-        action: Action,
-        target: Option<usize>,
-    ) -> Option<u8> {
-        let recipient = preferred_holder(battle, owner);
-        match action {
-            Action::Skill
-                if target == Some(recipient)
-                    && (holder(battle, owner) != Some(recipient)
-                        || (self.vici
-                            && battle.ally_buff_value(
-                                owner,
-                                recipient,
-                                AllyBuffKind::SpeedFlat,
-                            ) == 0)) =>
-            {
-                Some(1)
-            }
-            _ => None,
         }
     }
 }

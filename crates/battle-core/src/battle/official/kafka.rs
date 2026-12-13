@@ -7,7 +7,7 @@ use crate::{
 
 use super::{
     super::{Battle, periodic::DotEvent, resolve::FollowUpAttack},
-    Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
 };
 
 #[cfg(test)]
@@ -354,7 +354,9 @@ impl Mechanics for Kafka {
             battle.gain_energy(owner, owner, E4_ENERGY_MILLI);
         }
     }
+}
 
+impl MechanicsStats for Kafka {
     fn ally_attack_bonus_bp(&self, battle: &Battle<'_>, _owner: usize, target: usize) -> u32 {
         if self.enhanced
             && self.torture

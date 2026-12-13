@@ -7,7 +7,7 @@ use crate::{
 
 use super::{
     super::{Battle, resolve::FollowUpAttack, support::AllyBuffKind},
-    Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
 };
 
 #[cfg(test)]
@@ -342,12 +342,6 @@ impl Mechanics for Ashveil {
         }
     }
 
-    fn can_execute_follow_up(&self, battle: &Battle<'_>, owner: usize) -> bool {
-        battle.is_targetable(owner)
-            && !battle.is_crowd_controlled(owner)
-            && battle.units[owner].ashveil_state.charges > 0
-    }
-
     fn before_follow_up(&self, battle: &mut Battle<'_>, owner: usize) {
         let remaining = battle.units[owner].ashveil_state.charges.saturating_sub(1);
         set_charges(battle, owner, remaining);
@@ -414,6 +408,14 @@ impl Mechanics for Ashveil {
 
     fn additional_debuff_count(&self, battle: &Battle<'_>, owner: usize, target: usize) -> usize {
         usize::from(battle.is_targetable(owner) && bait(battle, owner) == Some(target))
+    }
+}
+
+impl MechanicsStats for Ashveil {
+    fn can_execute_follow_up(&self, battle: &Battle<'_>, owner: usize) -> bool {
+        battle.is_targetable(owner)
+            && !battle.is_crowd_controlled(owner)
+            && battle.units[owner].ashveil_state.charges > 0
     }
 
     fn target_defense_down_bp(&self, battle: &Battle<'_>, owner: usize, _: usize) -> u32 {

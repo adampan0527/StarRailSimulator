@@ -10,7 +10,7 @@ use super::{
         Battle,
         support::{AllyBuffKind, percentage_of},
     },
-    Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
 };
 
 #[cfg(test)]
@@ -337,21 +337,6 @@ impl Mechanics for Sunday {
         }
     }
 
-    fn ally_crit_damage_bonus_bp(&self, battle: &Battle<'_>, owner: usize, target: usize) -> u32 {
-        Self::beatified(battle, owner, target).map_or(0, |blessing| blessing.bonus_crit_damage_bp)
-    }
-
-    fn ally_damage_bonus_bp(
-        &self,
-        battle: &Battle<'_>,
-        owner: usize,
-        target: usize,
-        _element: Element,
-    ) -> u32 {
-        E2_DAMAGE_BP
-            * u32::from(self.eidolon >= 2 && Self::beatified(battle, owner, target).is_some())
-    }
-
     fn dpr_priority(
         &self,
         battle: &Battle<'_>,
@@ -368,5 +353,22 @@ impl Mechanics for Sunday {
             Action::Skill | Action::EnhancedSkill => Some(2),
             Action::Basic | Action::EnhancedUltimate => None,
         }
+    }
+}
+
+impl MechanicsStats for Sunday {
+    fn ally_crit_damage_bonus_bp(&self, battle: &Battle<'_>, owner: usize, target: usize) -> u32 {
+        Self::beatified(battle, owner, target).map_or(0, |blessing| blessing.bonus_crit_damage_bp)
+    }
+
+    fn ally_damage_bonus_bp(
+        &self,
+        battle: &Battle<'_>,
+        owner: usize,
+        target: usize,
+        _element: Element,
+    ) -> u32 {
+        E2_DAMAGE_BP
+            * u32::from(self.eidolon >= 2 && Self::beatified(battle, owner, target).is_some())
     }
 }

@@ -12,7 +12,7 @@ use super::{
         resolve::{FollowUpAttack, FollowUpBounces},
         support::{AllyBuffKind, percentage_of},
     },
-    Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
 };
 
 #[cfg(test)]
@@ -233,10 +233,6 @@ impl Mechanics for Yunli {
         Some(ULTIMATE_COST * 1_000..=ENERGY_CAP * 1_000)
     }
 
-    fn can_use_ultimate(&self, battle: &Battle<'_>, actor: usize) -> bool {
-        !parrying(battle, actor) && !battle.is_crowd_controlled(actor)
-    }
-
     fn dpr_priority(
         &self,
         _: &Battle<'_>,
@@ -290,14 +286,6 @@ impl Mechanics for Yunli {
 
     fn on_defeated(&self, battle: &mut Battle<'_>, actor: usize) {
         end_parry(battle, actor);
-    }
-
-    fn taunts_enemy(&self, battle: &Battle<'_>, owner: usize, enemy: usize) -> bool {
-        parrying(battle, owner)
-            && battle.units[enemy]
-                .debuffs
-                .iter()
-                .any(|debuff| debuff.kind == DebuffKind::Taunt && debuff.source == owner)
     }
 
     fn after_enemy_attack_seen(
@@ -377,6 +365,20 @@ impl Mechanics for Yunli {
                 Some(E4),
             );
         }
+    }
+}
+
+impl MechanicsStats for Yunli {
+    fn can_use_ultimate(&self, battle: &Battle<'_>, actor: usize) -> bool {
+        !parrying(battle, actor) && !battle.is_crowd_controlled(actor)
+    }
+
+    fn taunts_enemy(&self, battle: &Battle<'_>, owner: usize, enemy: usize) -> bool {
+        parrying(battle, owner)
+            && battle.units[enemy]
+                .debuffs
+                .iter()
+                .any(|debuff| debuff.kind == DebuffKind::Taunt && debuff.source == owner)
     }
 
     fn immune_to_enemy_control(&self, battle: &Battle<'_>, actor: usize) -> bool {

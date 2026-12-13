@@ -10,7 +10,7 @@ use super::{
         Battle,
         periodic::{DotEvent, DotScale, SkillDot},
     },
-    Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
 };
 
 #[cfg(test)]
@@ -224,7 +224,9 @@ impl Mechanics for Guinaifen {
             battle.apply_vulnerability(owner, target, amount, self.firekiss_turns);
         }
     }
+}
 
+impl MechanicsStats for Guinaifen {
     fn damage_bonus_bp(
         &self,
         battle: &Battle<'_>,

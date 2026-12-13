@@ -7,7 +7,8 @@ use crate::{
 
 use super::{
     super::{Battle, SummonTurn, resolve::DamageTargetAura, support::AllyBuffKind},
-    CombatPath, Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    CombatPath, Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit,
+    SkillPoints,
 };
 
 #[cfg(test)]
@@ -447,37 +448,6 @@ impl Mechanics for Permansor {
         clear_bond(battle, owner);
     }
 
-    fn damage_comes_from_summon(
-        &self,
-        battle: &Battle<'_>,
-        actor: usize,
-        _: Option<Action>,
-        kind: DamageKind,
-    ) -> bool {
-        kind == DamageKind::FollowUp && battle.units[actor].permansor_state.dragon_attacking
-    }
-
-    fn assisted_damage_comes_from_summon(&self, battle: &Battle<'_>, owner: usize) -> bool {
-        battle.units[owner].permansor_state.dragon_attacking
-    }
-
-    fn ally_attack_bonus_flat(&self, battle: &Battle<'_>, owner: usize, target: usize) -> u32 {
-        if self.attack_trace && bondmate(battle, owner) == Some(target) {
-            battle.units[owner].permansor_state.bond_attack_flat
-        } else {
-            0
-        }
-    }
-
-    fn ally_damage_reduction_bp_for_target(
-        &self,
-        battle: &Battle<'_>,
-        owner: usize,
-        target: usize,
-    ) -> u32 {
-        2_000 * u32::from(self.eidolon >= 4 && bondmate(battle, owner) == Some(target))
-    }
-
     fn damage_target_aura(
         &self,
         battle: &Battle<'_>,
@@ -515,5 +485,38 @@ impl Mechanics for Permansor {
                 )
             });
         (target == preferred).then_some(2)
+    }
+}
+
+impl MechanicsStats for Permansor {
+    fn damage_comes_from_summon(
+        &self,
+        battle: &Battle<'_>,
+        actor: usize,
+        _: Option<Action>,
+        kind: DamageKind,
+    ) -> bool {
+        kind == DamageKind::FollowUp && battle.units[actor].permansor_state.dragon_attacking
+    }
+
+    fn assisted_damage_comes_from_summon(&self, battle: &Battle<'_>, owner: usize) -> bool {
+        battle.units[owner].permansor_state.dragon_attacking
+    }
+
+    fn ally_attack_bonus_flat(&self, battle: &Battle<'_>, owner: usize, target: usize) -> u32 {
+        if self.attack_trace && bondmate(battle, owner) == Some(target) {
+            battle.units[owner].permansor_state.bond_attack_flat
+        } else {
+            0
+        }
+    }
+
+    fn ally_damage_reduction_bp_for_target(
+        &self,
+        battle: &Battle<'_>,
+        owner: usize,
+        target: usize,
+    ) -> u32 {
+        2_000 * u32::from(self.eidolon >= 4 && bondmate(battle, owner) == Some(target))
     }
 }

@@ -12,7 +12,8 @@ use super::{
         resolve::{ElationHit, PendingAttack},
         support::AllyBuffKind,
     },
-    CombatPath, Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    CombatPath, Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit,
+    SkillPoints,
 };
 
 #[cfg(test)]
@@ -297,14 +298,6 @@ impl Mechanics for AventurineSurf {
         Some(156)
     }
 
-    fn certified_banger_duration(&self) -> u32 {
-        3
-    }
-
-    fn aha_flat_speed_micros(&self, battle: &Battle<'_>, actor: usize) -> u64 {
-        battle.units[actor].aventurine_surf_state.aha_speed_micros
-    }
-
     fn on_aha_instant_finished(&self, battle: &mut Battle<'_>, actor: usize) {
         battle.units[actor].aventurine_surf_state.aha_speed_micros = 0;
     }
@@ -491,6 +484,16 @@ impl Mechanics for AventurineSurf {
         if self.eidolon >= 2 {
             self.gain_heat(battle, actor, 4);
         }
+    }
+}
+
+impl MechanicsStats for AventurineSurf {
+    fn certified_banger_duration(&self) -> u32 {
+        3
+    }
+
+    fn aha_flat_speed_micros(&self, battle: &Battle<'_>, actor: usize) -> u64 {
+        battle.units[actor].aventurine_surf_state.aha_speed_micros
     }
 
     fn primary_attack_counts_as_follow_up(

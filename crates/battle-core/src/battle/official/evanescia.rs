@@ -7,7 +7,7 @@ use crate::{
 
 use super::{
     super::{Battle, elation::AhaInstant, resolve::ElationHit, support::percentage_of},
-    Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
 };
 
 #[cfg(test)]
@@ -299,55 +299,6 @@ impl Mechanics for Evanescia {
         (action == Action::Ultimate).then_some(ULTIMATE_COST_MILLI..=ENERGY_CAP * 1_000)
     }
 
-    fn elation_from_crit_damage_bp(&self, crit_damage_bp: u32) -> u32 {
-        percentage_of(crit_damage_bp, self.elation_from_crit_bp)
-    }
-
-    fn crit_rate_bonus_bp(
-        &self,
-        _: &Battle<'_>,
-        _: usize,
-        _: usize,
-        _: Option<Action>,
-        _: DamageKind,
-    ) -> u32 {
-        3_000 * u32::from(self.watch_all_revels)
-    }
-
-    fn crit_damage_bonus_bp(
-        &self,
-        _: &Battle<'_>,
-        _: usize,
-        _: usize,
-        _: Option<Action>,
-        _: DamageKind,
-    ) -> u32 {
-        3_600 * u32::from(self.eidolon >= 2)
-    }
-
-    fn resistance_penetration_bp(&self, _: &Battle<'_>, _: usize, _: Element) -> u32 {
-        2_000 * u32::from(self.eidolon >= 1)
-    }
-
-    fn defense_ignore_bp(&self, battle: &Battle<'_>, _: usize, _: usize) -> u32 {
-        let ascension = battle
-            .elation_ascension()
-            .map_or(0, |form| if form.innate_level >= 2 { 2_400 } else { 1_000 });
-        ascension + 1_500 * u32::from(self.eidolon >= 4)
-    }
-
-    fn certified_banger_duration(&self) -> u32 {
-        2 + u32::from(self.eidolon == 6)
-    }
-
-    fn ally_merrymake_bp(&self, battle: &Battle<'_>, source: usize, actor: usize) -> u32 {
-        if source == actor && self.eidolon == 6 {
-            1_500 + 200 * (battle.certified_banger(actor).unwrap_or(0).min(1_000) / 100)
-        } else {
-            0
-        }
-    }
-
     fn on_energy_gained(&self, battle: &mut Battle<'_>, actor: usize, milli: u32) {
         self.add_fox_energy(battle, actor, milli);
         if !battle.units[actor].evanescia_state.conversion_in_progress {
@@ -421,10 +372,6 @@ impl Mechanics for Evanescia {
         // A queued attack without a surviving target was dropped by the old wave.
         battle.units[actor].evanescia_state.fox_queued = false;
         self.queue_fox(battle, actor);
-    }
-
-    fn can_execute_follow_up(&self, battle: &Battle<'_>, actor: usize) -> bool {
-        battle.units[actor].evanescia_state.pending_fox_attacks > 0
     }
 
     fn before_follow_up(&self, battle: &mut Battle<'_>, actor: usize) {
@@ -564,6 +511,61 @@ impl Mechanics for Evanescia {
         battle.add_punchline(actor, self.skill_punchline);
         battle.notify_attack(actor, Action::Skill, target);
         true
+    }
+}
+
+impl MechanicsStats for Evanescia {
+    fn elation_from_crit_damage_bp(&self, crit_damage_bp: u32) -> u32 {
+        percentage_of(crit_damage_bp, self.elation_from_crit_bp)
+    }
+
+    fn crit_rate_bonus_bp(
+        &self,
+        _: &Battle<'_>,
+        _: usize,
+        _: usize,
+        _: Option<Action>,
+        _: DamageKind,
+    ) -> u32 {
+        3_000 * u32::from(self.watch_all_revels)
+    }
+
+    fn crit_damage_bonus_bp(
+        &self,
+        _: &Battle<'_>,
+        _: usize,
+        _: usize,
+        _: Option<Action>,
+        _: DamageKind,
+    ) -> u32 {
+        3_600 * u32::from(self.eidolon >= 2)
+    }
+
+    fn resistance_penetration_bp(&self, _: &Battle<'_>, _: usize, _: Element) -> u32 {
+        2_000 * u32::from(self.eidolon >= 1)
+    }
+
+    fn defense_ignore_bp(&self, battle: &Battle<'_>, _: usize, _: usize) -> u32 {
+        let ascension = battle
+            .elation_ascension()
+            .map_or(0, |form| if form.innate_level >= 2 { 2_400 } else { 1_000 });
+        ascension + 1_500 * u32::from(self.eidolon >= 4)
+    }
+
+    fn certified_banger_duration(&self) -> u32 {
+        2 + u32::from(self.eidolon == 6)
+    }
+
+    fn ally_merrymake_bp(&self, battle: &Battle<'_>, source: usize, actor: usize) -> u32 {
+        if source == actor && self.eidolon == 6 {
+            1_500 + 200 * (battle.certified_banger(actor).unwrap_or(0).min(1_000) / 100)
+        } else {
+            0
+        }
+    }
+
+    fn can_execute_follow_up(&self, battle: &Battle<'_>, actor: usize) -> bool {
+        battle.units[actor].evanescia_state.pending_fox_attacks > 0
     }
 
     fn damage_multiplier_bp(

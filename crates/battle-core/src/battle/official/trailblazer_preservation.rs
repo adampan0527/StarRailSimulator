@@ -11,7 +11,7 @@ use super::{
         combat_status::DebuffKind,
         support::{AllyBuffKind, percentage_of},
     },
-    Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
 };
 
 #[cfg(test)]
@@ -359,13 +359,6 @@ impl Mechanics for PreservationTrailblazer {
         gain_magma_will(battle, actor);
     }
 
-    fn taunts_enemy(&self, battle: &Battle<'_>, owner: usize, enemy: usize) -> bool {
-        battle.units[enemy]
-            .debuffs
-            .iter()
-            .any(|debuff| debuff.kind == DebuffKind::Taunt && debuff.source == owner)
-    }
-
     fn on_ally_turn_opening(
         &self,
         battle: &mut Battle<'_>,
@@ -401,6 +394,15 @@ impl Mechanics for PreservationTrailblazer {
                 .preservation_trailblazer_state
                 .shielded_turn = false;
         }
+    }
+}
+
+impl MechanicsStats for PreservationTrailblazer {
+    fn taunts_enemy(&self, battle: &Battle<'_>, owner: usize, enemy: usize) -> bool {
+        battle.units[enemy]
+            .debuffs
+            .iter()
+            .any(|debuff| debuff.kind == DebuffKind::Taunt && debuff.source == owner)
     }
 
     fn incoming_damage_reduction_bp(

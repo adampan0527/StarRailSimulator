@@ -7,7 +7,7 @@ use crate::{
 
 use super::{
     super::{Battle, combat_status::DebuffKind, support::percentage_of},
-    Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
 };
 
 #[cfg(test)]
@@ -317,6 +317,7 @@ impl Mechanics for Mydei {
             battle.units[actor].mydei_state.cyrene_godslayer_crit_bp = 0;
         }
     }
+
     fn on_battle_start(&self, battle: &mut Battle<'_>, actor: usize) {
         if self.bloodied_chiton {
             battle.units[actor].mydei_state.chiton_steps = battle
@@ -328,10 +329,6 @@ impl Mechanics for Mydei {
         if self.eidolon == 6 {
             Self::set_vendetta(battle, actor, true);
         }
-    }
-
-    fn can_use_basic(&self, battle: &Battle<'_>, actor: usize) -> bool {
-        !battle.units[actor].mydei_state.vendetta
     }
 
     fn forced_action_target(
@@ -458,13 +455,6 @@ impl Mechanics for Mydei {
         }
     }
 
-    fn taunts_enemy(&self, battle: &Battle<'_>, owner: usize, enemy: usize) -> bool {
-        battle.units[enemy]
-            .debuffs
-            .iter()
-            .any(|status| status.kind == DebuffKind::Taunt && status.source == owner)
-    }
-
     fn after_hp_spent(&self, battle: &mut Battle<'_>, actor: usize, amount: u32) {
         let max_hp = battle.effective_max_hp(actor);
         Self::gain_charge(battle, actor, charge_milli(amount, max_hp, 10_000));
@@ -535,6 +525,29 @@ impl Mechanics for Mydei {
         battle.units[actor].mydei_state.marked_target = None;
     }
 
+    fn dpr_priority(
+        &self,
+        _: &Battle<'_>,
+        _: usize,
+        action: Action,
+        _: Option<usize>,
+    ) -> Option<u8> {
+        (action == Action::Skill).then_some(1)
+    }
+}
+
+impl MechanicsStats for Mydei {
+    fn can_use_basic(&self, battle: &Battle<'_>, actor: usize) -> bool {
+        !battle.units[actor].mydei_state.vendetta
+    }
+
+    fn taunts_enemy(&self, battle: &Battle<'_>, owner: usize, enemy: usize) -> bool {
+        battle.units[enemy]
+            .debuffs
+            .iter()
+            .any(|status| status.kind == DebuffKind::Taunt && status.source == owner)
+    }
+
     fn max_hp_multiplier_bp(&self, battle: &Battle<'_>, actor: usize) -> u32 {
         10_000 + self.vendetta_hp_bp * u32::from(battle.units[actor].mydei_state.vendetta)
     }
@@ -576,15 +589,5 @@ impl Mechanics for Mydei {
 
     fn defense_ignore_bp(&self, battle: &Battle<'_>, actor: usize, _: usize) -> u32 {
         u32::from(self.eidolon >= 2 && battle.units[actor].mydei_state.vendetta) * 1_500
-    }
-
-    fn dpr_priority(
-        &self,
-        _: &Battle<'_>,
-        _: usize,
-        action: Action,
-        _: Option<usize>,
-    ) -> Option<u8> {
-        (action == Action::Skill).then_some(1)
     }
 }

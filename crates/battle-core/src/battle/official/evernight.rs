@@ -7,8 +7,8 @@ use crate::{
 
 use super::{
     super::{Battle, SummonTurn, resolve::DamageTargetAura, support::percentage_of},
-    CombatPath, Mechanics, MemospriteProfile, OfficialAbility, OfficialCharacter, OfficialKit,
-    SkillPoints,
+    CombatPath, Mechanics, MechanicsStats, MemospriteProfile, OfficialAbility, OfficialCharacter,
+    OfficialKit, SkillPoints,
 };
 
 #[cfg(test)]
@@ -321,18 +321,6 @@ impl Mechanics for Evernight {
         })
     }
 
-    fn memosprite_immune_to_enemy_control(&self, _: &Battle<'_>, _: usize) -> bool {
-        true
-    }
-
-    fn memosprite_aggro_multiplier_bp(&self) -> u32 {
-        40_000
-    }
-
-    fn tracks_active_abilities(&self) -> bool {
-        self.rouse_the_flame || self.dark_the_night
-    }
-
     fn on_active_ability(&self, battle: &mut Battle<'_>, owner: usize, actor: usize) {
         if self.dark_the_night && pair_member(battle, owner, actor) {
             let cost = percentage_of(battle.units[actor].hp, 500);
@@ -470,6 +458,51 @@ impl Mechanics for Evernight {
         self.gain_memoria(battle, owner, 2);
     }
 
+    fn damage_target_aura(
+        &self,
+        battle: &Battle<'_>,
+        owner: usize,
+        actor: usize,
+    ) -> DamageTargetAura {
+        if !battle.is_targetable(owner) || !battle.is_party_unit(actor) {
+            return DamageTargetAura::default();
+        }
+        DamageTargetAura {
+            vulnerability_bp: u32::from(self.riddle_vulnerability_bp)
+                * u32::from(battle.units[owner].evernight_state.darkest_riddle.is_some()),
+            resistance_down_bp: 2_000 * u32::from(self.eidolon == 6),
+            ..DamageTargetAura::default()
+        }
+    }
+
+    fn dpr_priority(
+        &self,
+        _: &Battle<'_>,
+        _: usize,
+        action: Action,
+        _: Option<usize>,
+    ) -> Option<u8> {
+        match action {
+            Action::Ultimate => Some(0),
+            Action::Skill => Some(2),
+            _ => None,
+        }
+    }
+}
+
+impl MechanicsStats for Evernight {
+    fn memosprite_immune_to_enemy_control(&self, _: &Battle<'_>, _: usize) -> bool {
+        true
+    }
+
+    fn memosprite_aggro_multiplier_bp(&self) -> u32 {
+        40_000
+    }
+
+    fn tracks_active_abilities(&self) -> bool {
+        self.rouse_the_flame || self.dark_the_night
+    }
+
     fn immune_to_enemy_control(&self, battle: &Battle<'_>, owner: usize) -> bool {
         let state = &battle.units[owner].evernight_state;
         state.darkest_riddle.is_some() || state.memoria >= MEMORIA_THRESHOLD
@@ -554,36 +587,5 @@ impl Mechanics for Evernight {
         battle
             .memosprite_owner(actor)
             .map_or(0, |master| 2_500 + 2_500 * u32::from(master == owner))
-    }
-
-    fn damage_target_aura(
-        &self,
-        battle: &Battle<'_>,
-        owner: usize,
-        actor: usize,
-    ) -> DamageTargetAura {
-        if !battle.is_targetable(owner) || !battle.is_party_unit(actor) {
-            return DamageTargetAura::default();
-        }
-        DamageTargetAura {
-            vulnerability_bp: u32::from(self.riddle_vulnerability_bp)
-                * u32::from(battle.units[owner].evernight_state.darkest_riddle.is_some()),
-            resistance_down_bp: 2_000 * u32::from(self.eidolon == 6),
-            ..DamageTargetAura::default()
-        }
-    }
-
-    fn dpr_priority(
-        &self,
-        _: &Battle<'_>,
-        _: usize,
-        action: Action,
-        _: Option<usize>,
-    ) -> Option<u8> {
-        match action {
-            Action::Ultimate => Some(0),
-            Action::Skill => Some(2),
-            _ => None,
-        }
     }
 }

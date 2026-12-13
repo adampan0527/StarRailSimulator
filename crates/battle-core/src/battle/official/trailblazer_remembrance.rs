@@ -7,8 +7,8 @@ use crate::{
 
 use super::{
     super::{Battle, SummonTurn, support::percentage_of},
-    CombatPath, Mechanics, MemospriteProfile, OfficialAbility, OfficialCharacter, OfficialKit,
-    SkillPoints,
+    CombatPath, Mechanics, MechanicsStats, MemospriteProfile, OfficialAbility, OfficialCharacter,
+    OfficialKit, SkillPoints,
 };
 
 #[cfg(test)]
@@ -509,6 +509,18 @@ impl Mechanics for RemembranceTrailblazer {
         }
     }
 
+    fn dpr_priority(
+        &self,
+        battle: &Battle<'_>,
+        owner: usize,
+        action: Action,
+        _: Option<usize>,
+    ) -> Option<u8> {
+        (action == Action::Skill && battle.active_memosprite(owner).is_none()).then_some(1)
+    }
+}
+
+impl MechanicsStats for RemembranceTrailblazer {
     fn ally_crit_damage_bonus_bp(&self, battle: &Battle<'_>, owner: usize, _: usize) -> u32 {
         battle.active_memosprite(owner).map_or(0, |sprite| {
             let crit = battle.effective_crit_damage_bp_without(sprite, Some(owner));
@@ -537,15 +549,5 @@ impl Mechanics for RemembranceTrailblazer {
 
     fn memosprite_guarantees_critical(&self, origin: Option<Action>) -> bool {
         self.eidolon >= 6 && origin == Some(Action::Ultimate)
-    }
-
-    fn dpr_priority(
-        &self,
-        battle: &Battle<'_>,
-        owner: usize,
-        action: Action,
-        _: Option<usize>,
-    ) -> Option<u8> {
-        (action == Action::Skill && battle.active_memosprite(owner).is_none()).then_some(1)
     }
 }

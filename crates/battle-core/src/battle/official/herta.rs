@@ -6,7 +6,9 @@ use crate::{
 };
 
 use super::super::Battle;
-use super::{Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints};
+use super::{
+    Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+};
 
 #[cfg(test)]
 mod tests;
@@ -115,31 +117,6 @@ fn hit(multiplier_bp: u16, toughness: u16) -> Effect {
 }
 
 impl Mechanics for Herta {
-    fn damage_bonus_bp(
-        &self,
-        battle: &Battle<'_>,
-        _actor: usize,
-        target: usize,
-        action: Option<Action>,
-        kind: DamageKind,
-    ) -> u32 {
-        match (action, kind) {
-            (_, DamageKind::FollowUp) if self.eidolon >= 4 => 1_000,
-            (Some(Action::Skill), DamageKind::Direct) => {
-                let (hp, max_hp) = battle.hp(target);
-                if u64::from(hp) * 2 >= u64::from(max_hp) {
-                    self.high_hp_skill_bonus_bp
-                } else {
-                    0
-                }
-            }
-            (Some(Action::Ultimate), DamageKind::Direct) if battle.is_frozen(target) => {
-                self.frozen_ultimate_bonus_bp
-            }
-            _ => 0,
-        }
-    }
-
     fn after_attack_hit(
         &self,
         battle: &mut Battle<'_>,
@@ -199,6 +176,33 @@ impl Mechanics for Herta {
                 origin,
                 5_000,
             );
+        }
+    }
+}
+
+impl MechanicsStats for Herta {
+    fn damage_bonus_bp(
+        &self,
+        battle: &Battle<'_>,
+        _actor: usize,
+        target: usize,
+        action: Option<Action>,
+        kind: DamageKind,
+    ) -> u32 {
+        match (action, kind) {
+            (_, DamageKind::FollowUp) if self.eidolon >= 4 => 1_000,
+            (Some(Action::Skill), DamageKind::Direct) => {
+                let (hp, max_hp) = battle.hp(target);
+                if u64::from(hp) * 2 >= u64::from(max_hp) {
+                    self.high_hp_skill_bonus_bp
+                } else {
+                    0
+                }
+            }
+            (Some(Action::Ultimate), DamageKind::Direct) if battle.is_frozen(target) => {
+                self.frozen_ultimate_bonus_bp
+            }
+            _ => 0,
         }
     }
 }

@@ -6,7 +6,8 @@ use crate::{
 };
 
 use super::{
-    super::Battle, Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    super::Battle, Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit,
+    SkillPoints,
 };
 
 #[cfg(test)]
@@ -218,7 +219,9 @@ impl Mechanics for Serval {
             }
         }
     }
+}
 
+impl MechanicsStats for Serval {
     fn damage_bonus_bp(
         &self,
         battle: &Battle<'_>,

@@ -5,7 +5,10 @@ use crate::{
     fixture::{Effect, Element, Target},
 };
 
-use super::{Battle, Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints};
+use super::super::Battle;
+use super::{
+    Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+};
 
 #[cfg(test)]
 mod tests;
@@ -445,10 +448,6 @@ impl Mechanics for HimekoDeparture {
         }
     }
 
-    fn resolves_attack_without_effects(&self, action: Action) -> bool {
-        action == Action::Ultimate
-    }
-
     fn after_action(
         &self,
         battle: &mut Battle<'_>,
@@ -544,6 +543,27 @@ impl Mechanics for HimekoDeparture {
         }
     }
 
+    fn dpr_priority(
+        &self,
+        battle: &Battle<'_>,
+        actor: usize,
+        action: Action,
+        _: Option<usize>,
+    ) -> Option<u8> {
+        match action {
+            Action::Ultimate => Some(0),
+            Action::Skill if !cresset_active(battle, actor) => Some(1),
+            Action::Skill => Some(4),
+            _ => None,
+        }
+    }
+}
+
+impl MechanicsStats for HimekoDeparture {
+    fn resolves_attack_without_effects(&self, action: Action) -> bool {
+        action == Action::Ultimate
+    }
+
     fn ignores_weakness(&self, action: Option<Action>, kind: DamageKind) -> bool {
         kind == DamageKind::Direct && action == Some(Action::Skill)
     }
@@ -625,20 +645,5 @@ impl Mechanics for HimekoDeparture {
     fn ally_resistance_penetration_bp(&self, battle: &Battle<'_>, owner: usize) -> u32 {
         u32::from(self.eidolon >= 4 && battle.units[owner].himeko_departure.assist_active)
             * self.assist_penetration_bp
-    }
-
-    fn dpr_priority(
-        &self,
-        battle: &Battle<'_>,
-        actor: usize,
-        action: Action,
-        _: Option<usize>,
-    ) -> Option<u8> {
-        match action {
-            Action::Ultimate => Some(0),
-            Action::Skill if !cresset_active(battle, actor) => Some(1),
-            Action::Skill => Some(4),
-            _ => None,
-        }
     }
 }

@@ -7,7 +7,7 @@ use crate::{
 
 use super::{
     super::{Battle, resolve::FollowUpAttack, support::AllyBuffKind},
-    Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
 };
 
 #[cfg(test)]
@@ -304,7 +304,9 @@ impl Mechanics for Feixiao {
             *strikes += 1;
         }
     }
+}
 
+impl MechanicsStats for Feixiao {
     fn damage_multiplier_bp(
         &self,
         battle: &Battle<'_>,

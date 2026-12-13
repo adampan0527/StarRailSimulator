@@ -11,8 +11,8 @@ use super::{
         resolve::DamageTargetAura,
         support::{AllyBuffKind, percentage_of},
     },
-    CombatPath, Mechanics, MemospriteProfile, OfficialAbility, OfficialCharacter, OfficialKit,
-    SkillPoints,
+    CombatPath, Mechanics, MechanicsStats, MemospriteProfile, OfficialAbility, OfficialCharacter,
+    OfficialKit, SkillPoints,
     healing::{Healing, MICROS},
 };
 
@@ -399,18 +399,6 @@ impl Mechanics for Hyacine {
         })
     }
 
-    fn memosprite_has_fixed_zero_speed(&self) -> bool {
-        true
-    }
-
-    fn memosprite_immune_to_debuffs(&self) -> bool {
-        true
-    }
-
-    fn memosprite_guarantees_critical(&self, _: Option<Action>) -> bool {
-        self.gloomy_grin
-    }
-
     fn on_memosprite_departed(&self, battle: &mut Battle<'_>, owner: usize, _: usize) {
         battle.units[owner]
             .hyacine_state
@@ -465,10 +453,6 @@ impl Mechanics for Hyacine {
         if battle.is_targetable(owner) {
             self.consume_pending_heals(battle, owner);
         }
-    }
-
-    fn tracks_action_end_reactions(&self) -> bool {
-        true
     }
 
     fn react_to_action_end(&self, battle: &mut Battle<'_>, owner: usize, actor: usize) {
@@ -528,6 +512,59 @@ impl Mechanics for Hyacine {
         }
     }
 
+    fn damage_target_aura(
+        &self,
+        battle: &Battle<'_>,
+        owner: usize,
+        actor: usize,
+    ) -> DamageTargetAura {
+        DamageTargetAura {
+            resistance_down_bp: 2_000
+                * u32::from(
+                    self.eidolon >= 6
+                        && battle.is_party_unit(actor)
+                        && battle.active_memosprite(owner).is_some(),
+                ),
+            ..DamageTargetAura::default()
+        }
+    }
+
+    fn dpr_priority(
+        &self,
+        battle: &Battle<'_>,
+        owner: usize,
+        action: Action,
+        _: Option<usize>,
+    ) -> Option<u8> {
+        match action {
+            Action::Ultimate => Some(0),
+            Action::Skill
+                if rain_active(battle, owner) || battle.active_memosprite(owner).is_none() =>
+            {
+                Some(1)
+            }
+            _ => None,
+        }
+    }
+}
+
+impl MechanicsStats for Hyacine {
+    fn memosprite_has_fixed_zero_speed(&self) -> bool {
+        true
+    }
+
+    fn memosprite_immune_to_debuffs(&self) -> bool {
+        true
+    }
+
+    fn memosprite_guarantees_critical(&self, _: Option<Action>) -> bool {
+        self.gloomy_grin
+    }
+
+    fn tracks_action_end_reactions(&self) -> bool {
+        true
+    }
+
     fn ally_max_hp_bonus(&self, battle: &Battle<'_>, owner: usize, target: usize) -> u32 {
         self.max_hp_bonus(battle, owner, target)
     }
@@ -569,40 +606,5 @@ impl Mechanics for Hyacine {
                     .damage_stack_expiries
                     .len() as u32
         })
-    }
-
-    fn damage_target_aura(
-        &self,
-        battle: &Battle<'_>,
-        owner: usize,
-        actor: usize,
-    ) -> DamageTargetAura {
-        DamageTargetAura {
-            resistance_down_bp: 2_000
-                * u32::from(
-                    self.eidolon >= 6
-                        && battle.is_party_unit(actor)
-                        && battle.active_memosprite(owner).is_some(),
-                ),
-            ..DamageTargetAura::default()
-        }
-    }
-
-    fn dpr_priority(
-        &self,
-        battle: &Battle<'_>,
-        owner: usize,
-        action: Action,
-        _: Option<usize>,
-    ) -> Option<u8> {
-        match action {
-            Action::Ultimate => Some(0),
-            Action::Skill
-                if rain_active(battle, owner) || battle.active_memosprite(owner).is_none() =>
-            {
-                Some(1)
-            }
-            _ => None,
-        }
     }
 }

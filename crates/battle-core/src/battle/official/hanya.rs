@@ -2,7 +2,7 @@ use std::{cmp::Reverse, sync::Arc};
 
 use super::{
     super::{Battle, support::AllyBuffKind},
-    Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
 };
 use crate::{
     Action, BattleError,
@@ -313,3 +313,5 @@ impl Mechanics for Hanya {
         }
     }
 }
+
+impl MechanicsStats for Hanya {}

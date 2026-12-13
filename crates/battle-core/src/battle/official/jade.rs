@@ -7,7 +7,7 @@ use crate::{
 
 use super::{
     super::{Battle, support::percentage_of},
-    Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
 };
 
 #[cfg(test)]
@@ -298,10 +298,6 @@ impl Mechanics for Jade {
         Self::clear_collector(battle, actor);
     }
 
-    fn can_use_skill(&self, battle: &Battle<'_>, actor: usize) -> bool {
-        Self::collector(battle, actor).is_none()
-    }
-
     fn before_action(
         &self,
         battle: &mut Battle<'_>,
@@ -369,6 +365,26 @@ impl Mechanics for Jade {
     fn after_follow_up(&self, battle: &mut Battle<'_>, actor: usize, _origin: Action) {
         let state = &mut battle.units[actor].jade_state;
         state.enhanced_attacks = state.enhanced_attacks.saturating_sub(1);
+    }
+
+    fn dpr_priority(
+        &self,
+        battle: &Battle<'_>,
+        actor: usize,
+        action: Action,
+        target: Option<usize>,
+    ) -> Option<u8> {
+        if action == Action::Skill && target == Some(Self::preferred_collector(battle, actor)) {
+            Some(2)
+        } else {
+            None
+        }
+    }
+}
+
+impl MechanicsStats for Jade {
+    fn can_use_skill(&self, battle: &Battle<'_>, actor: usize) -> bool {
+        Self::collector(battle, actor).is_none()
     }
 
     fn damage_multiplier_bp(
@@ -450,19 +466,5 @@ impl Mechanics for Jade {
                     && element == Element::Quantum
                     && Self::collector(battle, actor).is_some(),
             )
-    }
-
-    fn dpr_priority(
-        &self,
-        battle: &Battle<'_>,
-        actor: usize,
-        action: Action,
-        target: Option<usize>,
-    ) -> Option<u8> {
-        if action == Action::Skill && target == Some(Self::preferred_collector(battle, actor)) {
-            Some(2)
-        } else {
-            None
-        }
     }
 }

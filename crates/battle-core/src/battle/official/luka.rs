@@ -4,7 +4,9 @@ use super::super::{
     Battle,
     periodic::{DotScale, SkillDot},
 };
-use super::{Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints};
+use super::{
+    Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+};
 use crate::{
     Action, BattleError, DamageKind,
     fixture::{Effect, Element, Target},
@@ -304,7 +306,9 @@ impl Mechanics for Luka {
             _ => {}
         }
     }
+}
 
+impl MechanicsStats for Luka {
     fn damage_bonus_bp(
         &self,
         battle: &Battle<'_>,

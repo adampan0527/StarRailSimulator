@@ -7,7 +7,7 @@ use crate::{
 
 use super::{
     super::{Battle, SummonTurn, resolve::FollowUpAttack},
-    Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
 };
 
 #[cfg(test)]
@@ -267,18 +267,6 @@ impl Mechanics for Topaz {
         battle.units[owner].topaz_state.numby_turn = false;
     }
 
-    fn damage_comes_from_summon(
-        &self,
-        _battle: &Battle<'_>,
-        _actor: usize,
-        origin: Option<Action>,
-        kind: DamageKind,
-    ) -> bool {
-        // The Skill uses Numby even when its independent turn is not in progress.
-        origin == Some(Action::Skill)
-            && (matches!(kind, DamageKind::Direct | DamageKind::FollowUp) || kind.is_break())
-    }
-
     fn after_follow_up(&self, battle: &mut Battle<'_>, actor: usize, _origin: Action) {
         if battle.units[actor].topaz_state.numby_turn {
             self.finish_numby_attack(battle, actor, true);
@@ -336,6 +324,35 @@ impl Mechanics for Topaz {
         }
     }
 
+    fn additional_debuff_count(&self, battle: &Battle<'_>, owner: usize, target: usize) -> usize {
+        Self::read_proof(battle, owner, target)
+            .map_or(0, |proof| 1 + usize::from(proof.debtor_stacks > 0))
+    }
+
+    fn dpr_priority(
+        &self,
+        _battle: &Battle<'_>,
+        _actor: usize,
+        action: Action,
+        _target: Option<usize>,
+    ) -> Option<u8> {
+        (action == Action::Ultimate).then_some(0)
+    }
+}
+
+impl MechanicsStats for Topaz {
+    fn damage_comes_from_summon(
+        &self,
+        _battle: &Battle<'_>,
+        _actor: usize,
+        origin: Option<Action>,
+        kind: DamageKind,
+    ) -> bool {
+        // The Skill uses Numby even when its independent turn is not in progress.
+        origin == Some(Action::Skill)
+            && (matches!(kind, DamageKind::Direct | DamageKind::FollowUp) || kind.is_break())
+    }
+
     fn primary_attack_counts_as_follow_up(&self, _: &Battle<'_>, _: usize, action: Action) -> bool {
         action == Action::Skill || (action == Action::Basic && self.overdraft)
     }
@@ -343,11 +360,6 @@ impl Mechanics for Topaz {
     fn follow_up_vulnerability_bp(&self, battle: &Battle<'_>, owner: usize, target: usize) -> u32 {
         u32::from(Self::read_proof(battle, owner, target).is_some())
             * u32::from(self.follow_up_vulnerability_bp)
-    }
-
-    fn additional_debuff_count(&self, battle: &Battle<'_>, owner: usize, target: usize) -> usize {
-        Self::read_proof(battle, owner, target)
-            .map_or(0, |proof| 1 + usize::from(proof.debtor_stacks > 0))
     }
 
     fn follow_up_crit_damage_bonus_bp(
@@ -422,15 +434,5 @@ impl Mechanics for Topaz {
         } else {
             0
         }
-    }
-
-    fn dpr_priority(
-        &self,
-        _battle: &Battle<'_>,
-        _actor: usize,
-        action: Action,
-        _target: Option<usize>,
-    ) -> Option<u8> {
-        (action == Action::Ultimate).then_some(0)
     }
 }

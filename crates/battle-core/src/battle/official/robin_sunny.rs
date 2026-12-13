@@ -11,8 +11,8 @@ use super::{
         resolve::DamageTargetAura,
         support::{AllyBuffKind, percentage_of},
     },
-    CombatPath, Mechanics, MemospriteProfile, OfficialAbility, OfficialCharacter, OfficialKit,
-    SkillPoints,
+    CombatPath, Mechanics, MechanicsStats, MemospriteProfile, OfficialAbility, OfficialCharacter,
+    OfficialKit, SkillPoints,
 };
 
 #[cfg(test)]
@@ -390,10 +390,6 @@ impl Mechanics for RobinSunny {
         }
     }
 
-    fn observes_sustain_sources(&self) -> bool {
-        true
-    }
-
     fn on_ally_sustain_applied(
         &self,
         battle: &mut Battle<'_>,
@@ -414,10 +410,6 @@ impl Mechanics for RobinSunny {
         }
     }
 
-    fn blocks_ally_advance(&self, battle: &Battle<'_>, owner: usize, source: usize) -> bool {
-        self.guest(battle, owner, source)
-    }
-
     fn on_ally_turn_opening(&self, battle: &mut Battle<'_>, owner: usize, actor: usize, _: bool) {
         let guests = &mut battle.units[owner].robin_sunny_state.guest_turns;
         if let Some(guest) = guests.iter_mut().find(|guest| guest.0 == actor) {
@@ -433,29 +425,9 @@ impl Mechanics for RobinSunny {
         }
     }
 
-    fn suspends_turn(&self, battle: &Battle<'_>, actor: usize) -> bool {
-        self.singing(battle, actor)
-    }
-
-    fn can_ult_while_suspended(&self) -> bool {
-        true
-    }
-
     fn ultimate_energy_range(&self, _: Action) -> Option<std::ops::RangeInclusive<u32>> {
         let cap = ENERGY_MILLI * if self.eidolon >= 6 { 2 } else { 1 };
         Some(ENERGY_MILLI..=cap)
-    }
-
-    fn energy_storage_multiplier(&self, battle: &Battle<'_>, actor: usize) -> u32 {
-        1 + u32::from(self.eidolon >= 6 && self.singing(battle, actor))
-    }
-
-    fn immune_to_enemy_control(&self, battle: &Battle<'_>, actor: usize) -> bool {
-        self.singing(battle, actor)
-    }
-
-    fn memosprite_immune_to_enemy_control(&self, battle: &Battle<'_>, owner: usize) -> bool {
-        self.singing(battle, owner)
     }
 
     fn on_countdown_turn(&self, battle: &mut Battle<'_>, owner: usize) {
@@ -497,10 +469,6 @@ impl Mechanics for RobinSunny {
         if battle.is_targetable(owner) {
             battle.advance(owner, 5_000);
         }
-    }
-
-    fn tracks_ally_damage(&self) -> bool {
-        self.eidolon >= 1
     }
 
     fn on_ally_damage(
@@ -559,40 +527,6 @@ impl Mechanics for RobinSunny {
         battle.resolve_follow_ups();
     }
 
-    fn crit_rate_bonus_bp(
-        &self,
-        _: &Battle<'_>,
-        _: usize,
-        _: usize,
-        _: Option<Action>,
-        _: DamageKind,
-    ) -> u32 {
-        5_000 * u32::from(self.harmony)
-    }
-
-    fn damage_bonus_bp(
-        &self,
-        battle: &Battle<'_>,
-        owner: usize,
-        _: usize,
-        _: Option<Action>,
-        _: DamageKind,
-    ) -> u32 {
-        self.fever_damage(battle, owner)
-    }
-
-    fn memosprite_damage_bonus_bp(
-        &self,
-        battle: &Battle<'_>,
-        sprite: usize,
-        _: Option<Action>,
-        _: DamageKind,
-    ) -> u32 {
-        battle
-            .memosprite_owner(sprite)
-            .map_or(0, |owner| self.fever_damage(battle, owner))
-    }
-
     fn damage_target_aura(&self, battle: &Battle<'_>, owner: usize, _: usize) -> DamageTargetAura {
         let state = pos_state(battle, owner);
         DamageTargetAura {
@@ -637,5 +571,73 @@ impl Mechanics for RobinSunny {
             }
             _ => None,
         }
+    }
+}
+
+impl MechanicsStats for RobinSunny {
+    fn observes_sustain_sources(&self) -> bool {
+        true
+    }
+
+    fn blocks_ally_advance(&self, battle: &Battle<'_>, owner: usize, source: usize) -> bool {
+        self.guest(battle, owner, source)
+    }
+
+    fn suspends_turn(&self, battle: &Battle<'_>, actor: usize) -> bool {
+        self.singing(battle, actor)
+    }
+
+    fn can_ult_while_suspended(&self) -> bool {
+        true
+    }
+
+    fn energy_storage_multiplier(&self, battle: &Battle<'_>, actor: usize) -> u32 {
+        1 + u32::from(self.eidolon >= 6 && self.singing(battle, actor))
+    }
+
+    fn immune_to_enemy_control(&self, battle: &Battle<'_>, actor: usize) -> bool {
+        self.singing(battle, actor)
+    }
+
+    fn memosprite_immune_to_enemy_control(&self, battle: &Battle<'_>, owner: usize) -> bool {
+        self.singing(battle, owner)
+    }
+
+    fn tracks_ally_damage(&self) -> bool {
+        self.eidolon >= 1
+    }
+
+    fn crit_rate_bonus_bp(
+        &self,
+        _: &Battle<'_>,
+        _: usize,
+        _: usize,
+        _: Option<Action>,
+        _: DamageKind,
+    ) -> u32 {
+        5_000 * u32::from(self.harmony)
+    }
+
+    fn damage_bonus_bp(
+        &self,
+        battle: &Battle<'_>,
+        owner: usize,
+        _: usize,
+        _: Option<Action>,
+        _: DamageKind,
+    ) -> u32 {
+        self.fever_damage(battle, owner)
+    }
+
+    fn memosprite_damage_bonus_bp(
+        &self,
+        battle: &Battle<'_>,
+        sprite: usize,
+        _: Option<Action>,
+        _: DamageKind,
+    ) -> u32 {
+        battle
+            .memosprite_owner(sprite)
+            .map_or(0, |owner| self.fever_damage(battle, owner))
     }
 }

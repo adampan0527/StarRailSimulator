@@ -7,7 +7,7 @@ use crate::{
 
 use super::{
     super::{Battle, combat_status::DebuffKind, support::AllyBuffKind},
-    Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
 };
 
 #[cfg(test)]
@@ -442,7 +442,9 @@ impl Mechanics for Welt {
             }
         }
     }
+}
 
+impl MechanicsStats for Welt {
     fn ally_attack_bonus_bp(&self, battle: &Battle<'_>, owner: usize, target: usize) -> u32 {
         if self.weightless.is_some() && self.punishment && owner == target {
             let excess_bp = battle

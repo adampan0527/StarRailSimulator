@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use super::{
     super::{Battle, support::AllyBuffKind},
-    Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
 };
 use crate::{
     Action, BattleError, EventKind, StatusKind,
@@ -273,7 +273,9 @@ impl Mechanics for Lynx {
             battle.gain_energy(owner, owner, 2_000);
         }
     }
+}
 
+impl MechanicsStats for Lynx {
     fn control_resistance_bp(&self) -> u32 {
         3_500 * u32::from(self.control_resistance)
     }

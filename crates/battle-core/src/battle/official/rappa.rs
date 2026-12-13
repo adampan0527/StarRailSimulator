@@ -7,7 +7,7 @@ use crate::{
 
 use super::{
     super::{Battle, combat_status::DebuffKind},
-    Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
 };
 
 #[cfg(test)]
@@ -216,14 +216,6 @@ impl Mechanics for Rappa {
         }
     }
 
-    fn can_use_skill(&self, battle: &Battle<'_>, actor: usize) -> bool {
-        !sealed(battle, actor)
-    }
-
-    fn can_use_ultimate(&self, battle: &Battle<'_>, actor: usize) -> bool {
-        !sealed(battle, actor)
-    }
-
     fn ability_override(
         &self,
         battle: &Battle<'_>,
@@ -281,6 +273,55 @@ impl Mechanics for Rappa {
         }
     }
 
+    fn on_weakness_break(
+        &self,
+        battle: &mut Battle<'_>,
+        owner: usize,
+        source: usize,
+        target: usize,
+        _origin: Action,
+    ) {
+        if !battle.allies().contains(&source) || !battle.is_targetable(owner) {
+            return;
+        }
+        let elite_bonus = self.sky_high && battle.is_elite(target);
+        self.add_charge(battle, owner, 1 + u8::from(elite_bonus));
+        if elite_bonus {
+            battle.gain_energy(owner, owner, 10_000);
+        }
+        if self.withered_leaf && battle.is_targetable(target) {
+            let attack = battle.effective_attack(owner);
+            let additional_bp = (attack.saturating_sub(2_400) / 100).min(8) * 100;
+            battle.apply_debuff(
+                owner,
+                target,
+                DebuffKind::WitheredLeaf,
+                200 + additional_bp,
+                2,
+            );
+        }
+    }
+
+    fn dpr_priority(
+        &self,
+        _battle: &Battle<'_>,
+        _actor: usize,
+        action: Action,
+        _target: Option<usize>,
+    ) -> Option<u8> {
+        (action == Action::Ultimate).then_some(0)
+    }
+}
+
+impl MechanicsStats for Rappa {
+    fn can_use_skill(&self, battle: &Battle<'_>, actor: usize) -> bool {
+        !sealed(battle, actor)
+    }
+
+    fn can_use_ultimate(&self, battle: &Battle<'_>, actor: usize) -> bool {
+        !sealed(battle, actor)
+    }
+
     fn off_element_toughness_bp(&self, battle: &Battle<'_>, owner: usize, actor: usize) -> u16 {
         self.off_element_bp
             * u16::from(
@@ -328,44 +369,5 @@ impl Mechanics for Rappa {
                     && battle.action == Some(Action::Basic)
                     && sealed(battle, owner),
             )
-    }
-
-    fn on_weakness_break(
-        &self,
-        battle: &mut Battle<'_>,
-        owner: usize,
-        source: usize,
-        target: usize,
-        _origin: Action,
-    ) {
-        if !battle.allies().contains(&source) || !battle.is_targetable(owner) {
-            return;
-        }
-        let elite_bonus = self.sky_high && battle.is_elite(target);
-        self.add_charge(battle, owner, 1 + u8::from(elite_bonus));
-        if elite_bonus {
-            battle.gain_energy(owner, owner, 10_000);
-        }
-        if self.withered_leaf && battle.is_targetable(target) {
-            let attack = battle.effective_attack(owner);
-            let additional_bp = (attack.saturating_sub(2_400) / 100).min(8) * 100;
-            battle.apply_debuff(
-                owner,
-                target,
-                DebuffKind::WitheredLeaf,
-                200 + additional_bp,
-                2,
-            );
-        }
-    }
-
-    fn dpr_priority(
-        &self,
-        _battle: &Battle<'_>,
-        _actor: usize,
-        action: Action,
-        _target: Option<usize>,
-    ) -> Option<u8> {
-        (action == Action::Ultimate).then_some(0)
     }
 }

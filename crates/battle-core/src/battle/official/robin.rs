@@ -7,7 +7,7 @@ use crate::{
 
 use super::{
     super::{Battle, SummonTurn, resolve::DamageTargetAura},
-    Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
 };
 
 #[cfg(test)]
@@ -176,14 +176,6 @@ impl Mechanics for Robin {
         }
     }
 
-    fn suspends_turn(&self, battle: &Battle<'_>, owner: usize) -> bool {
-        Self::concerto_active(battle, owner)
-    }
-
-    fn immune_to_enemy_control(&self, battle: &Battle<'_>, owner: usize) -> bool {
-        Self::concerto_active(battle, owner)
-    }
-
     fn on_summon_turn(&self, battle: &mut Battle<'_>, owner: usize) {
         battle.units[owner].robin_state.concerto = None;
         battle.units[owner].summon_turn = None;
@@ -261,6 +253,51 @@ impl Mechanics for Robin {
         );
     }
 
+    fn damage_target_aura(
+        &self,
+        battle: &Battle<'_>,
+        owner: usize,
+        _attacker: usize,
+    ) -> DamageTargetAura {
+        DamageTargetAura {
+            resistance_down_bp: E1_PENETRATION_BP
+                * u32::from(self.eidolon >= 1 && Self::concerto_active(battle, owner)),
+            ..DamageTargetAura::default()
+        }
+    }
+
+    fn dpr_priority(
+        &self,
+        battle: &Battle<'_>,
+        owner: usize,
+        action: Action,
+        _target: Option<usize>,
+    ) -> Option<u8> {
+        match action {
+            Action::AssistSkill | Action::ElationSkill => None,
+            Action::Ultimate if battle.ordinary_actor == Some(owner) => Some(4),
+            Action::Ultimate => Some(0),
+            Action::Skill | Action::EnhancedSkill
+                if battle.units[owner].robin_state.skill_turns == 0 =>
+            {
+                Some(2)
+            }
+            Action::Basic | Action::Skill | Action::EnhancedSkill | Action::EnhancedUltimate => {
+                None
+            }
+        }
+    }
+}
+
+impl MechanicsStats for Robin {
+    fn suspends_turn(&self, battle: &Battle<'_>, owner: usize) -> bool {
+        Self::concerto_active(battle, owner)
+    }
+
+    fn immune_to_enemy_control(&self, battle: &Battle<'_>, owner: usize) -> bool {
+        Self::concerto_active(battle, owner)
+    }
+
     fn ally_damage_bonus_bp(
         &self,
         battle: &Battle<'_>,
@@ -292,19 +329,6 @@ impl Mechanics for Robin {
             * u32::from(self.follow_up_crit_damage && Self::concerto_active(battle, owner))
     }
 
-    fn damage_target_aura(
-        &self,
-        battle: &Battle<'_>,
-        owner: usize,
-        _attacker: usize,
-    ) -> DamageTargetAura {
-        DamageTargetAura {
-            resistance_down_bp: E1_PENETRATION_BP
-                * u32::from(self.eidolon >= 1 && Self::concerto_active(battle, owner)),
-            ..DamageTargetAura::default()
-        }
-    }
-
     fn ally_speed_bonus_bp(&self, battle: &Battle<'_>, owner: usize, _target: usize) -> u32 {
         E2_SPEED_BP * u32::from(self.eidolon >= 2 && Self::concerto_active(battle, owner))
     }
@@ -312,27 +336,5 @@ impl Mechanics for Robin {
     fn effect_resistance_aura_bp(&self, battle: &Battle<'_>, owner: usize, _target: usize) -> u32 {
         E4_EFFECT_RESISTANCE_BP
             * u32::from(self.eidolon >= 4 && Self::concerto_active(battle, owner))
-    }
-
-    fn dpr_priority(
-        &self,
-        battle: &Battle<'_>,
-        owner: usize,
-        action: Action,
-        _target: Option<usize>,
-    ) -> Option<u8> {
-        match action {
-            Action::AssistSkill | Action::ElationSkill => None,
-            Action::Ultimate if battle.ordinary_actor == Some(owner) => Some(4),
-            Action::Ultimate => Some(0),
-            Action::Skill | Action::EnhancedSkill
-                if battle.units[owner].robin_state.skill_turns == 0 =>
-            {
-                Some(2)
-            }
-            Action::Basic | Action::Skill | Action::EnhancedSkill | Action::EnhancedUltimate => {
-                None
-            }
-        }
     }
 }

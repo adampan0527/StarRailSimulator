@@ -10,8 +10,8 @@ use super::{
         Battle, SummonTurn,
         support::{AllyBuffKind, percentage_of},
     },
-    CombatPath, Mechanics, MemospriteProfile, OfficialAbility, OfficialCharacter, OfficialKit,
-    SkillPoints,
+    CombatPath, Mechanics, MechanicsStats, MemospriteProfile, OfficialAbility, OfficialCharacter,
+    OfficialKit, SkillPoints,
 };
 
 #[cfg(test)]
@@ -403,27 +403,6 @@ impl Mechanics for Castorice {
         })
     }
 
-    fn memosprite_is_backup(&self) -> bool {
-        true
-    }
-
-    fn memosprite_uses_owner_max_hp(&self) -> bool {
-        true
-    }
-
-    fn memosprite_ignores_weakness(&self) -> bool {
-        self.eidolon == 6
-    }
-
-    fn memosprite_resistance_penetration_bp(
-        &self,
-        battle: &Battle<'_>,
-        owner: usize,
-        element: Element,
-    ) -> u32 {
-        self.resistance_penetration_bp(battle, owner, element)
-    }
-
     fn on_battle_start(&self, battle: &mut Battle<'_>, owner: usize) {
         Self::set_newbud(battle, owner, STARTING_NEWBUD);
     }
@@ -656,6 +635,39 @@ impl Mechanics for Castorice {
         true
     }
 
+    fn dpr_priority(
+        &self,
+        _: &Battle<'_>,
+        _: usize,
+        action: Action,
+        _: Option<usize>,
+    ) -> Option<u8> {
+        (action == Action::Ultimate).then_some(0)
+    }
+}
+
+impl MechanicsStats for Castorice {
+    fn memosprite_is_backup(&self) -> bool {
+        true
+    }
+
+    fn memosprite_uses_owner_max_hp(&self) -> bool {
+        true
+    }
+
+    fn memosprite_ignores_weakness(&self) -> bool {
+        self.eidolon == 6
+    }
+
+    fn memosprite_resistance_penetration_bp(
+        &self,
+        battle: &Battle<'_>,
+        owner: usize,
+        element: Element,
+    ) -> u32 {
+        self.resistance_penetration_bp(battle, owner, element)
+    }
+
     fn ally_incoming_healing_bonus_bp(&self, _: &Battle<'_>, _: usize) -> u32 {
         2_000 * u32::from(self.eidolon >= 4)
     }
@@ -712,15 +724,5 @@ impl Mechanics for Castorice {
         } else {
             multiplier_bp
         }
-    }
-
-    fn dpr_priority(
-        &self,
-        _: &Battle<'_>,
-        _: usize,
-        action: Action,
-        _: Option<usize>,
-    ) -> Option<u8> {
-        (action == Action::Ultimate).then_some(0)
     }
 }

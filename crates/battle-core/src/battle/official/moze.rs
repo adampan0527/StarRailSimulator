@@ -7,7 +7,7 @@ use crate::{
 
 use super::{
     super::{Battle, resolve::FollowUpAttack, support::AllyBuffKind},
-    Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
 };
 
 #[cfg(test)]
@@ -185,12 +185,6 @@ impl Moze {
 }
 
 impl Mechanics for Moze {
-    fn can_use_skill(&self, battle: &Battle<'_>, actor: usize) -> bool {
-        battle
-            .allies()
-            .any(|ally| ally != actor && battle.is_targetable(ally))
-    }
-
     fn on_battle_start(&self, battle: &mut Battle<'_>, actor: usize) {
         if self.eidolon >= 1 {
             battle.gain_energy(actor, actor, 20_000);
@@ -262,16 +256,24 @@ impl Mechanics for Moze {
         }
     }
 
-    fn ultimate_counts_as_follow_up(&self) -> bool {
-        self.vengewise
-    }
-
     fn additional_debuff_count(&self, battle: &Battle<'_>, owner: usize, target: usize) -> usize {
         if Self::is_prey(battle, owner, target) {
             1 + usize::from(self.vengewise)
         } else {
             0
         }
+    }
+}
+
+impl MechanicsStats for Moze {
+    fn can_use_skill(&self, battle: &Battle<'_>, actor: usize) -> bool {
+        battle
+            .allies()
+            .any(|ally| ally != actor && battle.is_targetable(ally))
+    }
+
+    fn ultimate_counts_as_follow_up(&self) -> bool {
+        self.vengewise
     }
 
     fn follow_up_vulnerability_bp(&self, battle: &Battle<'_>, owner: usize, enemy: usize) -> u32 {

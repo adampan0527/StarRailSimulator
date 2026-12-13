@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use super::{
     super::{Battle, combat_status::DebuffKind},
-    Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
 };
 use crate::{
     Action, BattleError,
@@ -322,7 +322,9 @@ impl Mechanics for Luocha {
             battle.heal_unit(owner, target, heal.amount(attack, self.healing_bp));
         }
     }
+}
 
+impl MechanicsStats for Luocha {
     fn control_resistance_bp(&self) -> u32 {
         if self.control_resistance { 7_000 } else { 0 }
     }

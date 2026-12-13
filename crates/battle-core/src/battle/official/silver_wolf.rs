@@ -7,7 +7,7 @@ use crate::{
 
 use super::{
     super::{Battle, combat_status::DebuffKind},
-    Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
 };
 
 #[cfg(test)]
@@ -431,7 +431,9 @@ impl Mechanics for SilverWolf {
             self.implant(battle, owner, recipient, element, turns);
         }
     }
+}
 
+impl MechanicsStats for SilverWolf {
     fn ally_attack_bonus_bp(&self, battle: &Battle<'_>, owner: usize, target: usize) -> u32 {
         if self.enhanced && self.side_note && owner == target {
             (battle.effective_effect_hit_rate_bp(owner) / 1_000 * 1_000).min(5_000)

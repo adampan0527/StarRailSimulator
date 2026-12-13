@@ -7,7 +7,7 @@ use crate::{
 
 use super::{
     super::{Battle, resolve::FollowUpAttack, support::AllyBuffKind},
-    Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
 };
 
 #[cfg(test)]
@@ -214,10 +214,6 @@ fn toughness_shifu(path: CombatPath) -> bool {
 }
 
 impl Mechanics for MarchHunt {
-    fn can_use_skill(&self, battle: &Battle<'_>, actor: usize) -> bool {
-        !battle.units[actor].march_hunt_state.enhanced()
-    }
-
     fn ability_override(
         &self,
         battle: &Battle<'_>,
@@ -360,6 +356,39 @@ impl Mechanics for MarchHunt {
         }
     }
 
+    fn on_turn_start(&self, battle: &mut Battle<'_>, owner: usize, actor: usize) {
+        if self.eidolon >= 4 && owner == actor {
+            battle.gain_energy(actor, actor, 5_000);
+        }
+    }
+
+    fn dpr_priority(
+        &self,
+        battle: &Battle<'_>,
+        actor: usize,
+        action: Action,
+        target: Option<usize>,
+    ) -> Option<u8> {
+        if action != Action::Skill || Self::active_shifu(battle, actor).is_some() {
+            return None;
+        }
+        let preferred = battle
+            .allies()
+            .filter(|&unit| unit != actor && battle.is_targetable(unit))
+            .max_by_key(|&unit| (battle.speed_micros(unit), std::cmp::Reverse(unit)));
+        if preferred.is_some() && preferred == target {
+            Some(2)
+        } else {
+            None
+        }
+    }
+}
+
+impl MechanicsStats for MarchHunt {
+    fn can_use_skill(&self, battle: &Battle<'_>, actor: usize) -> bool {
+        !battle.units[actor].march_hunt_state.enhanced()
+    }
+
     fn toughness_bonus_bp(
         &self,
         battle: &Battle<'_>,
@@ -427,33 +456,6 @@ impl Mechanics for MarchHunt {
             u32::from(self.shifu_speed_bp)
         } else {
             0
-        }
-    }
-
-    fn on_turn_start(&self, battle: &mut Battle<'_>, owner: usize, actor: usize) {
-        if self.eidolon >= 4 && owner == actor {
-            battle.gain_energy(actor, actor, 5_000);
-        }
-    }
-
-    fn dpr_priority(
-        &self,
-        battle: &Battle<'_>,
-        actor: usize,
-        action: Action,
-        target: Option<usize>,
-    ) -> Option<u8> {
-        if action != Action::Skill || Self::active_shifu(battle, actor).is_some() {
-            return None;
-        }
-        let preferred = battle
-            .allies()
-            .filter(|&unit| unit != actor && battle.is_targetable(unit))
-            .max_by_key(|&unit| (battle.speed_micros(unit), std::cmp::Reverse(unit)));
-        if preferred.is_some() && preferred == target {
-            Some(2)
-        } else {
-            None
         }
     }
 }

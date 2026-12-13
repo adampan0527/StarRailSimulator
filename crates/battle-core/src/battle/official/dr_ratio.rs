@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use super::{
     super::{Battle, resolve::FollowUpAttack},
-    Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
 };
 use crate::{
     Action, BattleError, DamageKind, EventKind, StatusKind,
@@ -254,7 +254,9 @@ impl Mechanics for DrRatio {
             battle.gain_energy(actor, actor, 15_000);
         }
     }
+}
 
+impl MechanicsStats for DrRatio {
     fn crit_rate_bonus_bp(
         &self,
         battle: &Battle<'_>,

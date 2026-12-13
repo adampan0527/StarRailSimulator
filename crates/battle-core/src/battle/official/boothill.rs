@@ -7,7 +7,7 @@ use crate::{
 
 use super::{
     super::{Battle, combat_status::DebuffKind, support::AllyBuffKind},
-    Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
 };
 
 #[cfg(test)]
@@ -327,14 +327,6 @@ impl Mechanics for Boothill {
         clear_standoff(battle, owner);
     }
 
-    fn can_use_skill(&self, battle: &Battle<'_>, actor: usize) -> bool {
-        live_standoff(battle, actor).is_none()
-    }
-
-    fn keeps_turn(&self, action: Action) -> bool {
-        action == Action::Skill
-    }
-
     fn ability_override(
         &self,
         battle: &Battle<'_>,
@@ -355,10 +347,6 @@ impl Mechanics for Boothill {
             return live_standoff(battle, actor).map(|duel| duel.target);
         }
         None
-    }
-
-    fn taunts_enemy(&self, battle: &Battle<'_>, owner: usize, enemy: usize) -> bool {
-        live_standoff(battle, owner).is_some_and(|duel| duel.target == enemy)
     }
 
     fn before_action(
@@ -416,23 +404,6 @@ impl Mechanics for Boothill {
         clear_won_standoff(battle, owner);
     }
 
-    fn toughness_bonus_bp(
-        &self,
-        battle: &Battle<'_>,
-        actor: usize,
-        action: Option<Action>,
-        kind: DamageKind,
-    ) -> u32 {
-        if action == Some(Action::Basic)
-            && kind == DamageKind::Direct
-            && live_standoff(battle, actor).is_some()
-        {
-            u32::from(battle.units[actor].boothill_state.pockets) * POCKET_TOUGHNESS_BP
-        } else {
-            0
-        }
-    }
-
     fn crit_from_break_effect_bp(&self, break_effect_bp: u32) -> (u32, u32) {
         if self.ghost_load {
             (
@@ -442,41 +413,6 @@ impl Mechanics for Boothill {
         } else {
             (0, 0)
         }
-    }
-
-    fn incoming_vulnerability_bp(
-        &self,
-        battle: &Battle<'_>,
-        owner: usize,
-        source: usize,
-        kind: DamageKind,
-    ) -> u32 {
-        if kind == DamageKind::Direct && self.taunts_enemy(battle, owner, source) {
-            self.self_vulnerability_bp
-        } else {
-            0
-        }
-    }
-
-    fn incoming_damage_reduction_bp(
-        &self,
-        battle: &Battle<'_>,
-        owner: usize,
-        source: usize,
-        _: DamageKind,
-    ) -> u32 {
-        if self.above_snakes
-            && battle.enemies().contains(&source)
-            && live_standoff(battle, owner).is_some_and(|duel| duel.target != source)
-        {
-            3_000
-        } else {
-            0
-        }
-    }
-
-    fn defense_ignore_bp(&self, _: &Battle<'_>, _: usize, _: usize) -> u32 {
-        1_600 * u32::from(self.eidolon >= 1)
     }
 
     fn dpr_priority(
@@ -513,5 +449,71 @@ impl Mechanics for Boothill {
             }
             Action::Basic | Action::EnhancedUltimate => None,
         }
+    }
+}
+
+impl MechanicsStats for Boothill {
+    fn can_use_skill(&self, battle: &Battle<'_>, actor: usize) -> bool {
+        live_standoff(battle, actor).is_none()
+    }
+
+    fn keeps_turn(&self, action: Action) -> bool {
+        action == Action::Skill
+    }
+
+    fn taunts_enemy(&self, battle: &Battle<'_>, owner: usize, enemy: usize) -> bool {
+        live_standoff(battle, owner).is_some_and(|duel| duel.target == enemy)
+    }
+
+    fn toughness_bonus_bp(
+        &self,
+        battle: &Battle<'_>,
+        actor: usize,
+        action: Option<Action>,
+        kind: DamageKind,
+    ) -> u32 {
+        if action == Some(Action::Basic)
+            && kind == DamageKind::Direct
+            && live_standoff(battle, actor).is_some()
+        {
+            u32::from(battle.units[actor].boothill_state.pockets) * POCKET_TOUGHNESS_BP
+        } else {
+            0
+        }
+    }
+
+    fn incoming_vulnerability_bp(
+        &self,
+        battle: &Battle<'_>,
+        owner: usize,
+        source: usize,
+        kind: DamageKind,
+    ) -> u32 {
+        if kind == DamageKind::Direct && self.taunts_enemy(battle, owner, source) {
+            self.self_vulnerability_bp
+        } else {
+            0
+        }
+    }
+
+    fn incoming_damage_reduction_bp(
+        &self,
+        battle: &Battle<'_>,
+        owner: usize,
+        source: usize,
+        _: DamageKind,
+    ) -> u32 {
+        if self.above_snakes
+            && battle.enemies().contains(&source)
+            && live_standoff(battle, owner).is_some_and(|duel| duel.target != source)
+        {
+            3_000
+        } else {
+            0
+        }
+    }
+
+    fn defense_ignore_bp(&self, _: &Battle<'_>, _: usize, _: usize) -> u32 {
+        1_600 * u32::from(self.eidolon >= 1)
     }
 }

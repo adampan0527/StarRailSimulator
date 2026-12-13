@@ -10,7 +10,7 @@ use super::{
         Battle,
         periodic::{DotScale, SkillDot},
     },
-    Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
 };
 
 #[cfg(test)]
@@ -231,7 +231,9 @@ impl Mechanics for Himeko {
             battle.gain_energy(actor, actor, self.ultimate_kill_energy_milli);
         }
     }
+}
 
+impl MechanicsStats for Himeko {
     fn crit_rate_bonus_bp(
         &self,
         battle: &Battle<'_>,

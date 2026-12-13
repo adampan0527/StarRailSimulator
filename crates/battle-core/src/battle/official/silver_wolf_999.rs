@@ -13,7 +13,8 @@ use super::{
         resolve::{DamageTargetAura, ElationHit},
         support::percentage_of,
     },
-    CombatPath, Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    CombatPath, Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit,
+    SkillPoints,
 };
 
 #[cfg(test)]
@@ -461,17 +462,9 @@ impl Mechanics for SilverWolf999 {
         Some(state(battle, actor).rating >= RATING_THRESHOLD)
     }
 
-    fn can_use_ultimate(&self, battle: &Battle<'_>, actor: usize) -> bool {
-        state(battle, actor).godmode.is_none()
-    }
-
     fn activate_special_ultimate(&self, battle: &mut Battle<'_>, actor: usize) {
         let needed = RATING_THRESHOLD.saturating_sub(state(battle, actor).rating);
         self.gain_rating(battle, actor, needed);
-    }
-
-    fn can_use_skill(&self, battle: &Battle<'_>, actor: usize) -> bool {
-        state(battle, actor).godmode.is_none()
     }
 
     fn ability_override(
@@ -482,10 +475,6 @@ impl Mechanics for SilverWolf999 {
     ) -> Option<&OfficialAbility> {
         (action == Action::Basic && state(battle, actor).godmode.is_some())
             .then_some(&self.enhanced)
-    }
-
-    fn immune_to_enemy_control(&self, battle: &Battle<'_>, actor: usize) -> bool {
-        state(battle, actor).godmode.is_some()
     }
 
     fn before_action(
@@ -630,6 +619,38 @@ impl Mechanics for SilverWolf999 {
         }
     }
 
+    fn damage_target_aura(&self, battle: &Battle<'_>, owner: usize, _: usize) -> DamageTargetAura {
+        DamageTargetAura {
+            vulnerability_bp: 2_000
+                * u32::from(self.eidolon >= 1 && state(battle, owner).godmode.is_some()),
+            ..DamageTargetAura::default()
+        }
+    }
+
+    fn dpr_priority(
+        &self,
+        _: &Battle<'_>,
+        _: usize,
+        action: Action,
+        _: Option<usize>,
+    ) -> Option<u8> {
+        (action == Action::Ultimate).then_some(0)
+    }
+}
+
+impl MechanicsStats for SilverWolf999 {
+    fn can_use_ultimate(&self, battle: &Battle<'_>, actor: usize) -> bool {
+        state(battle, actor).godmode.is_none()
+    }
+
+    fn can_use_skill(&self, battle: &Battle<'_>, actor: usize) -> bool {
+        state(battle, actor).godmode.is_none()
+    }
+
+    fn immune_to_enemy_control(&self, battle: &Battle<'_>, actor: usize) -> bool {
+        state(battle, actor).godmode.is_some()
+    }
+
     fn personal_elation_bp(&self, battle: &Battle<'_>, actor: usize) -> u32 {
         let speed = (battle.speed_micros(actor) / 1_000_000) as u32;
         if self.speed_trace && speed >= 160 {
@@ -672,14 +693,6 @@ impl Mechanics for SilverWolf999 {
         }
     }
 
-    fn damage_target_aura(&self, battle: &Battle<'_>, owner: usize, _: usize) -> DamageTargetAura {
-        DamageTargetAura {
-            vulnerability_bp: 2_000
-                * u32::from(self.eidolon >= 1 && state(battle, owner).godmode.is_some()),
-            ..DamageTargetAura::default()
-        }
-    }
-
     fn action_damage_factor_bp(
         &self,
         battle: &Battle<'_>,
@@ -702,15 +715,5 @@ impl Mechanics for SilverWolf999 {
             * u32::from(
                 self.eidolon >= 6 && source == actor && state(battle, source).enhanced_in_progress,
             )
-    }
-
-    fn dpr_priority(
-        &self,
-        _: &Battle<'_>,
-        _: usize,
-        action: Action,
-        _: Option<usize>,
-    ) -> Option<u8> {
-        (action == Action::Ultimate).then_some(0)
     }
 }

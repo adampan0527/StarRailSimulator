@@ -10,7 +10,7 @@ use super::{
         Battle,
         support::{AllyBuffKind, percentage_of},
     },
-    Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
     healing::{Healing, MICROS},
 };
 
@@ -384,14 +384,6 @@ impl Mechanics for Huohuo {
         }
     }
 
-    fn ally_speed_bonus_bp(&self, battle: &Battle<'_>, owner: usize, _target: usize) -> u32 {
-        E1_SPEED_BP * u32::from(self.eidolon >= 1 && Self::provision_active(battle, owner))
-    }
-
-    fn control_resistance_bp(&self) -> u32 {
-        3_500 * u32::from(self.control_resistance)
-    }
-
     fn prevent_defeat(&self, battle: &mut Battle<'_>, actor: usize) -> bool {
         battle.enemy_action.is_some() && self.rescue(battle, actor, actor)
     }
@@ -420,5 +412,15 @@ impl Mechanics for Huohuo {
             }
             Action::Basic | Action::EnhancedUltimate => None,
         }
+    }
+}
+
+impl MechanicsStats for Huohuo {
+    fn ally_speed_bonus_bp(&self, battle: &Battle<'_>, owner: usize, _target: usize) -> u32 {
+        E1_SPEED_BP * u32::from(self.eidolon >= 1 && Self::provision_active(battle, owner))
+    }
+
+    fn control_resistance_bp(&self) -> u32 {
+        3_500 * u32::from(self.control_resistance)
     }
 }

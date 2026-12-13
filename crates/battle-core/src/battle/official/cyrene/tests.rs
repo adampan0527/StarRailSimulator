@@ -1,4 +1,5 @@
 use super::*;
+use crate::battle::support::percentage_of;
 use crate::{CombatType, Command, DamageKind, LogMode, OfficialStats, PreparedBattle};
 
 fn character(

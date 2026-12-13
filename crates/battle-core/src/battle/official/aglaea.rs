@@ -7,8 +7,8 @@ use crate::{
 
 use super::{
     super::{Battle, SummonTurn, combat_status::DebuffKind, resolve::DamageTargetAura},
-    CombatPath, Mechanics, MemospriteProfile, OfficialAbility, OfficialCharacter, OfficialKit,
-    SkillPoints,
+    CombatPath, Mechanics, MechanicsStats, MemospriteProfile, OfficialAbility, OfficialCharacter,
+    OfficialKit, SkillPoints,
 };
 
 #[cfg(test)]
@@ -320,6 +320,7 @@ impl Mechanics for Aglaea {
             }
         }
     }
+
     fn memosprite_profile(&self, master: Stats) -> Option<MemospriteProfile> {
         let hp = self.garmentmaker_hp(master.hp);
         Some(MemospriteProfile {
@@ -341,10 +342,6 @@ impl Mechanics for Aglaea {
             let missing = minimum.saturating_sub(battle.units[owner].energy_milli);
             battle.restore_energy_flat(owner, owner, missing);
         }
-    }
-
-    fn tracks_active_abilities(&self) -> bool {
-        self.eidolon >= 2
     }
 
     fn on_active_ability(&self, battle: &mut Battle<'_>, owner: usize, actor: usize) {
@@ -385,10 +382,6 @@ impl Mechanics for Aglaea {
             Action::Ultimate => self.enter_stance(battle, owner),
             Action::EnhancedUltimate | Action::AssistSkill | Action::ElationSkill => {}
         }
-    }
-
-    fn can_use_skill(&self, battle: &Battle<'_>, owner: usize) -> bool {
-        !in_stance(battle, owner)
     }
 
     fn ability_override(
@@ -520,6 +513,44 @@ impl Mechanics for Aglaea {
         }
     }
 
+    fn damage_target_aura(
+        &self,
+        battle: &Battle<'_>,
+        owner: usize,
+        attacker: usize,
+    ) -> DamageTargetAura {
+        DamageTargetAura {
+            defense_down_bp: 1_400
+                * u32::from(is_pair_member(battle, owner, attacker))
+                * u32::from(battle.units[owner].aglaea_state.defense_stacks),
+            ..DamageTargetAura::default()
+        }
+    }
+
+    fn dpr_priority(
+        &self,
+        battle: &Battle<'_>,
+        owner: usize,
+        action: Action,
+        _: Option<usize>,
+    ) -> Option<u8> {
+        match action {
+            Action::Ultimate => Some(0),
+            Action::Skill if battle.active_memosprite(owner).is_none() => Some(1),
+            _ => None,
+        }
+    }
+}
+
+impl MechanicsStats for Aglaea {
+    fn tracks_active_abilities(&self) -> bool {
+        self.eidolon >= 2
+    }
+
+    fn can_use_skill(&self, battle: &Battle<'_>, owner: usize) -> bool {
+        !in_stance(battle, owner)
+    }
+
     fn memosprite_immune_to_enemy_control(&self, battle: &Battle<'_>, owner: usize) -> bool {
         in_stance(battle, owner)
     }
@@ -551,20 +582,6 @@ impl Mechanics for Aglaea {
         let owner_speed = battle.speed_micros(owner);
         let bonus = (72 * owner_speed + 36 * sprite_speed) / (10 * MICROS_PER_UNIT);
         bonus.min(u64::from(u32::MAX)) as u32
-    }
-
-    fn damage_target_aura(
-        &self,
-        battle: &Battle<'_>,
-        owner: usize,
-        attacker: usize,
-    ) -> DamageTargetAura {
-        DamageTargetAura {
-            defense_down_bp: 1_400
-                * u32::from(is_pair_member(battle, owner, attacker))
-                * u32::from(battle.units[owner].aglaea_state.defense_stacks),
-            ..DamageTargetAura::default()
-        }
     }
 
     fn resistance_penetration_bp(
@@ -604,19 +621,5 @@ impl Mechanics for Aglaea {
         kind: DamageKind,
     ) -> u32 {
         self.joint_bonus(battle, sprite, origin, kind)
-    }
-
-    fn dpr_priority(
-        &self,
-        battle: &Battle<'_>,
-        owner: usize,
-        action: Action,
-        _: Option<usize>,
-    ) -> Option<u8> {
-        match action {
-            Action::Ultimate => Some(0),
-            Action::Skill if battle.active_memosprite(owner).is_none() => Some(1),
-            _ => None,
-        }
     }
 }

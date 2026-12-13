@@ -6,7 +6,9 @@ use crate::{
 };
 
 use super::super::Battle;
-use super::{Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints};
+use super::{
+    Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+};
 
 #[cfg(test)]
 mod tests;
@@ -144,6 +146,55 @@ fn hit(multiplier_bp: u16, toughness: u16) -> Effect {
 }
 
 impl Mechanics for DanHeng {
+    fn after_critical_hit(
+        &self,
+        battle: &mut Battle<'_>,
+        actor: usize,
+        target: usize,
+        action: Action,
+    ) {
+        if action == Action::Skill
+            && battle.hp(target).0 > 0
+            && battle.roll_effect(actor, target, self.slow_chance_bp)
+        {
+            battle.apply_speed_down(actor, target, self.slow_magnitude_bp, self.slow_turns);
+        }
+    }
+
+    fn after_action(
+        &self,
+        battle: &mut Battle<'_>,
+        actor: usize,
+        _action: Action,
+        _target: Option<usize>,
+    ) {
+        if self.speed_up_trace && battle.roll_fixed(5_000) {
+            battle.apply_speed_up(actor, actor, 2_000, 2);
+        }
+    }
+
+    fn on_ally_targeted(
+        &self,
+        battle: &mut Battle<'_>,
+        owner: usize,
+        _source: usize,
+        _action: Action,
+    ) {
+        battle.arm_resistance_penetration(
+            owner,
+            self.talent_penetration_bp,
+            self.talent_cooldown_turns,
+        );
+    }
+
+    fn after_defeat(&self, battle: &mut Battle<'_>, actor: usize, _target: usize) {
+        if self.eidolon >= 4 && battle.current_action() == Some(Action::Ultimate) {
+            battle.advance_immediate(actor);
+        }
+    }
+}
+
+impl MechanicsStats for DanHeng {
     fn crit_rate_bonus_bp(
         &self,
         battle: &Battle<'_>,
@@ -158,21 +209,6 @@ impl Mechanics for DanHeng {
             1_200
         } else {
             0
-        }
-    }
-
-    fn after_critical_hit(
-        &self,
-        battle: &mut Battle<'_>,
-        actor: usize,
-        target: usize,
-        action: Action,
-    ) {
-        if action == Action::Skill
-            && battle.hp(target).0 > 0
-            && battle.roll_effect(actor, target, self.slow_chance_bp)
-        {
-            battle.apply_speed_down(actor, target, self.slow_magnitude_bp, self.slow_turns);
         }
     }
 
@@ -212,38 +248,6 @@ impl Mechanics for DanHeng {
             4_000
         } else {
             0
-        }
-    }
-
-    fn after_action(
-        &self,
-        battle: &mut Battle<'_>,
-        actor: usize,
-        _action: Action,
-        _target: Option<usize>,
-    ) {
-        if self.speed_up_trace && battle.roll_fixed(5_000) {
-            battle.apply_speed_up(actor, actor, 2_000, 2);
-        }
-    }
-
-    fn on_ally_targeted(
-        &self,
-        battle: &mut Battle<'_>,
-        owner: usize,
-        _source: usize,
-        _action: Action,
-    ) {
-        battle.arm_resistance_penetration(
-            owner,
-            self.talent_penetration_bp,
-            self.talent_cooldown_turns,
-        );
-    }
-
-    fn after_defeat(&self, battle: &mut Battle<'_>, actor: usize, _target: usize) {
-        if self.eidolon >= 4 && battle.current_action() == Some(Action::Ultimate) {
-            battle.advance_immediate(actor);
         }
     }
 }

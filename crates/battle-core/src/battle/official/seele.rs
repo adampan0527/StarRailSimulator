@@ -6,7 +6,8 @@ use crate::{
 };
 
 use super::{
-    super::Battle, Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    super::Battle, Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit,
+    SkillPoints,
 };
 
 #[cfg(test)]
@@ -448,7 +449,9 @@ impl Mechanics for Seele {
             );
         }
     }
+}
 
+impl MechanicsStats for Seele {
     fn damage_bonus_bp(
         &self,
         battle: &Battle<'_>,

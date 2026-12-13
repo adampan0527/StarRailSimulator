@@ -7,7 +7,7 @@ use crate::{
 
 use super::{
     super::{Battle, resolve::FollowUpAttack},
-    Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
 };
 
 #[cfg(test)]
@@ -131,53 +131,6 @@ impl Mechanics for Xueyi {
         }
     }
 
-    fn break_effect_bonus_bp(&self, battle: &Battle<'_>, actor: usize) -> u32 {
-        let state = &battle.units[actor];
-        4_000 * u32::from(state.finished_turns < state.xueyi_state.break_effect_expires_after_turn)
-    }
-
-    fn damage_bonus_from_break_effect_bp(&self, break_effect_bp: u32) -> u32 {
-        if self.clairvoyant_loom {
-            break_effect_bp.min(24_000)
-        } else {
-            0
-        }
-    }
-
-    fn damage_bonus_bp(
-        &self,
-        battle: &Battle<'_>,
-        _actor: usize,
-        target: usize,
-        action: Option<Action>,
-        kind: DamageKind,
-    ) -> u32 {
-        let mut bonus = 0;
-        if kind == DamageKind::FollowUp && self.eidolon >= 1 {
-            bonus += 4_000;
-        }
-        if kind == DamageKind::Direct && action == Some(Action::Ultimate) {
-            let toughness = battle.units[target].toughness;
-            let reduced = u32::from(toughness.min(ULTIMATE_TOUGHNESS));
-            bonus += (reduced * u32::from(self.ultimate_bonus_per_ten_bp)
-                / u32::from(TOUGHNESS_PER_KARMA))
-            .min(u32::from(self.ultimate_bonus_cap_bp));
-            let max_toughness = battle.plan.units[target].kit.max_toughness();
-            if self.intrepid_rollerbearings
-                && max_toughness > 0
-                && u32::from(toughness) * 2 >= u32::from(max_toughness)
-            {
-                bonus += 1_000;
-            }
-        }
-        bonus
-    }
-
-    fn ignores_weakness(&self, action: Option<Action>, kind: DamageKind) -> bool {
-        (kind == DamageKind::Direct && action == Some(Action::Ultimate))
-            || (kind == DamageKind::FollowUp && self.eidolon >= 2)
-    }
-
     fn on_toughness_reduced(
         &self,
         battle: &mut Battle<'_>,
@@ -236,5 +189,54 @@ impl Mechanics for Xueyi {
         if self.eidolon >= 2 && hp < max_hp {
             battle.heal_unit(actor, actor, max_hp / 20);
         }
+    }
+}
+
+impl MechanicsStats for Xueyi {
+    fn break_effect_bonus_bp(&self, battle: &Battle<'_>, actor: usize) -> u32 {
+        let state = &battle.units[actor];
+        4_000 * u32::from(state.finished_turns < state.xueyi_state.break_effect_expires_after_turn)
+    }
+
+    fn damage_bonus_from_break_effect_bp(&self, break_effect_bp: u32) -> u32 {
+        if self.clairvoyant_loom {
+            break_effect_bp.min(24_000)
+        } else {
+            0
+        }
+    }
+
+    fn damage_bonus_bp(
+        &self,
+        battle: &Battle<'_>,
+        _actor: usize,
+        target: usize,
+        action: Option<Action>,
+        kind: DamageKind,
+    ) -> u32 {
+        let mut bonus = 0;
+        if kind == DamageKind::FollowUp && self.eidolon >= 1 {
+            bonus += 4_000;
+        }
+        if kind == DamageKind::Direct && action == Some(Action::Ultimate) {
+            let toughness = battle.units[target].toughness;
+            let reduced = u32::from(toughness.min(ULTIMATE_TOUGHNESS));
+            bonus += (reduced * u32::from(self.ultimate_bonus_per_ten_bp)
+                / u32::from(TOUGHNESS_PER_KARMA))
+            .min(u32::from(self.ultimate_bonus_cap_bp));
+            let max_toughness = battle.plan.units[target].kit.max_toughness();
+            if self.intrepid_rollerbearings
+                && max_toughness > 0
+                && u32::from(toughness) * 2 >= u32::from(max_toughness)
+            {
+                bonus += 1_000;
+            }
+        }
+        bonus
+    }
+
+    fn ignores_weakness(&self, action: Option<Action>, kind: DamageKind) -> bool {
+        (kind == DamageKind::Direct && action == Some(Action::Ultimate))
+            || (kind == DamageKind::FollowUp && self.eidolon >= 2)
     }
 }

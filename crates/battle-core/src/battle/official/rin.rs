@@ -7,7 +7,8 @@ use crate::{
 
 use super::{
     super::{Battle, resolve::JointFollowUpAttack, support::AllyBuffKind},
-    Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints, archer,
+    Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    archer,
 };
 
 #[cfg(test)]
@@ -313,10 +314,6 @@ impl Mechanics for Rin {
         }
     }
 
-    fn skill_point_cap_bonus(&self) -> u8 {
-        2 * u8::from(self.elegant_conduct)
-    }
-
     fn on_defeated(&self, battle: &mut Battle<'_>, actor: usize) {
         battle.set_skill_points(actor, battle.skill_points.min(battle.skill_point_cap()));
     }
@@ -339,10 +336,6 @@ impl Mechanics for Rin {
         points: u8,
     ) {
         self.on_skill_point_change(battle, owner, actor, points);
-    }
-
-    fn can_use_skill_action(&self, battle: &Battle<'_>, actor: usize, action: Action) -> bool {
-        (action == Action::EnhancedSkill) == enhanced_ready(battle, actor)
     }
 
     fn ability_override(
@@ -456,6 +449,16 @@ impl Mechanics for Rin {
         if owner == actor {
             battle.units[owner].rin_state.joint_used = false;
         }
+    }
+}
+
+impl MechanicsStats for Rin {
+    fn skill_point_cap_bonus(&self) -> u8 {
+        2 * u8::from(self.elegant_conduct)
+    }
+
+    fn can_use_skill_action(&self, battle: &Battle<'_>, actor: usize, action: Action) -> bool {
+        (action == Action::EnhancedSkill) == enhanced_ready(battle, actor)
     }
 
     fn damage_bonus_bp(

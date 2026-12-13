@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use super::{
     super::{Battle, combat_status::DebuffKind, support::AllyBuffKind},
-    Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
 };
 use crate::{
     Action, BattleError, DamageKind,
@@ -180,20 +180,6 @@ impl Gallagher {
 }
 
 impl Mechanics for Gallagher {
-    fn toughness_bonus_bp(
-        &self,
-        _battle: &Battle<'_>,
-        _actor: usize,
-        _action: Option<Action>,
-        kind: DamageKind,
-    ) -> u32 {
-        if kind == DamageKind::Direct {
-            break_bonus(self.eidolon)
-        } else {
-            0
-        }
-    }
-
     fn ability_override(
         &self,
         battle: &Battle<'_>,
@@ -290,6 +276,22 @@ impl Mechanics for Gallagher {
             } else {
                 self.heal(battle, owner, actor, self.talent_heal_micros);
             }
+        }
+    }
+}
+
+impl MechanicsStats for Gallagher {
+    fn toughness_bonus_bp(
+        &self,
+        _battle: &Battle<'_>,
+        _actor: usize,
+        _action: Option<Action>,
+        kind: DamageKind,
+    ) -> u32 {
+        if kind == DamageKind::Direct {
+            break_bonus(self.eidolon)
+        } else {
+            0
         }
     }
 

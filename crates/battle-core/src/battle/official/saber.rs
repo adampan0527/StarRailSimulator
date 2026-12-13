@@ -7,7 +7,7 @@ use crate::{
 
 use super::{
     super::{Battle, support::AllyBuffKind},
-    Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
 };
 
 #[cfg(test)]
@@ -280,10 +280,6 @@ impl Mechanics for Saber {
         }
     }
 
-    fn can_use_skill(&self, battle: &Battle<'_>, owner: usize) -> bool {
-        !battle.units[owner].saber_state.enhanced_basic_ready
-    }
-
     fn ability_override(
         &self,
         battle: &Battle<'_>,
@@ -398,6 +394,12 @@ impl Mechanics for Saber {
 
     fn on_unit_action_finished(&self, battle: &mut Battle<'_>, owner: usize, _: usize) {
         self.try_mana_burst(battle, owner);
+    }
+}
+
+impl MechanicsStats for Saber {
+    fn can_use_skill(&self, battle: &Battle<'_>, owner: usize) -> bool {
+        !battle.units[owner].saber_state.enhanced_basic_ready
     }
 
     fn damage_multiplier_bp(

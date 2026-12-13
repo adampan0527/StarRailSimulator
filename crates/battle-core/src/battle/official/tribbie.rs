@@ -7,7 +7,7 @@ use crate::{
 
 use super::{
     super::{Battle, resolve::DamageTargetAura, support::percentage_of},
-    Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
 };
 
 #[cfg(test)]
@@ -180,10 +180,6 @@ impl Tribbie {
 }
 
 impl Mechanics for Tribbie {
-    fn tracks_attack_damage(&self) -> bool {
-        self.eidolon >= 1
-    }
-
     fn on_battle_start(&self, battle: &mut Battle<'_>, owner: usize) {
         if self.pebble_at_crossroads {
             battle.gain_energy(owner, owner, PEBBLE_STARTING_ENERGY_MILLI);
@@ -245,22 +241,6 @@ impl Mechanics for Tribbie {
         }
     }
 
-    fn ally_max_hp_bonus(&self, battle: &Battle<'_>, owner: usize, target: usize) -> u32 {
-        if owner != target || !self.glass_ball_with_wings || !zone_active(battle, owner) {
-            return 0;
-        }
-        // Exclude this trace from the team sum so its own Max HP increase does not feed back.
-        let team_hp = battle
-            .allies()
-            .map(|ally| battle.effective_max_hp_excluding(ally, Some(owner)))
-            .fold(0, u32::saturating_add);
-        percentage_of(team_hp, GLASS_BALL_HP_BP)
-    }
-
-    fn follow_up_max_hp_multiplier_bp(&self) -> u16 {
-        self.follow_up_bp
-    }
-
     fn after_follow_up(&self, battle: &mut Battle<'_>, owner: usize, _: Action) {
         if self.lamb_outside_the_wall {
             let unit = &mut battle.units[owner];
@@ -268,21 +248,6 @@ impl Mechanics for Tribbie {
             state.lamb_stacks = (state.lamb_stacks + 1).min(LAMB_STACKS);
             state.lamb_until = unit.normal_turns + LAMB_TURNS;
         }
-    }
-
-    fn damage_bonus_bp(
-        &self,
-        battle: &Battle<'_>,
-        owner: usize,
-        _: usize,
-        _: Option<Action>,
-        kind: DamageKind,
-    ) -> u32 {
-        let unit = &battle.units[owner];
-        let lamb = LAMB_DAMAGE_BP * u32::from(unit.tribbie_state.lamb_stacks);
-        let talent =
-            E6_FOLLOW_UP_DAMAGE_BP * u32::from(self.eidolon >= 6 && kind == DamageKind::FollowUp);
-        lamb + talent
     }
 
     fn on_ally_attack(
@@ -393,5 +358,42 @@ impl Mechanics for Tribbie {
             Action::Skill if !numinosity_active(battle, owner) => Some(1),
             _ => None,
         }
+    }
+}
+
+impl MechanicsStats for Tribbie {
+    fn tracks_attack_damage(&self) -> bool {
+        self.eidolon >= 1
+    }
+
+    fn ally_max_hp_bonus(&self, battle: &Battle<'_>, owner: usize, target: usize) -> u32 {
+        if owner != target || !self.glass_ball_with_wings || !zone_active(battle, owner) {
+            return 0;
+        }
+        // Exclude this trace from the team sum so its own Max HP increase does not feed back.
+        let team_hp = battle
+            .allies()
+            .map(|ally| battle.effective_max_hp_excluding(ally, Some(owner)))
+            .fold(0, u32::saturating_add);
+        percentage_of(team_hp, GLASS_BALL_HP_BP)
+    }
+
+    fn follow_up_max_hp_multiplier_bp(&self) -> u16 {
+        self.follow_up_bp
+    }
+
+    fn damage_bonus_bp(
+        &self,
+        battle: &Battle<'_>,
+        owner: usize,
+        _: usize,
+        _: Option<Action>,
+        kind: DamageKind,
+    ) -> u32 {
+        let unit = &battle.units[owner];
+        let lamb = LAMB_DAMAGE_BP * u32::from(unit.tribbie_state.lamb_stacks);
+        let talent =
+            E6_FOLLOW_UP_DAMAGE_BP * u32::from(self.eidolon >= 6 && kind == DamageKind::FollowUp);
+        lamb + talent
     }
 }

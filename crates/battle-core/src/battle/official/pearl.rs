@@ -12,7 +12,8 @@ use super::{
         resolve::ElationHit,
         support::{OffenseContext, percentage_of},
     },
-    CombatPath, Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    CombatPath, Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit,
+    SkillPoints,
     healing::Healing,
 };
 
@@ -357,10 +358,6 @@ impl Mechanics for Pearl {
         Some(104)
     }
 
-    fn scales_with_defense(&self) -> bool {
-        true
-    }
-
     fn permanent_banger_cap(&self, battle: &Battle<'_>) -> Option<u32> {
         Some(if battle.elation_ascension().is_some() {
             75
@@ -435,38 +432,6 @@ impl Mechanics for Pearl {
         battle.units[owner].pearl_state.repellency_spent = used % self.repellency_per_banger;
         battle.spend_certified_banger(owner, used / self.repellency_per_banger);
         blocked
-    }
-
-    fn ally_damage_reduction_bp_for_target(
-        &self,
-        battle: &Battle<'_>,
-        owner: usize,
-        target: usize,
-    ) -> u32 {
-        let (hp, max_hp) = battle.hp(target);
-        if battle.is_targetable(owner) && hp <= percentage_of(max_hp, self.low_hp_threshold_bp) {
-            self.reduction_bp
-        } else {
-            0
-        }
-    }
-
-    fn personal_elation_bp(&self, battle: &Battle<'_>, actor: usize) -> u32 {
-        let defense = battle.effective_defense(actor);
-        if self.vision && defense >= 2_400 {
-            3_200 + ((defense - 2_400).min(3_600) / 100) * 300
-        } else {
-            0
-        }
-    }
-
-    fn effect_resistance_aura_bp(&self, battle: &Battle<'_>, owner: usize, target: usize) -> u32 {
-        5_000
-            * u32::from(
-                self.latitude
-                    && battle.is_party_unit(target)
-                    && battle.certified_banger(owner).unwrap_or(0) > 0,
-            )
     }
 
     fn on_ally_turn_opening(&self, battle: &mut Battle<'_>, owner: usize, actor: usize, _: bool) {
@@ -584,18 +549,6 @@ impl Mechanics for Pearl {
         }
     }
 
-    fn ally_elation_bp(&self, battle: &Battle<'_>, _: usize, _: usize) -> u32 {
-        if self.eidolon < 1 {
-            return 0;
-        }
-        match battle.elation_team_size() {
-            0 | 1 => 0,
-            2 => 1_000,
-            3 => 2_000,
-            _ => 6_000,
-        }
-    }
-
     fn prevent_team_defeat(
         &self,
         battle: &mut Battle<'_>,
@@ -610,14 +563,6 @@ impl Mechanics for Pearl {
         *used += 1;
         let amount = percentage_of(battle.effective_max_hp(target), 5_000).max(1);
         battle.restore_hp_unmodified(owner, target, amount) > 0
-    }
-
-    fn ally_merrymake_bp(&self, _: &Battle<'_>, _: usize, _: usize) -> u32 {
-        1_500 * u32::from(self.eidolon >= 2)
-    }
-
-    fn ally_resistance_penetration_bp(&self, battle: &Battle<'_>, owner: usize) -> u32 {
-        2_000 * u32::from(self.eidolon >= 6 && battle.units[owner].pearl_state.learning.is_some())
     }
 
     fn dpr_priority(
@@ -649,5 +594,63 @@ impl Mechanics for Pearl {
             }
             _ => None,
         }
+    }
+}
+
+impl MechanicsStats for Pearl {
+    fn scales_with_defense(&self) -> bool {
+        true
+    }
+
+    fn ally_damage_reduction_bp_for_target(
+        &self,
+        battle: &Battle<'_>,
+        owner: usize,
+        target: usize,
+    ) -> u32 {
+        let (hp, max_hp) = battle.hp(target);
+        if battle.is_targetable(owner) && hp <= percentage_of(max_hp, self.low_hp_threshold_bp) {
+            self.reduction_bp
+        } else {
+            0
+        }
+    }
+
+    fn personal_elation_bp(&self, battle: &Battle<'_>, actor: usize) -> u32 {
+        let defense = battle.effective_defense(actor);
+        if self.vision && defense >= 2_400 {
+            3_200 + ((defense - 2_400).min(3_600) / 100) * 300
+        } else {
+            0
+        }
+    }
+
+    fn effect_resistance_aura_bp(&self, battle: &Battle<'_>, owner: usize, target: usize) -> u32 {
+        5_000
+            * u32::from(
+                self.latitude
+                    && battle.is_party_unit(target)
+                    && battle.certified_banger(owner).unwrap_or(0) > 0,
+            )
+    }
+
+    fn ally_elation_bp(&self, battle: &Battle<'_>, _: usize, _: usize) -> u32 {
+        if self.eidolon < 1 {
+            return 0;
+        }
+        match battle.elation_team_size() {
+            0 | 1 => 0,
+            2 => 1_000,
+            3 => 2_000,
+            _ => 6_000,
+        }
+    }
+
+    fn ally_merrymake_bp(&self, _: &Battle<'_>, _: usize, _: usize) -> u32 {
+        1_500 * u32::from(self.eidolon >= 2)
+    }
+
+    fn ally_resistance_penetration_bp(&self, battle: &Battle<'_>, owner: usize) -> u32 {
+        2_000 * u32::from(self.eidolon >= 6 && battle.units[owner].pearl_state.learning.is_some())
     }
 }

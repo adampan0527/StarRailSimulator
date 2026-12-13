@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use super::{
     super::{Battle, support::percentage_of},
-    Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
     healing::{Healing, MICROS},
 };
 use crate::{
@@ -329,6 +329,29 @@ impl Mechanics for FuXuan {
         }
     }
 
+    fn dpr_priority(
+        &self,
+        battle: &Battle<'_>,
+        actor: usize,
+        action: Action,
+        _: Option<usize>,
+    ) -> Option<u8> {
+        let state = &battle.units[actor];
+        match action {
+            Action::Skill
+                if state
+                    .fu_xuan_state
+                    .matrix
+                    .is_none_or(|matrix| matrix.expires_after_turn <= state.normal_turns) =>
+            {
+                Some(2)
+            }
+            _ => None,
+        }
+    }
+}
+
+impl MechanicsStats for FuXuan {
     fn ally_max_hp_bonus(&self, battle: &Battle<'_>, owner: usize, _: usize) -> u32 {
         battle.units[owner]
             .fu_xuan_state
@@ -379,26 +402,5 @@ impl Mechanics for FuXuan {
             .hp_loss_tally
             .min(Self::hp_loss_cap(battle, actor))
             * E6_BASE_DAMAGE_PER_HP_BP
-    }
-
-    fn dpr_priority(
-        &self,
-        battle: &Battle<'_>,
-        actor: usize,
-        action: Action,
-        _: Option<usize>,
-    ) -> Option<u8> {
-        let state = &battle.units[actor];
-        match action {
-            Action::Skill
-                if state
-                    .fu_xuan_state
-                    .matrix
-                    .is_none_or(|matrix| matrix.expires_after_turn <= state.normal_turns) =>
-            {
-                Some(2)
-            }
-            _ => None,
-        }
     }
 }

@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use super::{
     super::Battle,
-    Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
     healing::{Healing, MICROS, healing_micros},
 };
 use crate::{
@@ -196,3 +196,5 @@ impl Mechanics for Natasha {
         }
     }
 }
+
+impl MechanicsStats for Natasha {}

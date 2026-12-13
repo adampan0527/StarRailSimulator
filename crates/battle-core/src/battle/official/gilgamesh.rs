@@ -10,7 +10,7 @@ use super::{
         Battle,
         resolve::{DamageTargetAura, JointFollowUpAttack},
     },
-    Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints, saber,
+    Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints, saber,
 };
 
 #[cfg(test)]
@@ -240,14 +240,6 @@ impl Mechanics for Gilgamesh {
         }
     }
 
-    fn can_use_basic(&self, battle: &Battle<'_>, owner: usize) -> bool {
-        !battle.units[owner].gilgamesh_state.piqued
-    }
-
-    fn can_use_skill(&self, battle: &Battle<'_>, owner: usize) -> bool {
-        battle.units[owner].gilgamesh_state.piqued
-    }
-
     fn forced_action_target(
         &self,
         battle: &Battle<'_>,
@@ -438,6 +430,38 @@ impl Mechanics for Gilgamesh {
         }
     }
 
+    fn damage_target_aura(
+        &self,
+        battle: &Battle<'_>,
+        owner: usize,
+        actor: usize,
+    ) -> DamageTargetAura {
+        if !battle.is_targetable(owner) || !battle.is_party_unit(actor) {
+            return DamageTargetAura::default();
+        }
+        let acknowledgement = (owner == actor || self.eidolon >= 1)
+            && battle.units[owner]
+                .gilgamesh_state
+                .acknowledgement_expires
+                .is_some();
+        DamageTargetAura {
+            defense_down_bp: self.acknowledgement_bp * u32::from(acknowledgement),
+            resistance_down_bp: 2_000
+                * u32::from(self.eidolon >= 6 && battle.allies().contains(&actor)),
+            ..DamageTargetAura::default()
+        }
+    }
+}
+
+impl MechanicsStats for Gilgamesh {
+    fn can_use_basic(&self, battle: &Battle<'_>, owner: usize) -> bool {
+        !battle.units[owner].gilgamesh_state.piqued
+    }
+
+    fn can_use_skill(&self, battle: &Battle<'_>, owner: usize) -> bool {
+        battle.units[owner].gilgamesh_state.piqued
+    }
+
     fn speed_bonus_bp(&self, battle: &Battle<'_>, owner: usize) -> u32 {
         u32::from(battle.units[owner].gilgamesh_state.interest) * SPEED_PER_INTEREST_BP
     }
@@ -490,28 +514,6 @@ impl Mechanics for Gilgamesh {
 
     fn ally_crit_damage_bonus_bp(&self, battle: &Battle<'_>, owner: usize, target: usize) -> u32 {
         self.team_offense_bp(battle, owner, target)
-    }
-
-    fn damage_target_aura(
-        &self,
-        battle: &Battle<'_>,
-        owner: usize,
-        actor: usize,
-    ) -> DamageTargetAura {
-        if !battle.is_targetable(owner) || !battle.is_party_unit(actor) {
-            return DamageTargetAura::default();
-        }
-        let acknowledgement = (owner == actor || self.eidolon >= 1)
-            && battle.units[owner]
-                .gilgamesh_state
-                .acknowledgement_expires
-                .is_some();
-        DamageTargetAura {
-            defense_down_bp: self.acknowledgement_bp * u32::from(acknowledgement),
-            resistance_down_bp: 2_000
-                * u32::from(self.eidolon >= 6 && battle.allies().contains(&actor)),
-            ..DamageTargetAura::default()
-        }
     }
 
     fn energy_regeneration_bonus_bp(&self, _: &Battle<'_>, _: usize) -> u32 {

@@ -12,7 +12,8 @@ use super::{
         resolve::ElationHit,
         support::{AllyBuffKind, percentage_of},
     },
-    CombatPath, Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    CombatPath, Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit,
+    SkillPoints,
 };
 
 #[cfg(test)]
@@ -471,6 +472,40 @@ impl Mechanics for AeonAha {
         grant_wishpower(battle, actor, 1);
     }
 
+    fn dpr_priority(
+        &self,
+        battle: &Battle<'_>,
+        actor: usize,
+        action: Action,
+        target: Option<usize>,
+    ) -> Option<u8> {
+        match action {
+            Action::Ultimate => Some(0),
+            Action::Skill
+                if !battle.units[actor]
+                    .aeon_aha_state
+                    .emanator
+                    .is_some_and(|ally| battle.is_targetable(ally)) =>
+            {
+                Some(
+                    if target.is_some_and(|ally| {
+                        battle.plan.units[ally]
+                            .combat_type
+                            .is_some_and(|kind| kind.path == CombatPath::Elation)
+                    }) {
+                        1
+                    } else {
+                        2
+                    },
+                )
+            }
+            Action::Skill => Some(4),
+            _ => None,
+        }
+    }
+}
+
+impl MechanicsStats for AeonAha {
     fn primary_attack_counts_as_follow_up(&self, _: &Battle<'_>, _: usize, action: Action) -> bool {
         action == Action::Skill
     }
@@ -516,37 +551,5 @@ impl Mechanics for AeonAha {
             .filter(|&ally| ally != actor && battle.is_targetable(ally))
             .filter_map(|ally| battle.certified_banger(ally))
             .fold(0, u32::saturating_add)
-    }
-
-    fn dpr_priority(
-        &self,
-        battle: &Battle<'_>,
-        actor: usize,
-        action: Action,
-        target: Option<usize>,
-    ) -> Option<u8> {
-        match action {
-            Action::Ultimate => Some(0),
-            Action::Skill
-                if !battle.units[actor]
-                    .aeon_aha_state
-                    .emanator
-                    .is_some_and(|ally| battle.is_targetable(ally)) =>
-            {
-                Some(
-                    if target.is_some_and(|ally| {
-                        battle.plan.units[ally]
-                            .combat_type
-                            .is_some_and(|kind| kind.path == CombatPath::Elation)
-                    }) {
-                        1
-                    } else {
-                        2
-                    },
-                )
-            }
-            Action::Skill => Some(4),
-            _ => None,
-        }
     }
 }

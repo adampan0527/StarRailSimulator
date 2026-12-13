@@ -11,7 +11,7 @@ use super::{
         resolve::DamageTargetAura,
         support::{AllyBuffKind, percentage_of},
     },
-    Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
 };
 
 #[cfg(test)]
@@ -359,10 +359,6 @@ impl Mechanics for Sparkle {
         battle.set_skill_points(actor, battle.skill_points.min(battle.skill_point_cap()));
     }
 
-    fn skill_point_cap_bonus(&self) -> u8 {
-        self.extra_skill_point_cap
-    }
-
     fn ability_override(
         &self,
         battle: &Battle<'_>,
@@ -444,57 +440,6 @@ impl Mechanics for Sparkle {
         }
     }
 
-    fn ally_attack_bonus_bp(&self, battle: &Battle<'_>, owner: usize, target: usize) -> u32 {
-        let cipher = if self.eidolon >= 1 && Self::cipher_active(battle, owner, target) {
-            E1_ATTACK_BP
-        } else {
-            0
-        };
-        let quantum = |unit: usize| {
-            battle.plan.units[unit]
-                .combat_type
-                .is_some_and(|combat| combat.element == QUANTUM)
-        };
-        cipher
-            + if !self.nocturne {
-                0
-            } else if self.enhanced {
-                4_500
-            } else {
-                let extra = if quantum(target) {
-                    let count = battle.allies().filter(|&ally| quantum(ally)).count();
-                    [0, 500, 1_500, 3_000][count.min(3)]
-                } else {
-                    0
-                };
-                1_500 + extra
-            }
-    }
-
-    fn ally_crit_damage_bonus_bp(&self, battle: &Battle<'_>, owner: usize, target: usize) -> u32 {
-        if self.dreamdiver_active(battle, owner, target) {
-            battle.units[owner].sparkle_state.allies[target]
-                .dreamdiver
-                .crit_bp
-        } else {
-            0
-        }
-    }
-
-    fn ally_damage_bonus_bp(
-        &self,
-        battle: &Battle<'_>,
-        owner: usize,
-        target: usize,
-        _element: Element,
-    ) -> u32 {
-        if self.enhanced {
-            0
-        } else {
-            self.talent_bonus_bp(battle, owner, target)
-        }
-    }
-
     fn damage_target_aura(
         &self,
         battle: &Battle<'_>,
@@ -549,6 +494,63 @@ impl Mechanics for Sparkle {
                     4
                 })
             }
+        }
+    }
+}
+
+impl MechanicsStats for Sparkle {
+    fn skill_point_cap_bonus(&self) -> u8 {
+        self.extra_skill_point_cap
+    }
+
+    fn ally_attack_bonus_bp(&self, battle: &Battle<'_>, owner: usize, target: usize) -> u32 {
+        let cipher = if self.eidolon >= 1 && Self::cipher_active(battle, owner, target) {
+            E1_ATTACK_BP
+        } else {
+            0
+        };
+        let quantum = |unit: usize| {
+            battle.plan.units[unit]
+                .combat_type
+                .is_some_and(|combat| combat.element == QUANTUM)
+        };
+        cipher
+            + if !self.nocturne {
+                0
+            } else if self.enhanced {
+                4_500
+            } else {
+                let extra = if quantum(target) {
+                    let count = battle.allies().filter(|&ally| quantum(ally)).count();
+                    [0, 500, 1_500, 3_000][count.min(3)]
+                } else {
+                    0
+                };
+                1_500 + extra
+            }
+    }
+
+    fn ally_crit_damage_bonus_bp(&self, battle: &Battle<'_>, owner: usize, target: usize) -> u32 {
+        if self.dreamdiver_active(battle, owner, target) {
+            battle.units[owner].sparkle_state.allies[target]
+                .dreamdiver
+                .crit_bp
+        } else {
+            0
+        }
+    }
+
+    fn ally_damage_bonus_bp(
+        &self,
+        battle: &Battle<'_>,
+        owner: usize,
+        target: usize,
+        _element: Element,
+    ) -> u32 {
+        if self.enhanced {
+            0
+        } else {
+            self.talent_bonus_bp(battle, owner, target)
         }
     }
 }

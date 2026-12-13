@@ -12,7 +12,8 @@ use super::{
         resolve::ElationHit,
         support::AllyBuffKind,
     },
-    CombatPath, Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints, aeon_aha,
+    CombatPath, Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit,
+    SkillPoints, aeon_aha,
 };
 
 #[cfg(test)]
@@ -434,25 +435,6 @@ impl Mechanics for ElationTrailblazer {
         self.attack_talent(battle, actor);
     }
 
-    fn elation_from_attack_bp(&self, attack: u32) -> u32 {
-        if self.cloud_nine {
-            (attack.saturating_sub(1_000) / 200).min(6) * 1_000
-        } else {
-            0
-        }
-    }
-
-    fn crit_rate_bonus_bp(
-        &self,
-        _: &Battle<'_>,
-        _: usize,
-        _: usize,
-        _: Option<Action>,
-        _: DamageKind,
-    ) -> u32 {
-        1_500 * u32::from(self.screw_it)
-    }
-
     fn dpr_priority(
         &self,
         battle: &Battle<'_>,
@@ -476,5 +458,26 @@ impl Mechanics for ElationTrailblazer {
                 )
             });
         Some(u8::from(target != preferred))
+    }
+}
+
+impl MechanicsStats for ElationTrailblazer {
+    fn elation_from_attack_bp(&self, attack: u32) -> u32 {
+        if self.cloud_nine {
+            (attack.saturating_sub(1_000) / 200).min(6) * 1_000
+        } else {
+            0
+        }
+    }
+
+    fn crit_rate_bonus_bp(
+        &self,
+        _: &Battle<'_>,
+        _: usize,
+        _: usize,
+        _: Option<Action>,
+        _: DamageKind,
+    ) -> u32 {
+        1_500 * u32::from(self.screw_it)
     }
 }

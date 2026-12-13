@@ -6,7 +6,8 @@ use crate::{
 };
 
 use super::{
-    super::Battle, Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    super::Battle, Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit,
+    SkillPoints,
 };
 
 #[cfg(test)]
@@ -187,6 +188,20 @@ impl Mechanics for Pela {
         }
     }
 
+    fn on_enemy_defeat(
+        &self,
+        battle: &mut Battle<'_>,
+        owner: usize,
+        _killer: usize,
+        _target: usize,
+    ) {
+        if self.eidolon >= 1 {
+            battle.gain_energy(owner, owner, E1_DEFEAT_ENERGY_MILLI);
+        }
+    }
+}
+
+impl MechanicsStats for Pela {
     fn damage_bonus_bp(
         &self,
         battle: &Battle<'_>,
@@ -207,18 +222,6 @@ impl Mechanics for Pela {
             SECRET_STRATEGY_EFFECT_HIT_RATE_BP
         } else {
             0
-        }
-    }
-
-    fn on_enemy_defeat(
-        &self,
-        battle: &mut Battle<'_>,
-        owner: usize,
-        _killer: usize,
-        _target: usize,
-    ) {
-        if self.eidolon >= 1 {
-            battle.gain_energy(owner, owner, E1_DEFEAT_ENERGY_MILLI);
         }
     }
 }

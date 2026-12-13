@@ -2,7 +2,7 @@ use std::{cmp::Reverse, sync::Arc};
 
 use super::{
     super::{Battle, support::AllyBuffKind},
-    Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
 };
 use crate::{
     Action, BattleError, DamageKind,
@@ -195,17 +195,6 @@ impl Mechanics for Tingyun {
         }
     }
 
-    fn ally_attack_bonus_flat(&self, battle: &Battle<'_>, owner: usize, target: usize) -> u32 {
-        if recipient(battle, owner) != Some(target) {
-            return 0;
-        }
-        scale_attack(
-            battle.plan.units[target].stats.base_attack,
-            self.attack_ratio_micros,
-        )
-        .min(battle.units[owner].tingyun_state.benediction_attack_cap)
-    }
-
     fn on_attack_finished(
         &self,
         battle: &mut Battle<'_>,
@@ -287,21 +276,6 @@ impl Mechanics for Tingyun {
         }
     }
 
-    fn damage_bonus_bp(
-        &self,
-        _battle: &Battle<'_>,
-        _actor: usize,
-        _target: usize,
-        action: Option<Action>,
-        kind: DamageKind,
-    ) -> u32 {
-        if self.basic_damage_trace && action == Some(Action::Basic) && kind == DamageKind::Direct {
-            4_000
-        } else {
-            0
-        }
-    }
-
     fn dpr_priority(
         &self,
         battle: &Battle<'_>,
@@ -335,6 +309,34 @@ impl Mechanics for Tingyun {
                 })
             }
             Action::Basic => None,
+        }
+    }
+}
+
+impl MechanicsStats for Tingyun {
+    fn ally_attack_bonus_flat(&self, battle: &Battle<'_>, owner: usize, target: usize) -> u32 {
+        if recipient(battle, owner) != Some(target) {
+            return 0;
+        }
+        scale_attack(
+            battle.plan.units[target].stats.base_attack,
+            self.attack_ratio_micros,
+        )
+        .min(battle.units[owner].tingyun_state.benediction_attack_cap)
+    }
+
+    fn damage_bonus_bp(
+        &self,
+        _battle: &Battle<'_>,
+        _actor: usize,
+        _target: usize,
+        action: Option<Action>,
+        kind: DamageKind,
+    ) -> u32 {
+        if self.basic_damage_trace && action == Some(Action::Basic) && kind == DamageKind::Direct {
+            4_000
+        } else {
+            0
         }
     }
 }

@@ -12,7 +12,7 @@ use super::{
         resolve::{DamageTargetAura, FollowUpAttack},
         support::AllyBuffKind,
     },
-    Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
 };
 
 #[cfg(test)]
@@ -191,10 +191,6 @@ impl Cipher {
 }
 
 impl Mechanics for Cipher {
-    fn tracks_ally_damage(&self) -> bool {
-        true
-    }
-
     fn on_ally_damage(
         &self,
         battle: &mut Battle<'_>,
@@ -376,6 +372,24 @@ impl Mechanics for Cipher {
         self.e2_vulnerability(battle, actor, target);
     }
 
+    fn damage_target_aura(
+        &self,
+        battle: &Battle<'_>,
+        owner: usize,
+        _attacker: usize,
+    ) -> DamageTargetAura {
+        DamageTargetAura {
+            vulnerability_bp: 4_000 * u32::from(self.sleight_of_sky && battle.is_targetable(owner)),
+            ..DamageTargetAura::default()
+        }
+    }
+}
+
+impl MechanicsStats for Cipher {
+    fn tracks_ally_damage(&self) -> bool {
+        true
+    }
+
     fn damage_bonus_bp(
         &self,
         _battle: &Battle<'_>,
@@ -407,18 +421,6 @@ impl Mechanics for Cipher {
         kind: DamageKind,
     ) -> u32 {
         10_000 * u32::from(self.sleight_of_sky && kind == DamageKind::FollowUp)
-    }
-
-    fn damage_target_aura(
-        &self,
-        battle: &Battle<'_>,
-        owner: usize,
-        _attacker: usize,
-    ) -> DamageTargetAura {
-        DamageTargetAura {
-            vulnerability_bp: 4_000 * u32::from(self.sleight_of_sky && battle.is_targetable(owner)),
-            ..DamageTargetAura::default()
-        }
     }
 }
 

@@ -2,7 +2,7 @@ use std::{cmp::Reverse, sync::Arc};
 
 use super::{
     super::{Battle, support::AllyBuffKind},
-    Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
     healing::{Healing, MICROS},
 };
 use crate::{
@@ -280,6 +280,8 @@ impl Mechanics for Bailu {
         }
     }
 }
+
+impl MechanicsStats for Bailu {}
 
 impl Battle<'_> {
     pub(in crate::battle) fn invigoration_damage_reduction_bp(&self, target: usize) -> u32 {

@@ -7,7 +7,7 @@ use crate::{
 
 use super::{
     super::{Battle, support::percentage_of},
-    Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
 };
 
 #[cfg(test)]
@@ -242,7 +242,9 @@ impl Mechanics for DestructionTrailblazer {
             battle.gain_energy(actor, actor, E1_ENERGY_MILLI);
         }
     }
+}
 
+impl MechanicsStats for DestructionTrailblazer {
     fn ally_attack_bonus_bp(&self, battle: &Battle<'_>, owner: usize, target: usize) -> u32 {
         if owner != target {
             return 0;

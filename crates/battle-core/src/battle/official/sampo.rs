@@ -10,7 +10,7 @@ use super::{
         Battle,
         periodic::{DotScale, SkillDot},
     },
-    Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
 };
 
 #[cfg(test)]
@@ -252,7 +252,9 @@ impl Mechanics for Sampo {
             }
         }
     }
+}
 
+impl MechanicsStats for Sampo {
     fn incoming_damage_reduction_bp(
         &self,
         battle: &Battle<'_>,

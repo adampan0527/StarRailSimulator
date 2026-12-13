@@ -7,7 +7,7 @@ use crate::{
 
 use super::{
     super::{Battle, support::AllyBuffKind},
-    Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
 };
 
 #[cfg(test)]
@@ -253,6 +253,27 @@ impl Mechanics for Yukong {
         }
     }
 
+    fn dpr_priority(
+        &self,
+        battle: &Battle<'_>,
+        actor: usize,
+        action: Action,
+        _target: Option<usize>,
+    ) -> Option<u8> {
+        let has_bowstrings = battle.units[actor].yukong_state.bowstrings > 0;
+        Some(match action {
+            Action::AssistSkill | Action::ElationSkill => return None,
+            Action::Ultimate | Action::EnhancedUltimate if has_bowstrings || self.eidolon >= 6 => 0,
+            Action::Skill | Action::EnhancedSkill if !has_bowstrings => 2,
+            Action::Basic => 3,
+            Action::Skill | Action::EnhancedSkill | Action::Ultimate | Action::EnhancedUltimate => {
+                4
+            }
+        })
+    }
+}
+
+impl MechanicsStats for Yukong {
     fn ally_attack_bonus_bp(&self, battle: &Battle<'_>, owner: usize, _target: usize) -> u32 {
         if battle.units[owner].yukong_state.bowstrings > 0 {
             u32::from(self.attack_bp)
@@ -288,24 +309,5 @@ impl Mechanics for Yukong {
             self.eidolon >= 4 && owner == target && battle.units[owner].yukong_state.bowstrings > 0;
         3_000 * u32::from(personal)
             + 1_200 * u32::from(self.bowmaster && element == Element::Imaginary)
-    }
-
-    fn dpr_priority(
-        &self,
-        battle: &Battle<'_>,
-        actor: usize,
-        action: Action,
-        _target: Option<usize>,
-    ) -> Option<u8> {
-        let has_bowstrings = battle.units[actor].yukong_state.bowstrings > 0;
-        Some(match action {
-            Action::AssistSkill | Action::ElationSkill => return None,
-            Action::Ultimate | Action::EnhancedUltimate if has_bowstrings || self.eidolon >= 6 => 0,
-            Action::Skill | Action::EnhancedSkill if !has_bowstrings => 2,
-            Action::Basic => 3,
-            Action::Skill | Action::EnhancedSkill | Action::Ultimate | Action::EnhancedUltimate => {
-                4
-            }
-        })
     }
 }

@@ -6,7 +6,8 @@ use crate::{
 };
 
 use super::{
-    super::Battle, Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    super::Battle, Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit,
+    SkillPoints,
 };
 
 #[cfg(test)]
@@ -210,13 +211,6 @@ impl Mechanics for Misha {
         }
     }
 
-    fn random_hit_count(&self, battle: &Battle<'_>, actor: usize, base: u8) -> u8 {
-        base + battle.units[actor]
-            .misha_state
-            .active_ultimate
-            .map_or(0, |cast| cast.extra_bounces)
-    }
-
     fn before_attack_hit(
         &self,
         battle: &mut Battle<'_>,
@@ -263,6 +257,15 @@ impl Mechanics for Misha {
         if owner == actor {
             battle.units[owner].misha_state.e6_damage_active = false;
         }
+    }
+}
+
+impl MechanicsStats for Misha {
+    fn random_hit_count(&self, battle: &Battle<'_>, actor: usize, base: u8) -> u8 {
+        base + battle.units[actor]
+            .misha_state
+            .active_ultimate
+            .map_or(0, |cast| cast.extra_bounces)
     }
 
     fn damage_bonus_bp(

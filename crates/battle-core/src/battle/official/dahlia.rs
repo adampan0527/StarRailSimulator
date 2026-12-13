@@ -12,7 +12,7 @@ use super::{
         resolve::{DamageTargetAura, FollowUpAttack},
         support::{AllyBuffKind, percentage_of},
     },
-    Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
 };
 
 #[cfg(test)]
@@ -357,72 +357,11 @@ impl Mechanics for Dahlia {
         }
     }
 
-    fn damage_multiplier_bp(
-        &self,
-        battle: &Battle<'_>,
-        owner: usize,
-        target: usize,
-        action: Option<Action>,
-        kind: DamageKind,
-        base: u32,
-    ) -> u32 {
-        if action != Some(Action::Ultimate) || kind != DamageKind::Direct {
-            return base;
-        }
-        let targets = &battle.units[owner].dahlia_state.ultimate_targets;
-        targets
-            .iter()
-            .position(|&enemy| enemy == target)
-            .map_or(0, |rank| {
-                let count = targets.len() as u32;
-                base / count + u32::from((rank as u32) < base % count)
-            })
-    }
-
     fn damage_target_aura(&self, battle: &Battle<'_>, owner: usize, _: usize) -> DamageTargetAura {
         DamageTargetAura {
             resistance_down_bp: 2_000 * u32::from(self.eidolon >= 2 && battle.is_targetable(owner)),
             ..DamageTargetAura::default()
         }
-    }
-
-    fn provides_super_break(&self) -> bool {
-        true
-    }
-
-    fn allows_unbroken_super_break(&self, battle: &Battle<'_>, owner: usize) -> bool {
-        let unit = &battle.units[owner];
-        unit.dahlia_state
-            .zone_expires_on
-            .is_some_and(|end| unit.normal_turns < end)
-    }
-
-    fn ally_toughness_bonus_bp(&self, battle: &Battle<'_>, owner: usize, _: usize) -> u32 {
-        self.zone_efficiency_bp * u32::from(self.allows_unbroken_super_break(battle, owner))
-    }
-
-    fn super_break_multiplier_bp(
-        &self,
-        battle: &Battle<'_>,
-        owner: usize,
-        actor: usize,
-        _: usize,
-    ) -> u16 {
-        let dancer = is_dancer(battle, owner, actor);
-        match (self.eidolon >= 1, dancer) {
-            (true, true) => self.dance_super_break_bp + 4_000,
-            (_, true) => self.dance_super_break_bp,
-            (true, false) if battle.allies().contains(&actor) => self.dance_super_break_bp,
-            _ => 0,
-        }
-    }
-
-    fn follow_up_hit_super_break_bp(&self) -> u16 {
-        self.follow_up_super_break_bp
-    }
-
-    fn ally_break_effect_bonus_bp(&self, battle: &Battle<'_>, owner: usize, target: usize) -> u32 {
-        15_000 * u32::from(self.eidolon >= 6 && is_dancer(battle, owner, target))
     }
 
     fn on_ally_sustain(&self, battle: &mut Battle<'_>, owner: usize) {
@@ -431,10 +370,6 @@ impl Mechanics for Dahlia {
             unit.dahlia_state.last_sustain_turn = Some(unit.normal_turns);
             self.share_break_effect(battle, owner, 3);
         }
-    }
-
-    fn observes_weakness_implants(&self) -> bool {
-        self.implant_bonus
     }
 
     fn on_weakness_implanted(&self, battle: &mut Battle<'_>, owner: usize, source: usize) {
@@ -446,10 +381,6 @@ impl Mechanics for Dahlia {
             2,
             Some(A6),
         );
-    }
-
-    fn provides_fixed_attack_toughness(&self) -> bool {
-        self.eidolon >= 1 || self.implant_bonus
     }
 
     fn before_super_breaks(
@@ -511,5 +442,76 @@ impl Mechanics for Dahlia {
                 battle.advance_ally(owner, ally, 2_000);
             }
         }
+    }
+}
+
+impl MechanicsStats for Dahlia {
+    fn damage_multiplier_bp(
+        &self,
+        battle: &Battle<'_>,
+        owner: usize,
+        target: usize,
+        action: Option<Action>,
+        kind: DamageKind,
+        base: u32,
+    ) -> u32 {
+        if action != Some(Action::Ultimate) || kind != DamageKind::Direct {
+            return base;
+        }
+        let targets = &battle.units[owner].dahlia_state.ultimate_targets;
+        targets
+            .iter()
+            .position(|&enemy| enemy == target)
+            .map_or(0, |rank| {
+                let count = targets.len() as u32;
+                base / count + u32::from((rank as u32) < base % count)
+            })
+    }
+
+    fn provides_super_break(&self) -> bool {
+        true
+    }
+
+    fn allows_unbroken_super_break(&self, battle: &Battle<'_>, owner: usize) -> bool {
+        let unit = &battle.units[owner];
+        unit.dahlia_state
+            .zone_expires_on
+            .is_some_and(|end| unit.normal_turns < end)
+    }
+
+    fn ally_toughness_bonus_bp(&self, battle: &Battle<'_>, owner: usize, _: usize) -> u32 {
+        self.zone_efficiency_bp * u32::from(self.allows_unbroken_super_break(battle, owner))
+    }
+
+    fn super_break_multiplier_bp(
+        &self,
+        battle: &Battle<'_>,
+        owner: usize,
+        actor: usize,
+        _: usize,
+    ) -> u16 {
+        let dancer = is_dancer(battle, owner, actor);
+        match (self.eidolon >= 1, dancer) {
+            (true, true) => self.dance_super_break_bp + 4_000,
+            (_, true) => self.dance_super_break_bp,
+            (true, false) if battle.allies().contains(&actor) => self.dance_super_break_bp,
+            _ => 0,
+        }
+    }
+
+    fn follow_up_hit_super_break_bp(&self) -> u16 {
+        self.follow_up_super_break_bp
+    }
+
+    fn ally_break_effect_bonus_bp(&self, battle: &Battle<'_>, owner: usize, target: usize) -> u32 {
+        15_000 * u32::from(self.eidolon >= 6 && is_dancer(battle, owner, target))
+    }
+
+    fn observes_weakness_implants(&self) -> bool {
+        self.implant_bonus
+    }
+
+    fn provides_fixed_attack_toughness(&self) -> bool {
+        self.eidolon >= 1 || self.implant_bonus
     }
 }

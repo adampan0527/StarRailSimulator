@@ -11,7 +11,7 @@ use super::{
         periodic::{DotScale, SkillDot},
         support::AllyBuffKind,
     },
-    Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
 };
 
 #[cfg(test)]
@@ -202,6 +202,18 @@ impl Mechanics for Asta {
         }
     }
 
+    fn dpr_priority(
+        &self,
+        _battle: &Battle<'_>,
+        _actor: usize,
+        action: Action,
+        _target: Option<usize>,
+    ) -> Option<u8> {
+        (action == Action::Ultimate).then_some(0)
+    }
+}
+
+impl MechanicsStats for Asta {
     fn ally_attack_bonus_bp(&self, battle: &Battle<'_>, owner: usize, _target: usize) -> u32 {
         u32::from(battle.units[owner].asta_state.charge_stacks)
             * u32::from(self.attack_per_charge_bp)
@@ -235,15 +247,5 @@ impl Mechanics for Asta {
         } else {
             0
         }
-    }
-
-    fn dpr_priority(
-        &self,
-        _battle: &Battle<'_>,
-        _actor: usize,
-        action: Action,
-        _target: Option<usize>,
-    ) -> Option<u8> {
-        (action == Action::Ultimate).then_some(0)
     }
 }

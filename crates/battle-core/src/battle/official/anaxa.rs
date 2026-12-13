@@ -7,7 +7,7 @@ use crate::{
 
 use super::{
     super::{Battle, combat_status::DebuffKind, support::AllyBuffKind},
-    Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
 };
 
 #[cfg(test)]
@@ -398,7 +398,9 @@ impl Mechanics for Anaxa {
         };
         battle.perform_triggered_skill(actor, target, self.skill.resolve().0);
     }
+}
 
+impl MechanicsStats for Anaxa {
     fn damage_bonus_bp(
         &self,
         battle: &Battle<'_>,

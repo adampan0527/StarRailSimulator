@@ -12,7 +12,7 @@ use super::{
         resolve::{FollowUpAttack, gauge_for},
         support::percentage_of,
     },
-    Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
 };
 
 #[cfg(test)]
@@ -342,10 +342,6 @@ impl Mechanics for BladeRecast {
         self.end_zone(battle, owner);
     }
 
-    fn can_use_skill(&self, battle: &Battle<'_>, owner: usize) -> bool {
-        zone_active(battle, owner) && battle.units[owner].hp > 1
-    }
-
     fn ability_override(
         &self,
         battle: &Battle<'_>,
@@ -438,13 +434,6 @@ impl Mechanics for BladeRecast {
         true
     }
 
-    fn taunts_enemy(&self, battle: &Battle<'_>, owner: usize, enemy: usize) -> bool {
-        battle.units[enemy]
-            .debuffs
-            .iter()
-            .any(|status| status.source == owner && status.kind == DebuffKind::Taunt)
-    }
-
     fn on_ally_attack(
         &self,
         battle: &mut Battle<'_>,
@@ -519,10 +508,6 @@ impl Mechanics for BladeRecast {
         self.hp_charge(battle, owner);
     }
 
-    fn tracks_action_end_reactions(&self) -> bool {
-        true
-    }
-
     fn react_to_action_end(&self, battle: &mut Battle<'_>, owner: usize, _: usize) {
         self.queue_follow_up(battle, owner);
         if battle.has_pending_special_follow_up(owner) {
@@ -554,6 +539,23 @@ impl Mechanics for BladeRecast {
         if self.has_overflow_trace && owner == target {
             while battle.cleanse_one(owner, owner) {}
         }
+    }
+}
+
+impl MechanicsStats for BladeRecast {
+    fn can_use_skill(&self, battle: &Battle<'_>, owner: usize) -> bool {
+        zone_active(battle, owner) && battle.units[owner].hp > 1
+    }
+
+    fn taunts_enemy(&self, battle: &Battle<'_>, owner: usize, enemy: usize) -> bool {
+        battle.units[enemy]
+            .debuffs
+            .iter()
+            .any(|status| status.source == owner && status.kind == DebuffKind::Taunt)
+    }
+
+    fn tracks_action_end_reactions(&self) -> bool {
+        true
     }
 
     fn aggro_multiplier_bp(&self, battle: &Battle<'_>, owner: usize) -> u32 {

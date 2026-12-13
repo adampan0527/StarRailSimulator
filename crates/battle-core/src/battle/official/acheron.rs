@@ -7,7 +7,7 @@ use crate::{
 
 use super::{
     super::{Battle, combat_status::DebuffKind, support::AllyBuffKind},
-    Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
 };
 
 #[cfg(test)]
@@ -291,10 +291,6 @@ impl Mechanics for Acheron {
         Some(battle.units[actor].acheron_state.dreams == DREAM_CAP)
     }
 
-    fn observes_enemy_debuffs(&self) -> bool {
-        true
-    }
-
     fn on_enemy_debuffs_applied(
         &self,
         battle: &mut Battle<'_>,
@@ -417,6 +413,29 @@ impl Mechanics for Acheron {
         }
     }
 
+    fn dpr_priority(
+        &self,
+        battle: &Battle<'_>,
+        _actor: usize,
+        action: Action,
+        target: Option<usize>,
+    ) -> Option<u8> {
+        if action != Action::Ultimate {
+            return None;
+        }
+        let target = target?;
+        let most_marked = Self::most_marked(battle, battle.enemies())?;
+        let fewer_knots =
+            battle.units[target].crimson_knots < battle.units[most_marked].crimson_knots;
+        Some(u8::from(fewer_knots))
+    }
+}
+
+impl MechanicsStats for Acheron {
+    fn observes_enemy_debuffs(&self) -> bool {
+        true
+    }
+
     fn crit_rate_bonus_bp(
         &self,
         battle: &Battle<'_>,
@@ -459,22 +478,5 @@ impl Mechanics for Acheron {
 
     fn ultimate_resistance_penetration_bp(&self) -> u32 {
         2_000 * u32::from(self.eidolon == 6)
-    }
-
-    fn dpr_priority(
-        &self,
-        battle: &Battle<'_>,
-        _actor: usize,
-        action: Action,
-        target: Option<usize>,
-    ) -> Option<u8> {
-        if action != Action::Ultimate {
-            return None;
-        }
-        let target = target?;
-        let most_marked = Self::most_marked(battle, battle.enemies())?;
-        let fewer_knots =
-            battle.units[target].crimson_knots < battle.units[most_marked].crimson_knots;
-        Some(u8::from(fewer_knots))
     }
 }

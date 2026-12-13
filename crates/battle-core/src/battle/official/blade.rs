@@ -7,7 +7,7 @@ use crate::{
 
 use super::{
     super::{Battle, support::percentage_of},
-    Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
 };
 
 #[cfg(test)]
@@ -384,14 +384,6 @@ impl Blade {
 }
 
 impl Mechanics for Blade {
-    fn can_use_skill(&self, battle: &Battle<'_>, actor: usize) -> bool {
-        !Self::hellscape(battle, actor)
-    }
-
-    fn keeps_turn(&self, action: Action) -> bool {
-        action == Action::Skill
-    }
-
     fn ability_override(
         &self,
         battle: &Battle<'_>,
@@ -530,6 +522,32 @@ impl Mechanics for Blade {
         battle.heal_unit(actor, actor, amount);
     }
 
+    fn after_healing(&self, battle: &mut Battle<'_>, target: usize, restored: u32) {
+        if self.enhanced && self.a4 {
+            self.add_tally(battle, target, percentage_of(restored, A4_HEAL_TALLY_BP));
+        }
+    }
+
+    fn dpr_priority(
+        &self,
+        _battle: &Battle<'_>,
+        _actor: usize,
+        action: Action,
+        _target: Option<usize>,
+    ) -> Option<u8> {
+        (action == Action::Skill).then_some(0)
+    }
+}
+
+impl MechanicsStats for Blade {
+    fn can_use_skill(&self, battle: &Battle<'_>, actor: usize) -> bool {
+        !Self::hellscape(battle, actor)
+    }
+
+    fn keeps_turn(&self, action: Action) -> bool {
+        action == Action::Skill
+    }
+
     fn follow_up_max_hp_multiplier_bp(&self) -> u16 {
         self.follow_up_max_hp_bp
     }
@@ -542,12 +560,6 @@ impl Mechanics for Blade {
             } else {
                 self.a2 && hp <= max_hp / 2
             })
-    }
-
-    fn after_healing(&self, battle: &mut Battle<'_>, target: usize, restored: u32) {
-        if self.enhanced && self.a4 {
-            self.add_tally(battle, target, percentage_of(restored, A4_HEAL_TALLY_BP));
-        }
     }
 
     fn ally_max_hp_bonus(&self, battle: &Battle<'_>, owner: usize, target: usize) -> u32 {
@@ -590,15 +602,5 @@ impl Mechanics for Blade {
         _kind: DamageKind,
     ) -> u32 {
         E2_CRIT_BP * u32::from(self.eidolon >= 2 && Self::hellscape(battle, actor))
-    }
-
-    fn dpr_priority(
-        &self,
-        _battle: &Battle<'_>,
-        _actor: usize,
-        action: Action,
-        _target: Option<usize>,
-    ) -> Option<u8> {
-        (action == Action::Skill).then_some(0)
     }
 }

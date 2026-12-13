@@ -13,7 +13,8 @@ use super::{
         resolve::ElationHit,
         support::{AllyBuffKind, percentage_of},
     },
-    CombatPath, Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    CombatPath, Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit,
+    SkillPoints,
 };
 
 #[cfg(test)]
@@ -187,10 +188,6 @@ impl Mechanics for YaoGuang {
         Some(116)
     }
 
-    fn certified_banger_duration(&self) -> u32 {
-        2 + u32::from(self.felicity_ensemble)
-    }
-
     fn after_action(
         &self,
         battle: &mut Battle<'_>,
@@ -337,6 +334,26 @@ impl Mechanics for YaoGuang {
         }
     }
 
+    fn dpr_priority(
+        &self,
+        battle: &Battle<'_>,
+        owner: usize,
+        action: Action,
+        _target: Option<usize>,
+    ) -> Option<u8> {
+        match action {
+            Action::Ultimate => Some(0),
+            Action::Skill if !zone_active(battle, owner) => Some(2),
+            _ => None,
+        }
+    }
+}
+
+impl MechanicsStats for YaoGuang {
+    fn certified_banger_duration(&self) -> u32 {
+        2 + u32::from(self.felicity_ensemble)
+    }
+
     fn personal_elation_bp(&self, battle: &Battle<'_>, actor: usize) -> u32 {
         if !self.amaze_in_grace {
             return 0;
@@ -376,19 +393,5 @@ impl Mechanics for YaoGuang {
 
     fn ally_merrymake_bp(&self, _: &Battle<'_>, _: usize, _: usize) -> u32 {
         2_500 * u32::from(self.eidolon == 6)
-    }
-
-    fn dpr_priority(
-        &self,
-        battle: &Battle<'_>,
-        owner: usize,
-        action: Action,
-        _target: Option<usize>,
-    ) -> Option<u8> {
-        match action {
-            Action::Ultimate => Some(0),
-            Action::Skill if !zone_active(battle, owner) => Some(2),
-            _ => None,
-        }
     }
 }

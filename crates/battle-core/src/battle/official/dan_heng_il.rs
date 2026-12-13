@@ -5,7 +5,10 @@ use crate::{
     fixture::{Effect, Element, Target},
 };
 
-use super::{Battle, Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints};
+use super::super::Battle;
+use super::{
+    Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+};
 
 #[cfg(test)]
 mod tests;
@@ -306,10 +309,6 @@ impl DanHengIl {
 }
 
 impl Mechanics for DanHengIl {
-    fn keeps_turn(&self, action: Action) -> bool {
-        action == Action::Skill
-    }
-
     fn prepare_action(&self, battle: &mut Battle<'_>, actor: usize, action: Action) -> bool {
         if action != Action::Skill {
             return false;
@@ -322,20 +321,6 @@ impl Mechanics for DanHengIl {
         };
         Self::set_tier(battle, actor, tier);
         true
-    }
-
-    fn can_use_skill(&self, battle: &Battle<'_>, actor: usize) -> bool {
-        Self::affordable_tier(battle, actor) > 0
-            || battle.units[actor].dan_heng_il_state.tier != BasicTier::Lotus
-    }
-
-    fn shared_skill_point_cost(&self, battle: &Battle<'_>, actor: usize, action: Action) -> u8 {
-        if action == Action::Basic {
-            let state = &battle.units[actor].dan_heng_il_state;
-            state.tier.cost().saturating_sub(state.squama)
-        } else {
-            0
-        }
     }
 
     fn ability_override(
@@ -444,6 +429,50 @@ impl Mechanics for DanHengIl {
         }
     }
 
+    fn dpr_priority(
+        &self,
+        battle: &Battle<'_>,
+        actor: usize,
+        action: Action,
+        _target: Option<usize>,
+    ) -> Option<u8> {
+        let affordable = Self::affordable_tier(battle, actor);
+        let selected = battle.units[actor].dan_heng_il_state.tier.cost();
+        match action {
+            Action::AssistSkill | Action::ElationSkill => None,
+            Action::Skill | Action::EnhancedSkill if selected < affordable => Some(1),
+            Action::Skill | Action::EnhancedSkill => Some(5),
+            Action::Basic => Some(2),
+            Action::Ultimate
+                if self.eidolon >= 2 && affordable == 3 && battle.ordinary_actor == Some(actor) =>
+            {
+                Some(4)
+            }
+            Action::Ultimate => Some(0),
+            Action::EnhancedUltimate => None,
+        }
+    }
+}
+
+impl MechanicsStats for DanHengIl {
+    fn keeps_turn(&self, action: Action) -> bool {
+        action == Action::Skill
+    }
+
+    fn can_use_skill(&self, battle: &Battle<'_>, actor: usize) -> bool {
+        Self::affordable_tier(battle, actor) > 0
+            || battle.units[actor].dan_heng_il_state.tier != BasicTier::Lotus
+    }
+
+    fn shared_skill_point_cost(&self, battle: &Battle<'_>, actor: usize, action: Action) -> u8 {
+        if action == Action::Basic {
+            let state = &battle.units[actor].dan_heng_il_state;
+            state.tier.cost().saturating_sub(state.squama)
+        } else {
+            0
+        }
+    }
+
     fn control_resistance_bp(&self) -> u32 {
         3_500 * u32::from(self.control_resistance)
     }
@@ -482,30 +511,6 @@ impl Mechanics for DanHengIl {
             battle.units[actor].dan_heng_il_state.active_penetration_bp
         } else {
             0
-        }
-    }
-
-    fn dpr_priority(
-        &self,
-        battle: &Battle<'_>,
-        actor: usize,
-        action: Action,
-        _target: Option<usize>,
-    ) -> Option<u8> {
-        let affordable = Self::affordable_tier(battle, actor);
-        let selected = battle.units[actor].dan_heng_il_state.tier.cost();
-        match action {
-            Action::AssistSkill | Action::ElationSkill => None,
-            Action::Skill | Action::EnhancedSkill if selected < affordable => Some(1),
-            Action::Skill | Action::EnhancedSkill => Some(5),
-            Action::Basic => Some(2),
-            Action::Ultimate
-                if self.eidolon >= 2 && affordable == 3 && battle.ordinary_actor == Some(actor) =>
-            {
-                Some(4)
-            }
-            Action::Ultimate => Some(0),
-            Action::EnhancedUltimate => None,
         }
     }
 }

@@ -10,7 +10,7 @@ use super::{
         Battle,
         periodic::{DotScale, SkillDot},
     },
-    Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
 };
 
 #[cfg(test)]
@@ -316,7 +316,9 @@ impl Mechanics for Jiaoqiu {
             self.add_stacks(battle, owner, recipient, stacks, origin);
         }
     }
+}
 
+impl MechanicsStats for Jiaoqiu {
     fn ally_attack_bonus_bp(&self, battle: &Battle<'_>, owner: usize, target: usize) -> u32 {
         if self.hearth_kindle && owner == target {
             let overflow = battle

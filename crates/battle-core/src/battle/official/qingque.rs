@@ -7,7 +7,7 @@ use crate::{
 
 use super::{
     super::{Battle, resolve::FollowUpAttack, support::AllyBuffKind},
-    Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
 };
 
 #[cfg(test)]
@@ -280,14 +280,6 @@ impl Qingque {
 }
 
 impl Mechanics for Qingque {
-    fn keeps_turn(&self, action: Action) -> bool {
-        action == Action::Skill
-    }
-
-    fn can_use_skill(&self, battle: &Battle<'_>, actor: usize) -> bool {
-        !battle.units[actor].qingque_state.hand.is_complete()
-    }
-
     fn ability_override(
         &self,
         battle: &Battle<'_>,
@@ -363,6 +355,38 @@ impl Mechanics for Qingque {
         }
     }
 
+    fn dpr_priority(
+        &self,
+        battle: &Battle<'_>,
+        actor: usize,
+        action: Action,
+        _target: Option<usize>,
+    ) -> Option<u8> {
+        match action {
+            Action::AssistSkill | Action::ElationSkill => None,
+            Action::Skill | Action::EnhancedSkill => Some(2),
+            Action::Ultimate if battle.ordinary_actor != Some(actor) => Some(5),
+            Action::Ultimate => {
+                let state = &battle.units[actor].qingque_state;
+                let keep_drawing = !state.hand.is_complete()
+                    && battle.skill_points > 0
+                    && state.damage_stacks < MAX_DAMAGE_STACKS;
+                Some(if keep_drawing { 4 } else { 0 })
+            }
+            Action::Basic | Action::EnhancedUltimate => None,
+        }
+    }
+}
+
+impl MechanicsStats for Qingque {
+    fn keeps_turn(&self, action: Action) -> bool {
+        action == Action::Skill
+    }
+
+    fn can_use_skill(&self, battle: &Battle<'_>, actor: usize) -> bool {
+        !battle.units[actor].qingque_state.hand.is_complete()
+    }
+
     fn ally_attack_bonus_bp(&self, battle: &Battle<'_>, owner: usize, target: usize) -> u32 {
         if owner == target && battle.units[owner].qingque_state.hand == JadeHand::Hidden {
             self.hidden_attack_bp
@@ -385,27 +409,5 @@ impl Mechanics for Qingque {
             self.eidolon >= 1 && action == Some(Action::Ultimate) && kind == DamageKind::Direct,
         ) * 1_000;
         skill + ultimate
-    }
-
-    fn dpr_priority(
-        &self,
-        battle: &Battle<'_>,
-        actor: usize,
-        action: Action,
-        _target: Option<usize>,
-    ) -> Option<u8> {
-        match action {
-            Action::AssistSkill | Action::ElationSkill => None,
-            Action::Skill | Action::EnhancedSkill => Some(2),
-            Action::Ultimate if battle.ordinary_actor != Some(actor) => Some(5),
-            Action::Ultimate => {
-                let state = &battle.units[actor].qingque_state;
-                let keep_drawing = !state.hand.is_complete()
-                    && battle.skill_points > 0
-                    && state.damage_stacks < MAX_DAMAGE_STACKS;
-                Some(if keep_drawing { 4 } else { 0 })
-            }
-            Action::Basic | Action::EnhancedUltimate => None,
-        }
     }
 }

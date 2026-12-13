@@ -6,7 +6,9 @@ use crate::{
 };
 
 use super::super::{Battle, resolve::FollowUpAttack, support::AllyBuffKind};
-use super::{Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints};
+use super::{
+    Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+};
 
 #[cfg(test)]
 mod tests;
@@ -228,6 +230,33 @@ impl Mechanics for Bronya {
         }
     }
 
+    fn dpr_priority(
+        &self,
+        battle: &Battle<'_>,
+        actor: usize,
+        action: Action,
+        target: Option<usize>,
+    ) -> Option<u8> {
+        match action {
+            Action::AssistSkill | Action::ElationSkill => None,
+            Action::Basic => None,
+            Action::Ultimate | Action::EnhancedUltimate => Some(0),
+            Action::Skill | Action::EnhancedSkill => {
+                let preferred = battle
+                    .allies()
+                    .filter(|&unit| unit != actor && battle.is_targetable(unit))
+                    .max_by_key(|&unit| (battle.plan.units[unit].stats.attack, Reverse(unit)));
+                Some(if target.is_some() && target == preferred {
+                    2
+                } else {
+                    4
+                })
+            }
+        }
+    }
+}
+
+impl MechanicsStats for Bronya {
     fn crit_rate_bonus_bp(
         &self,
         _battle: &Battle<'_>,
@@ -252,30 +281,5 @@ impl Mechanics for Bronya {
         _element: Element,
     ) -> u32 {
         if self.damage_aura { 1_000 } else { 0 }
-    }
-
-    fn dpr_priority(
-        &self,
-        battle: &Battle<'_>,
-        actor: usize,
-        action: Action,
-        target: Option<usize>,
-    ) -> Option<u8> {
-        match action {
-            Action::AssistSkill | Action::ElationSkill => None,
-            Action::Basic => None,
-            Action::Ultimate | Action::EnhancedUltimate => Some(0),
-            Action::Skill | Action::EnhancedSkill => {
-                let preferred = battle
-                    .allies()
-                    .filter(|&unit| unit != actor && battle.is_targetable(unit))
-                    .max_by_key(|&unit| (battle.plan.units[unit].stats.attack, Reverse(unit)));
-                Some(if target.is_some() && target == preferred {
-                    2
-                } else {
-                    4
-                })
-            }
-        }
     }
 }

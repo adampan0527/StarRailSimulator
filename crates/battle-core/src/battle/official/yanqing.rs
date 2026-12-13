@@ -7,7 +7,7 @@ use crate::{
 
 use super::{
     super::{Battle, resolve::FollowUpAttack},
-    Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
 };
 
 #[cfg(test)]
@@ -279,6 +279,49 @@ impl Mechanics for Yanqing {
             .soulsteel_expires_after_turn = 0;
     }
 
+    fn after_critical_hit(
+        &self,
+        battle: &mut Battle<'_>,
+        actor: usize,
+        _target: usize,
+        _action: Action,
+    ) {
+        self.apply_crit_speed(battle, actor);
+    }
+
+    fn after_non_primary_critical_hit(
+        &self,
+        battle: &mut Battle<'_>,
+        actor: usize,
+        _target: usize,
+        _action: Action,
+        _kind: DamageKind,
+    ) {
+        self.apply_crit_speed(battle, actor);
+    }
+
+    fn on_enemy_defeat(
+        &self,
+        battle: &mut Battle<'_>,
+        owner: usize,
+        _killer: usize,
+        _target: usize,
+    ) {
+        if self.eidolon < 6 {
+            return;
+        }
+        let unit = &mut battle.units[owner];
+        let state = &mut unit.yanqing_state;
+        if unit.finished_turns < state.soulsteel_expires_after_turn {
+            state.soulsteel_expires_after_turn += 1;
+        }
+        if unit.finished_turns < state.ultimate_expires_after_turn {
+            state.ultimate_expires_after_turn += 1;
+        }
+    }
+}
+
+impl MechanicsStats for Yanqing {
     fn crit_rate_bonus_bp(
         &self,
         battle: &Battle<'_>,
@@ -303,27 +346,6 @@ impl Mechanics for Yanqing {
             && battle.units[actor].yanqing_state.ultimate_crit_damage;
         u32::from(soulsteel_active(battle, actor)) * self.soulsteel_crit_damage_bp
             + u32::from(has_ultimate_bonus) * self.ultimate_crit_damage_bp
-    }
-
-    fn after_critical_hit(
-        &self,
-        battle: &mut Battle<'_>,
-        actor: usize,
-        _target: usize,
-        _action: Action,
-    ) {
-        self.apply_crit_speed(battle, actor);
-    }
-
-    fn after_non_primary_critical_hit(
-        &self,
-        battle: &mut Battle<'_>,
-        actor: usize,
-        _target: usize,
-        _action: Action,
-        _kind: DamageKind,
-    ) {
-        self.apply_crit_speed(battle, actor);
     }
 
     fn resistance_penetration_bp(
@@ -351,24 +373,12 @@ impl Mechanics for Yanqing {
         u32::from(self.frost_favors_the_brave && soulsteel_active(battle, actor))
             * A4_EFFECT_RESISTANCE_BP
     }
+}
 
-    fn on_enemy_defeat(
-        &self,
-        battle: &mut Battle<'_>,
-        owner: usize,
-        _killer: usize,
-        _target: usize,
-    ) {
-        if self.eidolon < 6 {
-            return;
-        }
-        let unit = &mut battle.units[owner];
-        let state = &mut unit.yanqing_state;
-        if unit.finished_turns < state.soulsteel_expires_after_turn {
-            state.soulsteel_expires_after_turn += 1;
-        }
-        if unit.finished_turns < state.ultimate_expires_after_turn {
-            state.ultimate_expires_after_turn += 1;
-        }
-    }
+#[derive(Clone, Default)]
+pub(in crate::battle) struct YanqingState {
+    pub soulsteel_expires_after_turn: u32,
+    pub ultimate_expires_after_turn: u32,
+    pub ultimate_crit_damage: bool,
+    pub target_was_frozen: bool,
 }

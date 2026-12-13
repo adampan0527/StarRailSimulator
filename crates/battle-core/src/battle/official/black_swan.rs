@@ -12,7 +12,7 @@ use super::{
         periodic::{DotEvent, DotScale, DotTiming, SpecialDotTrigger},
         resolve::PeriodicHit,
     },
-    Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
 };
 
 #[cfg(test)]
@@ -636,7 +636,9 @@ impl Mechanics for BlackSwan {
             self.arcana_hit(battle, arcana, target, trigger);
         }
     }
+}
 
+impl MechanicsStats for BlackSwan {
     fn damage_bonus_bp(
         &self,
         battle: &Battle<'_>,

@@ -7,7 +7,7 @@ use crate::{
 
 use super::{
     super::{Battle, combat_status::DebuffKind, resolve::FollowUpAttack, support::AllyBuffKind},
-    Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
 };
 
 #[cfg(test)]
@@ -390,10 +390,6 @@ impl Mechanics for Aventurine {
         }
     }
 
-    fn effect_resistance_aura_bp(&self, battle: &Battle<'_>, owner: usize, target: usize) -> u32 {
-        self.effect_resistance_bp * u32::from(has_fortified_wager(battle, owner, target))
-    }
-
     fn block_enemy_control(
         &self,
         battle: &mut Battle<'_>,
@@ -412,6 +408,33 @@ impl Mechanics for Aventurine {
             .normal_turns
             .saturating_add(self.control_guard_cooldown);
         true
+    }
+
+    fn dpr_priority(
+        &self,
+        battle: &Battle<'_>,
+        actor: usize,
+        action: Action,
+        _: Option<usize>,
+    ) -> Option<u8> {
+        let has_offensive_shield_effect = self.bingo || self.eidolon >= 1;
+        (action == Action::Skill
+            && has_offensive_shield_effect
+            && battle.allies().any(|ally| {
+                battle.is_targetable(ally)
+                    && battle
+                        .official_shield(actor, ally, Action::Skill)
+                        .is_none_or(|shield| {
+                            shield.expires_after_turn <= battle.units[ally].normal_turns
+                        })
+            }))
+        .then_some(2)
+    }
+}
+
+impl MechanicsStats for Aventurine {
+    fn effect_resistance_aura_bp(&self, battle: &Battle<'_>, owner: usize, target: usize) -> u32 {
+        self.effect_resistance_bp * u32::from(has_fortified_wager(battle, owner, target))
     }
 
     fn scales_with_defense(&self) -> bool {
@@ -447,26 +470,5 @@ impl Mechanics for Aventurine {
             })
             .count();
         5_000 * shielded_teammates.min(3) as u32
-    }
-
-    fn dpr_priority(
-        &self,
-        battle: &Battle<'_>,
-        actor: usize,
-        action: Action,
-        _: Option<usize>,
-    ) -> Option<u8> {
-        let has_offensive_shield_effect = self.bingo || self.eidolon >= 1;
-        (action == Action::Skill
-            && has_offensive_shield_effect
-            && battle.allies().any(|ally| {
-                battle.is_targetable(ally)
-                    && battle
-                        .official_shield(actor, ally, Action::Skill)
-                        .is_none_or(|shield| {
-                            shield.expires_after_turn <= battle.units[ally].normal_turns
-                        })
-            }))
-        .then_some(2)
     }
 }

@@ -11,7 +11,7 @@ use super::{
         combat_status::DebuffKind,
         support::{AllyBuffKind, percentage_of},
     },
-    Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
 };
 
 #[cfg(test)]
@@ -282,6 +282,36 @@ impl Mechanics for Fugue {
         }
     }
 
+    fn dpr_priority(
+        &self,
+        battle: &Battle<'_>,
+        owner: usize,
+        action: Action,
+        target: Option<usize>,
+    ) -> Option<u8> {
+        match action {
+            Action::AssistSkill | Action::ElationSkill => None,
+            Action::Ultimate => Some(0),
+            Action::Skill | Action::EnhancedSkill => {
+                let current = active_prayer(battle, owner);
+                let needs_prayer =
+                    current.is_none_or(|prayer| !battle.is_targetable(prayer.target));
+                let preferred = battle
+                    .allies()
+                    .filter(|&ally| battle.is_targetable(ally))
+                    .max_by_key(|&ally| (battle.effective_break_effect(ally), ally != owner));
+                Some(if needs_prayer && target == preferred {
+                    1
+                } else {
+                    5
+                })
+            }
+            Action::Basic | Action::EnhancedUltimate => None,
+        }
+    }
+}
+
+impl MechanicsStats for Fugue {
     fn ignores_weakness(&self, action: Option<Action>, kind: DamageKind) -> bool {
         action == Some(Action::Ultimate) && kind == DamageKind::Direct
     }
@@ -347,34 +377,6 @@ impl Mechanics for Fugue {
             2_000
         } else {
             0
-        }
-    }
-
-    fn dpr_priority(
-        &self,
-        battle: &Battle<'_>,
-        owner: usize,
-        action: Action,
-        target: Option<usize>,
-    ) -> Option<u8> {
-        match action {
-            Action::AssistSkill | Action::ElationSkill => None,
-            Action::Ultimate => Some(0),
-            Action::Skill | Action::EnhancedSkill => {
-                let current = active_prayer(battle, owner);
-                let needs_prayer =
-                    current.is_none_or(|prayer| !battle.is_targetable(prayer.target));
-                let preferred = battle
-                    .allies()
-                    .filter(|&ally| battle.is_targetable(ally))
-                    .max_by_key(|&ally| (battle.effective_break_effect(ally), ally != owner));
-                Some(if needs_prayer && target == preferred {
-                    1
-                } else {
-                    5
-                })
-            }
-            Action::Basic | Action::EnhancedUltimate => None,
         }
     }
 }

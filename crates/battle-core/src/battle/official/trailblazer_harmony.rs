@@ -7,7 +7,8 @@ use crate::{
 
 use super::{
     super::{Battle, support::percentage_of},
-    CombatPath, Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    CombatPath, Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit,
+    SkillPoints,
 };
 
 #[cfg(test)]
@@ -183,6 +184,18 @@ impl Mechanics for HarmonyTrailblazer {
         }
     }
 
+    fn dpr_priority(
+        &self,
+        _battle: &Battle<'_>,
+        _actor: usize,
+        action: Action,
+        _target: Option<usize>,
+    ) -> Option<u8> {
+        (action == Action::Ultimate).then_some(0)
+    }
+}
+
+impl MechanicsStats for HarmonyTrailblazer {
     fn energy_regeneration_bonus_bp(&self, battle: &Battle<'_>, actor: usize) -> u32 {
         E2_ENERGY_REGEN_BP
             * u32::from(self.eidolon >= 2 && battle.units[actor].finished_turns < E2_TURNS)
@@ -224,15 +237,5 @@ impl Mechanics for HarmonyTrailblazer {
             (true, 4) => 13_000,
             (true, _) => 12_000,
         }
-    }
-
-    fn dpr_priority(
-        &self,
-        _battle: &Battle<'_>,
-        _actor: usize,
-        action: Action,
-        _target: Option<usize>,
-    ) -> Option<u8> {
-        (action == Action::Ultimate).then_some(0)
     }
 }

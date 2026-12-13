@@ -7,7 +7,8 @@ use crate::{
 
 use super::{
     super::{Battle, SummonTurn, resolve::gauge_for, support::percentage_of},
-    CombatPath, Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    CombatPath, Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit,
+    SkillPoints,
 };
 
 #[cfg(test)]
@@ -282,10 +283,6 @@ impl Firefly {
 }
 
 impl Mechanics for Firefly {
-    fn can_use_ultimate(&self, battle: &Battle<'_>, owner: usize) -> bool {
-        !combustion(battle, owner)
-    }
-
     fn ability_override(
         &self,
         battle: &Battle<'_>,
@@ -435,6 +432,28 @@ impl Mechanics for Firefly {
         }
     }
 
+    fn dpr_priority(
+        &self,
+        _battle: &Battle<'_>,
+        _owner: usize,
+        action: Action,
+        _target: Option<usize>,
+    ) -> Option<u8> {
+        match action {
+            Action::AssistSkill | Action::ElationSkill => None,
+            Action::Ultimate => Some(0),
+            Action::Skill | Action::EnhancedSkill => Some(2),
+            Action::Basic => Some(3),
+            Action::EnhancedUltimate => None,
+        }
+    }
+}
+
+impl MechanicsStats for Firefly {
+    fn can_use_ultimate(&self, battle: &Battle<'_>, owner: usize) -> bool {
+        !combustion(battle, owner)
+    }
+
     fn ally_flat_speed_micros(&self, battle: &Battle<'_>, owner: usize, target: usize) -> u64 {
         self.speed_micros * u64::from(owner == target && combustion(battle, owner))
     }
@@ -557,21 +576,5 @@ impl Mechanics for Firefly {
         element: Element,
     ) -> u32 {
         2_000 * u32::from(self.eidolon >= 6 && element == FIRE && combustion(battle, owner))
-    }
-
-    fn dpr_priority(
-        &self,
-        _battle: &Battle<'_>,
-        _owner: usize,
-        action: Action,
-        _target: Option<usize>,
-    ) -> Option<u8> {
-        match action {
-            Action::AssistSkill | Action::ElationSkill => None,
-            Action::Ultimate => Some(0),
-            Action::Skill | Action::EnhancedSkill => Some(2),
-            Action::Basic => Some(3),
-            Action::EnhancedUltimate => None,
-        }
     }
 }

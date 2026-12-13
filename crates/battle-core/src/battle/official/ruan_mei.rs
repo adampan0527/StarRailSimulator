@@ -7,7 +7,7 @@ use crate::{
 
 use super::{
     super::{Battle, combat_status::DebuffKind, resolve::DamageTargetAura, support::AllyBuffKind},
-    Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
 };
 
 #[cfg(test)]
@@ -196,56 +196,6 @@ impl Mechanics for RuanMei {
         }
     }
 
-    fn ally_damage_bonus_bp(
-        &self,
-        battle: &Battle<'_>,
-        owner: usize,
-        actor: usize,
-        _element: Element,
-    ) -> u32 {
-        if !battle.allies().contains(&actor) || !overtones_active(battle, owner) {
-            return 0;
-        }
-        let extra = if self.break_effect_to_damage {
-            let excess = battle
-                .effective_break_effect(owner)
-                .saturating_sub(A6_THRESHOLD_BP);
-            (excess / A6_BREAK_STEP_BP * A6_DAMAGE_STEP_BP).min(A6_CAP_BP)
-        } else {
-            0
-        };
-        self.damage_bonus_bp + extra
-    }
-
-    fn ally_toughness_bonus_bp(&self, battle: &Battle<'_>, owner: usize, _actor: usize) -> u32 {
-        self.break_efficiency_bp * u32::from(overtones_active(battle, owner))
-    }
-
-    fn ally_break_effect_bonus_bp(
-        &self,
-        _battle: &Battle<'_>,
-        _owner: usize,
-        _target: usize,
-    ) -> u32 {
-        BREAK_EFFECT_AURA_BP * u32::from(self.break_effect_aura)
-    }
-
-    fn ally_speed_bonus_bp(&self, battle: &Battle<'_>, owner: usize, actor: usize) -> u32 {
-        self.speed_bp
-            * u32::from(
-                actor != owner && battle.allies().contains(&actor) && battle.is_targetable(owner),
-            )
-    }
-
-    fn ally_target_attack_bonus_bp(&self, battle: &Battle<'_>, owner: usize, enemy: usize) -> u32 {
-        4_000
-            * u32::from(
-                self.eidolon >= 2
-                    && battle.is_targetable(owner)
-                    && battle.units[enemy].toughness == 0,
-            )
-    }
-
     fn damage_target_aura(
         &self,
         battle: &Battle<'_>,
@@ -351,5 +301,57 @@ impl Mechanics for RuanMei {
             Action::Skill if !overtones_active(battle, owner) => Some(1),
             _ => None,
         }
+    }
+}
+
+impl MechanicsStats for RuanMei {
+    fn ally_damage_bonus_bp(
+        &self,
+        battle: &Battle<'_>,
+        owner: usize,
+        actor: usize,
+        _element: Element,
+    ) -> u32 {
+        if !battle.allies().contains(&actor) || !overtones_active(battle, owner) {
+            return 0;
+        }
+        let extra = if self.break_effect_to_damage {
+            let excess = battle
+                .effective_break_effect(owner)
+                .saturating_sub(A6_THRESHOLD_BP);
+            (excess / A6_BREAK_STEP_BP * A6_DAMAGE_STEP_BP).min(A6_CAP_BP)
+        } else {
+            0
+        };
+        self.damage_bonus_bp + extra
+    }
+
+    fn ally_toughness_bonus_bp(&self, battle: &Battle<'_>, owner: usize, _actor: usize) -> u32 {
+        self.break_efficiency_bp * u32::from(overtones_active(battle, owner))
+    }
+
+    fn ally_break_effect_bonus_bp(
+        &self,
+        _battle: &Battle<'_>,
+        _owner: usize,
+        _target: usize,
+    ) -> u32 {
+        BREAK_EFFECT_AURA_BP * u32::from(self.break_effect_aura)
+    }
+
+    fn ally_speed_bonus_bp(&self, battle: &Battle<'_>, owner: usize, actor: usize) -> u32 {
+        self.speed_bp
+            * u32::from(
+                actor != owner && battle.allies().contains(&actor) && battle.is_targetable(owner),
+            )
+    }
+
+    fn ally_target_attack_bonus_bp(&self, battle: &Battle<'_>, owner: usize, enemy: usize) -> u32 {
+        4_000
+            * u32::from(
+                self.eidolon >= 2
+                    && battle.is_targetable(owner)
+                    && battle.units[enemy].toughness == 0,
+            )
     }
 }

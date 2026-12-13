@@ -6,7 +6,8 @@ use crate::{
 };
 
 use super::{
-    super::Battle, Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    super::Battle, Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit,
+    SkillPoints,
 };
 
 #[cfg(test)]
@@ -203,7 +204,9 @@ impl Mechanics for Gepard {
         }
         true
     }
+}
 
+impl MechanicsStats for Gepard {
     fn attack_conversion_from_defense_bp(&self) -> u32 {
         if self.fighting_spirit {
             u32::from(FIGHTING_SPIRIT_BP)

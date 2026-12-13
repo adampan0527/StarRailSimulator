@@ -1,7 +1,9 @@
 use std::sync::Arc;
 
 use super::super::Battle;
-use super::{Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints};
+use super::{
+    Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+};
 use crate::{
     Action, BattleError, DamageKind,
     fixture::{Effect, Element, Target},
@@ -208,17 +210,6 @@ impl Mechanics for Sushang {
         self.add_speed_stack(battle, owner);
     }
 
-    fn speed_bonus_bp(&self, battle: &Battle<'_>, actor: usize) -> u32 {
-        let unit = &battle.units[actor];
-        let active = unit
-            .sushang_state
-            .speed_expirations
-            .into_iter()
-            .filter(|&expiry| expiry > unit.finished_turns)
-            .count() as u32;
-        active * self.talent_speed_bp
-    }
-
     fn before_action(
         &self,
         battle: &mut Battle<'_>,
@@ -264,6 +255,19 @@ impl Mechanics for Sushang {
             battle.advance(actor, VANQUISHER_ADVANCE_BP);
         }
     }
+}
+
+impl MechanicsStats for Sushang {
+    fn speed_bonus_bp(&self, battle: &Battle<'_>, actor: usize) -> u32 {
+        let unit = &battle.units[actor];
+        let active = unit
+            .sushang_state
+            .speed_expirations
+            .into_iter()
+            .filter(|&expiry| expiry > unit.finished_turns)
+            .count() as u32;
+        active * self.talent_speed_bp
+    }
 
     fn damage_bonus_bp(
         &self,
@@ -298,4 +302,13 @@ impl Mechanics for Sushang {
     fn break_effect_bonus_bp(&self, _battle: &Battle<'_>, _actor: usize) -> u32 {
         if self.eidolon >= 4 { 4_000 } else { 0 }
     }
+}
+
+#[derive(Clone, Default)]
+pub(in crate::battle) struct SushangState {
+    pub sword_stance_stacks: u8,
+    pub ultimate_expires_after_turn: u32,
+    pub damage_reduction_expires_after_turn: u32,
+    pub speed_expirations: [u32; 2],
+    pub target_was_broken: bool,
 }

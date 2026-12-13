@@ -12,7 +12,7 @@ use super::{
         resolve::FollowUpAttack,
         support::{AllyBuffKind, percentage_of},
     },
-    Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
     healing::Healing,
 };
 
@@ -397,6 +397,28 @@ impl Mechanics for Lingsha {
         }
     }
 
+    fn on_defeated(&self, battle: &mut Battle<'_>, owner: usize) {
+        battle.units[owner].lingsha_state = LingshaState::default();
+    }
+
+    fn dpr_priority(
+        &self,
+        battle: &Battle<'_>,
+        owner: usize,
+        action: Action,
+        _target: Option<usize>,
+    ) -> Option<u8> {
+        (action == Action::Skill).then_some(
+            if battle.units[owner].lingsha_state.fuyuan_actions <= 1 {
+                2
+            } else {
+                4
+            },
+        )
+    }
+}
+
+impl MechanicsStats for Lingsha {
     fn damage_comes_from_summon(
         &self,
         battle: &Battle<'_>,
@@ -433,25 +455,5 @@ impl Mechanics for Lingsha {
     fn all_resistance_down_bp(&self, battle: &Battle<'_>, owner: usize, _target: usize) -> u32 {
         E6_RESISTANCE_DOWN_BP
             * u32::from(self.eidolon >= 6 && battle.units[owner].summon_turn.is_some())
-    }
-
-    fn on_defeated(&self, battle: &mut Battle<'_>, owner: usize) {
-        battle.units[owner].lingsha_state = LingshaState::default();
-    }
-
-    fn dpr_priority(
-        &self,
-        battle: &Battle<'_>,
-        owner: usize,
-        action: Action,
-        _target: Option<usize>,
-    ) -> Option<u8> {
-        (action == Action::Skill).then_some(
-            if battle.units[owner].lingsha_state.fuyuan_actions <= 1 {
-                2
-            } else {
-                4
-            },
-        )
     }
 }

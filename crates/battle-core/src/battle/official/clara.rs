@@ -7,7 +7,7 @@ use crate::{
 
 use super::{
     super::{Battle, resolve::CounterAttack},
-    Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
 };
 
 #[cfg(test)]
@@ -192,29 +192,6 @@ impl Mechanics for Clara {
         }
     }
 
-    fn incoming_damage_reduction_bp(
-        &self,
-        battle: &Battle<'_>,
-        owner: usize,
-        source: usize,
-        kind: DamageKind,
-    ) -> u32 {
-        let state = &battle.units[owner];
-        let mut remaining_bp = BP;
-        if battle.enemies().contains(&source)
-            && matches!(kind, DamageKind::Direct | DamageKind::FollowUp)
-        {
-            remaining_bp = remaining_bp * (BP - self.damage_reduction_bp) / BP;
-        }
-        if state.finished_turns < state.counter_state.ult_expires_after_turn {
-            remaining_bp = remaining_bp * (BP - self.ultimate_damage_reduction_bp) / BP;
-        }
-        if state.counter_state.recently_hit {
-            remaining_bp = remaining_bp * 7_000 / BP;
-        }
-        BP - remaining_bp
-    }
-
     fn after_enemy_attack_seen(
         &self,
         battle: &mut Battle<'_>,
@@ -264,6 +241,31 @@ impl Mechanics for Clara {
                 energy_milli: COUNTER_ENERGY_MILLI,
             },
         );
+    }
+}
+
+impl MechanicsStats for Clara {
+    fn incoming_damage_reduction_bp(
+        &self,
+        battle: &Battle<'_>,
+        owner: usize,
+        source: usize,
+        kind: DamageKind,
+    ) -> u32 {
+        let state = &battle.units[owner];
+        let mut remaining_bp = BP;
+        if battle.enemies().contains(&source)
+            && matches!(kind, DamageKind::Direct | DamageKind::FollowUp)
+        {
+            remaining_bp = remaining_bp * (BP - self.damage_reduction_bp) / BP;
+        }
+        if state.finished_turns < state.counter_state.ult_expires_after_turn {
+            remaining_bp = remaining_bp * (BP - self.ultimate_damage_reduction_bp) / BP;
+        }
+        if state.counter_state.recently_hit {
+            remaining_bp = remaining_bp * 7_000 / BP;
+        }
+        BP - remaining_bp
     }
 
     fn control_resistance_bp(&self) -> u32 {

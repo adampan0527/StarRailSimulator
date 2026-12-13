@@ -10,7 +10,7 @@ use super::{
         Battle,
         periodic::{DotScale, SkillDot},
     },
-    Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
 };
 
 #[cfg(test)]
@@ -257,7 +257,9 @@ impl Mechanics for Hook {
             }
         }
     }
+}
 
+impl MechanicsStats for Hook {
     fn control_resistance_bp(&self) -> u32 {
         if self.naivete { 3_500 } else { 0 }
     }

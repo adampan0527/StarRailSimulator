@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use super::{
     super::{Battle, resolve::CounterAttack},
-    Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
 };
 use crate::{
     Action, BattleError,
@@ -255,3 +255,5 @@ impl Mechanics for MarchPreservation {
         );
     }
 }
+
+impl MechanicsStats for MarchPreservation {}

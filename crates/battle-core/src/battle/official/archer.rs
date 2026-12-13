@@ -7,7 +7,7 @@ use crate::{
 
 use super::{
     super::{Battle, resolve::FollowUpAttack, support::AllyBuffKind},
-    Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
 };
 
 #[cfg(test)]
@@ -180,29 +180,6 @@ impl Mechanics for Archer {
         (action == Action::EnhancedSkill && circuit_active(battle, actor)).then_some(&self.end)
     }
 
-    fn can_use_basic(&self, battle: &Battle<'_>, actor: usize) -> bool {
-        !circuit_active(battle, actor)
-    }
-
-    fn shared_skill_point_cost(&self, _: &Battle<'_>, _: usize, action: Action) -> u8 {
-        SKILL_COST * u8::from(action == Action::Skill)
-    }
-
-    fn keeps_turn(&self, action: Action) -> bool {
-        action == Action::Skill
-    }
-
-    fn ends_turn_without_ability(&self, action: Action) -> bool {
-        action == Action::EnhancedSkill
-    }
-
-    fn ends_retained_turn(&self, battle: &Battle<'_>, actor: usize) -> bool {
-        circuit_active(battle, actor)
-            && (battle.units[actor].archer_state.circuit_is_full()
-                || battle.skill_points < SKILL_COST
-                || !battle.enemies().any(|enemy| battle.is_targetable(enemy)))
-    }
-
     fn after_battle_turn(&self, battle: &mut Battle<'_>, owner: usize, actor: usize, _: bool) {
         if owner == actor {
             battle.units[actor].archer_state.circuit_skills = 0;
@@ -260,32 +237,6 @@ impl Mechanics for Archer {
         }
     }
 
-    fn damage_bonus_bp(
-        &self,
-        battle: &Battle<'_>,
-        actor: usize,
-        _: usize,
-        origin: Option<Action>,
-        kind: DamageKind,
-    ) -> u32 {
-        if kind != DamageKind::Direct {
-            return 0;
-        }
-        match origin {
-            Some(Action::Skill) => {
-                let cap = SKILL_DAMAGE_STACK_CAP + u8::from(self.eidolon >= 6);
-                let stacks = battle.units[actor].archer_state.circuit_skills.min(cap);
-                self.skill_damage_per_stack_bp * u32::from(stacks)
-            }
-            Some(Action::Ultimate) if self.eidolon >= 4 => 15_000,
-            _ => 0,
-        }
-    }
-
-    fn ally_skill_defense_ignore_bp(&self, _: &Battle<'_>, owner: usize, actor: usize) -> u32 {
-        2_000 * u32::from(owner == actor && self.eidolon >= 6)
-    }
-
     fn on_ally_attack(
         &self,
         battle: &mut Battle<'_>,
@@ -305,22 +256,12 @@ impl Mechanics for Archer {
         battle.follow_up_single_or_random(owner, target, origin, self.follow_up.clone());
     }
 
-    fn can_execute_follow_up(&self, battle: &Battle<'_>, actor: usize) -> bool {
-        battle.units[actor].archer_state.charge > 0
-            && battle.is_targetable(actor)
-            && !battle.is_crowd_controlled(actor)
-    }
-
     fn before_follow_up(&self, battle: &mut Battle<'_>, actor: usize) {
         set_charge(battle, actor, battle.units[actor].archer_state.charge - 1);
     }
 
     fn after_follow_up(&self, battle: &mut Battle<'_>, actor: usize, _: Action) {
         battle.restore_skill_points(actor, 1);
-    }
-
-    fn skill_point_cap_bonus(&self) -> u8 {
-        2 * u8::from(self.raises_skill_point_cap)
     }
 
     fn on_ally_skill_points_restored(
@@ -356,5 +297,66 @@ impl Mechanics for Archer {
         _: Option<usize>,
     ) -> Option<u8> {
         (action == Action::EnhancedSkill).then_some(5)
+    }
+}
+
+impl MechanicsStats for Archer {
+    fn can_use_basic(&self, battle: &Battle<'_>, actor: usize) -> bool {
+        !circuit_active(battle, actor)
+    }
+
+    fn shared_skill_point_cost(&self, _: &Battle<'_>, _: usize, action: Action) -> u8 {
+        SKILL_COST * u8::from(action == Action::Skill)
+    }
+
+    fn keeps_turn(&self, action: Action) -> bool {
+        action == Action::Skill
+    }
+
+    fn ends_turn_without_ability(&self, action: Action) -> bool {
+        action == Action::EnhancedSkill
+    }
+
+    fn ends_retained_turn(&self, battle: &Battle<'_>, actor: usize) -> bool {
+        circuit_active(battle, actor)
+            && (battle.units[actor].archer_state.circuit_is_full()
+                || battle.skill_points < SKILL_COST
+                || !battle.enemies().any(|enemy| battle.is_targetable(enemy)))
+    }
+
+    fn damage_bonus_bp(
+        &self,
+        battle: &Battle<'_>,
+        actor: usize,
+        _: usize,
+        origin: Option<Action>,
+        kind: DamageKind,
+    ) -> u32 {
+        if kind != DamageKind::Direct {
+            return 0;
+        }
+        match origin {
+            Some(Action::Skill) => {
+                let cap = SKILL_DAMAGE_STACK_CAP + u8::from(self.eidolon >= 6);
+                let stacks = battle.units[actor].archer_state.circuit_skills.min(cap);
+                self.skill_damage_per_stack_bp * u32::from(stacks)
+            }
+            Some(Action::Ultimate) if self.eidolon >= 4 => 15_000,
+            _ => 0,
+        }
+    }
+
+    fn ally_skill_defense_ignore_bp(&self, _: &Battle<'_>, owner: usize, actor: usize) -> u32 {
+        2_000 * u32::from(owner == actor && self.eidolon >= 6)
+    }
+
+    fn can_execute_follow_up(&self, battle: &Battle<'_>, actor: usize) -> bool {
+        battle.units[actor].archer_state.charge > 0
+            && battle.is_targetable(actor)
+            && !battle.is_crowd_controlled(actor)
+    }
+
+    fn skill_point_cap_bonus(&self) -> u8 {
+        2 * u8::from(self.raises_skill_point_cap)
     }
 }

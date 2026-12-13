@@ -6,7 +6,9 @@ use crate::{
 };
 
 use super::super::Battle;
-use super::{Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints};
+use super::{
+    Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+};
 
 const BASIS_POINTS: u32 = 10_000;
 const E1_SKILL_BONUS_BP: u32 = 1_000;
@@ -122,6 +124,15 @@ impl Mechanics for Arlan {
         }
     }
 
+    fn after_defeat(&self, battle: &mut Battle<'_>, actor: usize, _target: usize) {
+        let (hp, max_hp) = battle.hp(actor);
+        if self.revival && hp <= hp_at_ratio(max_hp, REVIVAL_THRESHOLD_BP) {
+            battle.heal_unit(actor, actor, hp_at_ratio(max_hp, REVIVAL_HEAL_BP));
+        }
+    }
+}
+
+impl MechanicsStats for Arlan {
     fn damage_bonus_bp(
         &self,
         battle: &Battle<'_>,
@@ -146,13 +157,6 @@ impl Mechanics for Arlan {
             return self.ultimate_primary_bp;
         }
         multiplier_bp
-    }
-
-    fn after_defeat(&self, battle: &mut Battle<'_>, actor: usize, _target: usize) {
-        let (hp, max_hp) = battle.hp(actor);
-        if self.revival && hp <= hp_at_ratio(max_hp, REVIVAL_THRESHOLD_BP) {
-            battle.heal_unit(actor, actor, hp_at_ratio(max_hp, REVIVAL_HEAL_BP));
-        }
     }
 }
 

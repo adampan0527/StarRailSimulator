@@ -9,7 +9,9 @@ use super::super::{
     Battle,
     support::{AllyBuffKind, percentage_of},
 };
-use super::{Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints};
+use super::{
+    Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+};
 
 #[cfg(test)]
 mod tests;
@@ -358,10 +360,6 @@ impl Jingliu {
 }
 
 impl Mechanics for Jingliu {
-    fn can_use_basic(&self, battle: &Battle<'_>, actor: usize) -> bool {
-        !battle.units[actor].jingliu_state.transformed
-    }
-
     fn ability_override(
         &self,
         battle: &Battle<'_>,
@@ -478,6 +476,27 @@ impl Mechanics for Jingliu {
         }
     }
 
+    fn dpr_priority(
+        &self,
+        battle: &Battle<'_>,
+        actor: usize,
+        action: Action,
+        _: Option<usize>,
+    ) -> Option<u8> {
+        if action != Action::Ultimate {
+            return None;
+        }
+        let state = &battle.units[actor].jingliu_state;
+        let ready = state.transformed || (state.syzygy == 1 && battle.skill_points == 0);
+        Some(if ready { 0 } else { 4 })
+    }
+}
+
+impl MechanicsStats for Jingliu {
+    fn can_use_basic(&self, battle: &Battle<'_>, actor: usize) -> bool {
+        !battle.units[actor].jingliu_state.transformed
+    }
+
     fn effect_resistance_bonus_bp(&self, battle: &Battle<'_>, actor: usize) -> u32 {
         u32::from(self.deathrealm && battle.units[actor].jingliu_state.transformed) * 3_500
     }
@@ -560,20 +579,5 @@ impl Mechanics for Jingliu {
                 && element == ICE
                 && battle.units[actor].jingliu_state.transformed,
         ) * 3_000
-    }
-
-    fn dpr_priority(
-        &self,
-        battle: &Battle<'_>,
-        actor: usize,
-        action: Action,
-        _: Option<usize>,
-    ) -> Option<u8> {
-        if action != Action::Ultimate {
-            return None;
-        }
-        let state = &battle.units[actor].jingliu_state;
-        let ready = state.transformed || (state.syzygy == 1 && battle.skill_points == 0);
-        Some(if ready { 0 } else { 4 })
     }
 }

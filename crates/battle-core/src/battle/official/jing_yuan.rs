@@ -7,7 +7,7 @@ use crate::{
 
 use super::{
     super::{Battle, SummonTurn, combat_status::DebuffKind, resolve::FollowUpAttack},
-    Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
 };
 
 #[cfg(test)]
@@ -208,17 +208,6 @@ impl Mechanics for JingYuan {
         Self::set_hits(battle, owner, BASE_HITS);
     }
 
-    fn damage_comes_from_summon(
-        &self,
-        battle: &Battle<'_>,
-        actor: usize,
-        _origin: Option<Action>,
-        kind: DamageKind,
-    ) -> bool {
-        battle.units[actor].jing_yuan_state.lightning_lord_attacking
-            && (kind == DamageKind::FollowUp || kind.is_break())
-    }
-
     fn after_follow_up_hit(
         &self,
         battle: &mut Battle<'_>,
@@ -258,6 +247,19 @@ impl Mechanics for JingYuan {
                 battle.remove_debuff(actor, target, DebuffKind::Vulnerability);
             }
         }
+    }
+}
+
+impl MechanicsStats for JingYuan {
+    fn damage_comes_from_summon(
+        &self,
+        battle: &Battle<'_>,
+        actor: usize,
+        _origin: Option<Action>,
+        kind: DamageKind,
+    ) -> bool {
+        battle.units[actor].jing_yuan_state.lightning_lord_attacking
+            && (kind == DamageKind::FollowUp || kind.is_break())
     }
 
     fn crit_rate_bonus_bp(

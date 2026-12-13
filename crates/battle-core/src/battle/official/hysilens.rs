@@ -12,7 +12,8 @@ use super::{
         periodic::{DotEvent, DotScale, DotTiming, SkillDot},
         resolve::{DamageTargetAura, PeriodicHit},
     },
-    CombatPath, Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    CombatPath, Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit,
+    SkillPoints,
 };
 
 #[cfg(test)]
@@ -274,6 +275,7 @@ impl Mechanics for Hysilens {
             }
         }
     }
+
     fn on_battle_start(&self, battle: &mut Battle<'_>, owner: usize) {
         if self.gladius {
             self.open_zone(battle, owner);
@@ -416,7 +418,9 @@ impl Mechanics for Hysilens {
             ..DamageTargetAura::default()
         }
     }
+}
 
+impl MechanicsStats for Hysilens {
     fn attack_reduction_bp(&self, battle: &Battle<'_>, owner: usize, enemy: usize) -> u32 {
         if zone_active(battle, owner) && battle.enemies().contains(&enemy) {
             self.zone_attack_down_bp

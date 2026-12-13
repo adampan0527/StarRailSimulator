@@ -7,7 +7,7 @@ use crate::{
 
 use super::{
     super::{Battle, support::AllyBuffKind},
-    Mechanics, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
+    Mechanics, MechanicsStats, OfficialAbility, OfficialCharacter, OfficialKit, SkillPoints,
 };
 
 #[cfg(test)]
@@ -490,6 +490,29 @@ impl Mechanics for TheHerta {
         }
     }
 
+    fn dpr_priority(
+        &self,
+        battle: &Battle<'_>,
+        owner: usize,
+        action: Action,
+        target: Option<usize>,
+    ) -> Option<u8> {
+        if action != Action::Skill || battle.units[owner].the_herta_state.inspiration == 0 {
+            return None;
+        }
+        let target = target?;
+        let strongest = eligible_enemies(battle)
+            .map(|enemy| self.enhanced_layers_twice(battle, enemy))
+            .max()?;
+        Some(if self.enhanced_layers_twice(battle, target) == strongest {
+            1
+        } else {
+            2
+        })
+    }
+}
+
+impl MechanicsStats for TheHerta {
     fn damage_multiplier_bp(
         &self,
         battle: &Battle<'_>,
@@ -550,26 +573,5 @@ impl Mechanics for TheHerta {
         } else {
             0
         }
-    }
-
-    fn dpr_priority(
-        &self,
-        battle: &Battle<'_>,
-        owner: usize,
-        action: Action,
-        target: Option<usize>,
-    ) -> Option<u8> {
-        if action != Action::Skill || battle.units[owner].the_herta_state.inspiration == 0 {
-            return None;
-        }
-        let target = target?;
-        let strongest = eligible_enemies(battle)
-            .map(|enemy| self.enhanced_layers_twice(battle, enemy))
-            .max()?;
-        Some(if self.enhanced_layers_twice(battle, target) == strongest {
-            1
-        } else {
-            2
-        })
     }
 }
