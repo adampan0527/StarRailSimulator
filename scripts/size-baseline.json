@@ -1,7 +1,6 @@
 {
   "scripts/m03/characters.mjs": 521,
   "scripts/m03/import-enemy-combat.mjs": 841,
-  "src-tauri/src/character_archive_tests.rs": 2631,
   "src/characters/CharacterPage.tsx": 404,
   "src/characters/characters.css": 946,
   "src/characters/RelicPage.tsx": 648,
