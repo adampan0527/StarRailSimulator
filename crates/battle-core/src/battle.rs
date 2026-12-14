@@ -45,6 +45,7 @@ pub use official::{
 };
 use periodic::{ActiveSkillDot, DotTiming, LukaState};
 use protection::{CounterState, Freeze, Shield};
+pub use setup::EnemyStatOverride;
 use setup::Kit;
 pub use setup::PreparedBattle;
 use support::{AllyBuff, AstaState, BronyaState, TingyunState};

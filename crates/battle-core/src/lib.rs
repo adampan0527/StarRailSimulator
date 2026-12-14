@@ -10,9 +10,9 @@ mod rng;
 
 pub use battle::{
     Battle, CombatPath, CombatType, DprCharacter, DprCredit, DprHit, DprResult, DprScenario,
-    DprTarget, OfficialCharacter, OfficialEnemy, OfficialEnemyStats, OfficialEquipment,
-    OfficialLightCone, OfficialStats, PreparedBattle, STANDARD_DPR_SCENARIO, VictorySearch,
-    VictorySolution, calculate_dpr, official_enemy_stats, plan_smart_rotation,
+    DprTarget, EnemyStatOverride, OfficialCharacter, OfficialEnemy, OfficialEnemyStats,
+    OfficialEquipment, OfficialLightCone, OfficialStats, PreparedBattle, STANDARD_DPR_SCENARIO,
+    VictorySearch, VictorySolution, calculate_dpr, official_enemy_stats, plan_smart_rotation,
     search_fastest_victory, supports_official_dpr, supports_official_dpr_variant,
     supports_official_enemy,
 };

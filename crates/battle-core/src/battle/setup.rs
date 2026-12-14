@@ -96,7 +96,38 @@ pub struct PreparedBattle {
     pub(super) starting_skill_points: u8,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EnemyStatOverride {
+    pub unit_id: String,
+    pub hp: Option<u32>,
+    pub attack: Option<u32>,
+    pub defense: Option<u32>,
+}
+
 impl PreparedBattle {
+    /// Applies endgame/stage-level stat overrides (e.g. Memory of Chaos or Apocalyptic Shadow HP scaling)
+    /// to enemy units matched by `unit_id`.
+    pub fn apply_enemy_stat_overrides(&mut self, overrides: &[EnemyStatOverride]) {
+        for entry in overrides {
+            if let Some(unit) = self.units[self.ally_count..]
+                .iter_mut()
+                .find(|unit| unit.id == entry.unit_id)
+            {
+                if let Some(hp) = entry.hp.filter(|&value| value > 0) {
+                    unit.stats.hp = hp;
+                    unit.stats.base_hp = hp;
+                }
+                if let Some(attack) = entry.attack.filter(|&value| value > 0) {
+                    unit.stats.attack = attack;
+                    unit.stats.base_attack = attack;
+                }
+                if let Some(defense) = entry.defense.filter(|&value| value > 0) {
+                    unit.stats.defense = defense;
+                    unit.stats.base_defense = defense;
+                }
+            }
+        }
+    }
     /// Creates the fixed DPR scenario without modifying the training/replay rules version.
     pub fn official_dpr(
         team: &[OfficialCharacter],

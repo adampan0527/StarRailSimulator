@@ -8,8 +8,14 @@ use tauri::{AppHandle, Manager};
 
 use crate::character_archive::CharacterArchive;
 use crate::desktop_characters::with_active_archive_blocking;
-use crate::enemy_formations::{EnemyFormation, load_formation};
-use crate::official_simulation::{CommandError, map_battle_error, prepare_encounter};
+#[cfg(test)]
+use crate::enemy_formations::EnemyFormation;
+#[cfg(test)]
+use crate::official_simulation::waves_from_formation;
+use crate::official_simulation::{
+    CommandError, EnemySource, ResolvedEnemySlot, map_battle_error, prepare_encounter_waves,
+    resolve_enemy_source,
+};
 use crate::workbench::{Name, PlannedFrame, PlannedReplay};
 
 const SMART_PLAN_BUDGET: NonZeroU32 = NonZeroU32::new(6_000).unwrap();
@@ -47,13 +53,23 @@ fn build_planned_replay(
     })
 }
 
+#[cfg(test)]
 fn plan_encounter(
     archive: &CharacterArchive,
     team_id: &str,
     formation: &EnemyFormation,
     seed: u32,
 ) -> Result<OfficialPlanResult, CommandError> {
-    let (plan, names) = prepare_encounter(archive, team_id, formation, seed)?;
+    plan_encounter_waves(archive, team_id, &waves_from_formation(formation), seed)
+}
+
+fn plan_encounter_waves(
+    archive: &CharacterArchive,
+    team_id: &str,
+    waves: &[Vec<ResolvedEnemySlot>],
+    seed: u32,
+) -> Result<OfficialPlanResult, CommandError> {
+    let (plan, names) = prepare_encounter_waves(archive, team_id, waves, seed)?;
     let result = plan_smart_rotation(&plan, SMART_PLAN_BUDGET).map_err(|error| CommandError {
         code: map_battle_error(&error),
     })?;
@@ -75,23 +91,19 @@ pub(crate) async fn official_battle_plan(
     app: AppHandle,
     scope: Option<String>,
     team_id: String,
-    enemy_formation_id: u32,
+    enemy_source: EnemySource,
     seed: u32,
 ) -> Result<OfficialPlanResult, CommandError> {
     tauri::async_runtime::spawn_blocking(move || {
         let data_dir = app.path().app_local_data_dir().map_err(|_| CommandError {
             code: "storage_failed",
         })?;
-        let formation = load_formation(&data_dir, enemy_formation_id)
-            .map_err(|code| CommandError { code })?
-            .ok_or(CommandError {
-                code: "enemy_formation_missing",
-            })?;
+        let waves = resolve_enemy_source(&data_dir, &enemy_source)?;
         let mut planned = Err(CommandError {
             code: "storage_failed",
         });
         with_active_archive_blocking(&app, scope.as_deref(), |archive| {
-            planned = plan_encounter(archive, &team_id, &formation, seed);
+            planned = plan_encounter_waves(archive, &team_id, &waves, seed);
             Ok(())
         })
         .map_err(|error| CommandError { code: error.code })?;

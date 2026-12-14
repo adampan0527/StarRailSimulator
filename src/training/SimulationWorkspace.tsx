@@ -1,12 +1,14 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { Catalog } from '../characters/client';
-import { enemies } from '../team/enemyCatalog';
 import type { EnemyFormation } from '../team/enemyFormationClient';
 import type { FormationSide } from '../team/TeamWorkspace';
 import { BattlePanel } from './Battle';
 import { describeError } from './client';
 import type { Command } from './client';
+import { buildCustomEncounter, formatCompactHp } from './endgameData';
+import type { SelectedEnemyEncounter } from './endgameData';
+import { EnemySelectionDialog } from './EnemySelectionDialog';
 import { MatchLaunch } from './MatchLaunch';
 import { officialBattle } from './officialClient';
 import type {
@@ -94,7 +96,8 @@ function MatchSelection({
   onEdit: (side: FormationSide) => void;
 }) {
   const [allyId, setAllyId] = useState('');
-  const [enemyId, setEnemyId] = useState('');
+  const [selectedEnemy, setSelectedEnemy] = useState<SelectedEnemyEncounter>();
+  const [enemyDialogOpen, setEnemyDialogOpen] = useState(false);
   const [seedText, setSeedText] = useState('42');
   const [readiness, setReadiness] = useState<EncounterReadiness>();
   const [checking, setChecking] = useState(false);
@@ -107,9 +110,12 @@ function MatchSelection({
   const checkRequest = useRef(0);
 
   const ally = catalog?.teams.find((team) => team.id === allyId);
-  const enemy = formations?.find(
-    (formation) => String(formation.id) === enemyId,
-  );
+  const activeEnemy = useMemo(() => {
+    if (selectedEnemy?.source.kind !== 'custom') return selectedEnemy;
+    const formationId = selectedEnemy.source.formation_id;
+    const found = formations?.find((formation) => formation.id === formationId);
+    return found ? buildCustomEncounter(found) : undefined;
+  }, [selectedEnemy, formations]);
   const allies = ally?.slots.flatMap((id, position) =>
     id
       ? [
@@ -121,29 +127,18 @@ function MatchSelection({
         ]
       : [],
   );
-  const opponents = enemy?.slots.flatMap((slot, position) =>
-    slot
-      ? [
-          {
-            position,
-            name: enemies.get(slot.enemy_id)?.name ?? `敌人 ${slot.enemy_id}`,
-            level: slot.level,
-          },
-        ]
-      : [],
-  );
 
   useEffect(() => {
     const request = ++checkRequest.current;
     setReadiness(undefined);
     setCheckIssue('');
-    if (!ally || !enemy) {
+    if (!ally || !activeEnemy) {
       setChecking(false);
       return;
     }
     setChecking(true);
     void officialBattle
-      .check(ally.id, enemy.id)
+      .check(ally.id, activeEnemy.source)
       .then((result) => {
         if (request === checkRequest.current) setReadiness(result);
       })
@@ -154,28 +149,21 @@ function MatchSelection({
       .finally(() => {
         if (request === checkRequest.current) setChecking(false);
       });
-  }, [ally, enemy]);
+  }, [ally, activeEnemy]);
 
   const parsedSeed = parseSeed(seedText);
-  const enemyAvatars = Object.fromEntries(
-    enemy?.slots.flatMap((slot, position) =>
-      slot
-        ? [
-            [
-              `enemy.slot${position + 1}`,
-              enemies.get(slot.enemy_id)?.avatar ?? null,
-            ],
-          ]
-        : [],
-    ) ?? [],
-  );
+  const enemyAvatars = activeEnemy?.avatars ?? {};
 
   async function startPlan() {
-    if (!ally || !enemy || parsedSeed === null) return;
+    if (!ally || !activeEnemy || parsedSeed === null) return;
     setPlanning(true);
     setActionError('');
     try {
-      const planned = await officialBattle.plan(ally.id, enemy.id, parsedSeed);
+      const planned = await officialBattle.plan(
+        ally.id,
+        activeEnemy.source,
+        parsedSeed,
+      );
       setPlan(planned);
     } catch (error) {
       setActionError(describeError(error));
@@ -185,11 +173,15 @@ function MatchSelection({
   }
 
   async function startBattle() {
-    if (!ally || !enemy || parsedSeed === null) return;
+    if (!ally || !activeEnemy || parsedSeed === null) return;
     setBusy(true);
     setActionError('');
     try {
-      const started = await officialBattle.start(ally.id, enemy.id, parsedSeed);
+      const started = await officialBattle.start(
+        ally.id,
+        activeEnemy.source,
+        parsedSeed,
+      );
       setBattle(started);
     } catch (error) {
       setActionError(describeError(error));
@@ -304,48 +296,63 @@ function MatchSelection({
             ))}
         </div>
         <div className="field-zone">
-          <label>
-            敌方编队
-            <select
-              value={enemy?.id ?? ''}
-              disabled={!formations?.length}
-              onChange={(event) => setEnemyId(event.target.value)}
-            >
-              <option value="">选择敌方编队</option>
-              {formations?.map((formation) => (
-                <option key={formation.id} value={formation.id}>
-                  {formation.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          {opponents && (
-            <ul className="simulation-members" aria-label="敌方成员">
-              {opponents.map(({ position, name, level }) => (
-                <li key={position}>
-                  {name} <span className="muted">{level} 级</span>
-                </li>
-              ))}
-            </ul>
+          <span className="field-label">敌方编队</span>
+          <button
+            type="button"
+            className="enemy-select-trigger"
+            onClick={() => setEnemyDialogOpen(true)}
+          >
+            <span>{activeEnemy ? activeEnemy.title : '选择敌方编队'}</span>
+            <span className="enemy-select-badge">
+              {activeEnemy ? activeEnemy.modeLabel : '打开选择'}
+            </span>
+          </button>
+          {activeEnemy && (
+            <>
+              <p className="muted">{activeEnemy.subtitle}</p>
+              <ul className="simulation-members" aria-label="敌方成员">
+                {activeEnemy.members.map(
+                  ({ key, wave, name, level, singleBarHp, phaseCount }) => (
+                    <li key={key}>
+                      {activeEnemy.members.some((m) => m.wave > 1) && (
+                        <span className="muted">W{wave} </span>
+                      )}
+                      {name} <span className="muted">{level} 级</span>
+                      {singleBarHp !== undefined && (
+                        <span className="muted">
+                          {' '}
+                          · {formatCompactHp(singleBarHp)}
+                          {phaseCount && phaseCount > 1
+                            ? ` ×${phaseCount}`
+                            : ''}
+                        </span>
+                      )}
+                    </li>
+                  ),
+                )}
+              </ul>
+            </>
           )}
-          {formationIssue && <p role="alert">{formationIssue}</p>}
-          {!formations?.length &&
-            (!formations && !formationIssue ? (
-              <p role="status">正在读取敌方编队…</p>
-            ) : (
-              <button
-                className="secondary"
-                type="button"
-                onClick={() => onEdit('enemy')}
-              >
-                前往敌方编队
-              </button>
-            ))}
+          {formationIssue && !activeEnemy && (
+            <p role="alert">{formationIssue}</p>
+          )}
         </div>
       </div>
 
+      {enemyDialogOpen && (
+        <EnemySelectionDialog
+          selectedKey={activeEnemy?.key}
+          initialTab={activeEnemy?.mode ?? 'moc'}
+          formations={formations}
+          formationIssue={formationIssue}
+          onSelect={(encounter) => setSelectedEnemy(encounter)}
+          onEditCustom={() => onEdit('enemy')}
+          onClose={() => setEnemyDialogOpen(false)}
+        />
+      )}
+
       <MatchLaunch
-        selected={Boolean(ally && enemy)}
+        selected={Boolean(ally && activeEnemy)}
         checking={checking}
         checkIssue={checkIssue}
         readiness={readiness}

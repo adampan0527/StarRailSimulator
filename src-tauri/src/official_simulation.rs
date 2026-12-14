@@ -1,9 +1,10 @@
+use std::path::Path;
 use std::sync::Mutex;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use star_rail_battle_core::{
-    ActionOrderEntry, Battle, BattleError, Command, Event, LogMode, OfficialEnemy, PreparedBattle,
-    Snapshot, supports_official_enemy,
+    ActionOrderEntry, Battle, BattleError, Command, EnemyStatOverride, Event, LogMode,
+    OfficialEnemy, PreparedBattle, Snapshot, supports_official_enemy,
 };
 use tauri::{AppHandle, Manager};
 
@@ -55,6 +56,102 @@ pub(crate) struct CommandError {
     pub code: &'static str,
 }
 
+#[derive(Clone, Debug, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub(crate) enum EnemySource {
+    Custom { formation_id: u32 },
+    Preset { waves: Vec<Vec<PresetEnemySlot>> },
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub(crate) struct PresetEnemySlot {
+    pub enemy_id: String,
+    pub name: Option<String>,
+    pub level: u16,
+    pub hp: Option<u32>,
+    pub attack: Option<u32>,
+    pub defense: Option<u32>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct ResolvedEnemySlot {
+    pub unit_id: String,
+    pub enemy_id: String,
+    pub display_name: Option<String>,
+    pub level: u16,
+    pub hp: Option<u32>,
+    pub attack: Option<u32>,
+    pub defense: Option<u32>,
+}
+
+pub(crate) fn waves_from_formation(formation: &EnemyFormation) -> Vec<Vec<ResolvedEnemySlot>> {
+    let wave: Vec<ResolvedEnemySlot> = formation
+        .slots
+        .iter()
+        .enumerate()
+        .filter_map(|(pos, slot)| {
+            slot.as_ref().map(|entry| ResolvedEnemySlot {
+                unit_id: format!("enemy.slot{}", pos + 1),
+                enemy_id: entry.enemy_id.clone(),
+                display_name: None,
+                level: u16::from(entry.level),
+                hp: None,
+                attack: None,
+                defense: None,
+            })
+        })
+        .collect();
+    if wave.is_empty() {
+        Vec::new()
+    } else {
+        vec![wave]
+    }
+}
+
+pub(crate) fn resolve_enemy_source(
+    data_dir: &Path,
+    source: &EnemySource,
+) -> Result<Vec<Vec<ResolvedEnemySlot>>, CommandError> {
+    match source {
+        EnemySource::Custom { formation_id } => {
+            let formation = load_formation(data_dir, *formation_id)
+                .map_err(|code| CommandError { code })?
+                .ok_or(CommandError {
+                    code: "enemy_formation_missing",
+                })?;
+            Ok(waves_from_formation(&formation))
+        }
+        EnemySource::Preset { waves } => {
+            let single_wave = waves.len() <= 1;
+            let mut resolved = Vec::with_capacity(waves.len());
+            for (wave_idx, wave) in waves.iter().enumerate() {
+                if wave.is_empty() {
+                    continue;
+                }
+                let mut entries = Vec::with_capacity(wave.len());
+                for (pos, slot) in wave.iter().enumerate() {
+                    let unit_id = if single_wave {
+                        format!("enemy.slot{}", pos + 1)
+                    } else {
+                        format!("enemy.w{}.slot{}", wave_idx + 1, pos + 1)
+                    };
+                    entries.push(ResolvedEnemySlot {
+                        unit_id,
+                        enemy_id: slot.enemy_id.clone(),
+                        display_name: slot.name.clone(),
+                        level: slot.level,
+                        hp: slot.hp,
+                        attack: slot.attack,
+                        defense: slot.defense,
+                    });
+                }
+                resolved.push(entries);
+            }
+            Ok(resolved)
+        }
+    }
+}
+
 pub(crate) fn map_battle_error(error: &BattleError) -> &'static str {
     match error {
         BattleError::StaleDecision => "stale_decision",
@@ -73,18 +170,31 @@ pub(crate) fn map_battle_error(error: &BattleError) -> &'static str {
     }
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 fn check_encounter(
     archive: &CharacterArchive,
     team_id: &str,
     formation: &EnemyFormation,
 ) -> Result<EncounterReadiness, ArchiveError> {
+    check_encounter_waves(archive, team_id, &waves_from_formation(formation))
+}
+
+fn check_encounter_waves(
+    archive: &CharacterArchive,
+    team_id: &str,
+    waves: &[Vec<ResolvedEnemySlot>],
+) -> Result<EncounterReadiness, ArchiveError> {
     let resolved = archive.official_team(team_id)?;
     let mut unsupported_enemies = Vec::new();
     let mut enemy_count = 0_usize;
-    for slot in formation.slots.iter().flatten() {
+    for slot in waves.iter().flat_map(|wave| wave.iter()) {
         enemy_count += 1;
         if !supports_official_enemy(&slot.enemy_id) {
-            let name = enemy_display_name(&slot.enemy_id);
+            let name = slot
+                .display_name
+                .clone()
+                .filter(|value| !value.trim().is_empty())
+                .unwrap_or_else(|| enemy_display_name(&slot.enemy_id));
             if !unsupported_enemies.contains(&name) {
                 unsupported_enemies.push(name);
             }
@@ -108,23 +218,22 @@ fn check_encounter(
 
 fn build_names(
     ally_names: Vec<Name>,
-    formation: &EnemyFormation,
+    waves: &[Vec<ResolvedEnemySlot>],
     snapshot: &Snapshot,
 ) -> Vec<Name> {
     let mut names = ally_names;
-    let occupied: Vec<_> = formation
-        .slots
-        .iter()
-        .enumerate()
-        .filter_map(|(pos, slot)| slot.as_ref().map(|entry| (pos, entry)))
-        .collect();
+    let occupied: Vec<&ResolvedEnemySlot> = waves.iter().flat_map(|wave| wave.iter()).collect();
     let mut counts = std::collections::BTreeMap::<&str, usize>::new();
-    for (_, slot) in &occupied {
+    for slot in &occupied {
         *counts.entry(slot.enemy_id.as_str()).or_insert(0) += 1;
     }
     let mut seen = std::collections::BTreeMap::<&str, usize>::new();
-    for (pos, slot) in &occupied {
-        let base = enemy_display_name(&slot.enemy_id);
+    for slot in &occupied {
+        let base = slot
+            .display_name
+            .clone()
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or_else(|| enemy_display_name(&slot.enemy_id));
         let label = if counts.get(slot.enemy_id.as_str()).copied().unwrap_or(0) > 1 {
             let index = seen.entry(slot.enemy_id.as_str()).or_insert(0);
             *index += 1;
@@ -132,16 +241,15 @@ fn build_names(
         } else {
             base
         };
-        let unit_id = format!("enemy.slot{}", pos + 1);
         names.push(Name {
-            id: unit_id.clone(),
+            id: slot.unit_id.clone(),
             name: label,
             character_id: None,
         });
         if slot.enemy_id == "1003010" {
             for idx in 1..=4 {
                 names.push(Name {
-                    id: format!("{unit_id}:summon:{idx}"),
+                    id: format!("{}:summon:{idx}", slot.unit_id),
                     name: format!("银鬃近卫（召唤 #{idx}）"),
                     character_id: None,
                 });
@@ -185,10 +293,10 @@ fn view_from_battle(session: &ActiveSession, battle: &Battle<'_>) -> OfficialBat
     }
 }
 
-pub(crate) fn prepare_encounter(
+pub(crate) fn prepare_encounter_waves(
     archive: &CharacterArchive,
     team_id: &str,
-    formation: &EnemyFormation,
+    waves: &[Vec<ResolvedEnemySlot>],
     seed: u32,
 ) -> Result<(PreparedBattle, Vec<Name>), CommandError> {
     let resolved = archive.official_team(team_id).map_err(|_| CommandError {
@@ -199,38 +307,54 @@ pub(crate) fn prepare_encounter(
             code: "unsupported_encounter",
         });
     }
-    let enemies: Vec<OfficialEnemy> = formation
-        .slots
+    let battle_waves: Vec<Vec<OfficialEnemy>> = waves
         .iter()
-        .enumerate()
-        .filter_map(|(pos, slot)| {
-            slot.as_ref().map(|entry| OfficialEnemy {
-                unit_id: format!("enemy.slot{}", pos + 1),
-                enemy_id: entry.enemy_id.clone(),
-                level: u16::from(entry.level),
-            })
+        .filter(|wave| !wave.is_empty())
+        .map(|wave| {
+            wave.iter()
+                .map(|slot| OfficialEnemy {
+                    unit_id: slot.unit_id.clone(),
+                    enemy_id: slot.enemy_id.clone(),
+                    level: slot.level,
+                })
+                .collect()
         })
         .collect();
-    if enemies.is_empty() {
+    if battle_waves.is_empty() {
         return Err(CommandError {
             code: "invalid_enemy_formation",
         });
     }
-    let plan = PreparedBattle::official_encounter_with_equipment(
+    let mut plan = PreparedBattle::official_encounter_with_equipment(
         &resolved.characters,
         &resolved.equipment,
-        &[enemies],
+        &battle_waves,
         seed,
         3,
     )
     .map_err(|error| CommandError {
         code: map_battle_error(&error),
     })?;
+    let overrides: Vec<EnemyStatOverride> = waves
+        .iter()
+        .flat_map(|wave| wave.iter())
+        .filter(|slot| slot.hp.is_some() || slot.attack.is_some() || slot.defense.is_some())
+        .map(|slot| EnemyStatOverride {
+            unit_id: slot.unit_id.clone(),
+            hp: slot.hp,
+            attack: slot.attack,
+            defense: slot.defense,
+        })
+        .collect();
+    if !overrides.is_empty() {
+        plan.apply_enemy_stat_overrides(&overrides);
+    }
     let snapshot = Battle::start(&plan, LogMode::Off).snapshot();
-    let names = build_names(resolved.names, formation, &snapshot);
+    let names = build_names(resolved.names, waves, &snapshot);
     Ok((plan, names))
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 fn start_encounter(
     store: &mut SessionStore,
     archive: &CharacterArchive,
@@ -238,7 +362,23 @@ fn start_encounter(
     formation: &EnemyFormation,
     seed: u32,
 ) -> Result<OfficialBattleView, CommandError> {
-    let (plan, names) = prepare_encounter(archive, team_id, formation, seed)?;
+    start_encounter_waves(
+        store,
+        archive,
+        team_id,
+        &waves_from_formation(formation),
+        seed,
+    )
+}
+
+fn start_encounter_waves(
+    store: &mut SessionStore,
+    archive: &CharacterArchive,
+    team_id: &str,
+    waves: &[Vec<ResolvedEnemySlot>],
+    seed: u32,
+) -> Result<OfficialBattleView, CommandError> {
+    let (plan, names) = prepare_encounter_waves(archive, team_id, waves, seed)?;
     store.next_id = store.next_id.saturating_add(1).max(1);
     let session = ActiveSession {
         id: store.next_id,
@@ -306,19 +446,15 @@ pub(crate) async fn official_battle_check(
     app: AppHandle,
     scope: Option<String>,
     team_id: String,
-    enemy_formation_id: u32,
+    enemy_source: EnemySource,
 ) -> Result<EncounterReadiness, CommandError> {
     tauri::async_runtime::spawn_blocking(move || {
         let data_dir = app.path().app_local_data_dir().map_err(|_| CommandError {
             code: "storage_failed",
         })?;
-        let formation = load_formation(&data_dir, enemy_formation_id)
-            .map_err(|code| CommandError { code })?
-            .ok_or(CommandError {
-                code: "enemy_formation_missing",
-            })?;
+        let waves = resolve_enemy_source(&data_dir, &enemy_source)?;
         with_active_archive_blocking(&app, scope.as_deref(), |archive| {
-            check_encounter(archive, &team_id, &formation)
+            check_encounter_waves(archive, &team_id, &waves)
         })
         .map_err(|error| CommandError { code: error.code })
     })
@@ -333,18 +469,14 @@ pub(crate) async fn official_battle_start(
     app: AppHandle,
     scope: Option<String>,
     team_id: String,
-    enemy_formation_id: u32,
+    enemy_source: EnemySource,
     seed: u32,
 ) -> Result<OfficialBattleView, CommandError> {
     tauri::async_runtime::spawn_blocking(move || {
         let data_dir = app.path().app_local_data_dir().map_err(|_| CommandError {
             code: "storage_failed",
         })?;
-        let formation = load_formation(&data_dir, enemy_formation_id)
-            .map_err(|code| CommandError { code })?
-            .ok_or(CommandError {
-                code: "enemy_formation_missing",
-            })?;
+        let waves = resolve_enemy_source(&data_dir, &enemy_source)?;
         let sim_state = app.state::<OfficialSimulationState>();
         let mut store = sim_state.0.lock().map_err(|_| CommandError {
             code: "storage_failed",
@@ -353,7 +485,7 @@ pub(crate) async fn official_battle_start(
             code: "storage_failed",
         });
         with_active_archive_blocking(&app, scope.as_deref(), |archive| {
-            result = start_encounter(&mut store, archive, &team_id, &formation, seed);
+            result = start_encounter_waves(&mut store, archive, &team_id, &waves, seed);
             Ok(())
         })
         .map_err(|error| CommandError { code: error.code })?;
@@ -562,5 +694,53 @@ mod tests {
                 .iter()
                 .any(|n| n.character_id.as_deref() == Some("character.1004"))
         );
+    }
+
+    #[test]
+    fn preset_waves_apply_endgame_hp_override() {
+        let dir = TestData::new();
+        let mut archive = CharacterArchive::installed(dir.path()).unwrap();
+        let saved = archive
+            .save_team(
+                None,
+                "深渊测试队",
+                &[Some("character.1008".into()), None, None, None],
+            )
+            .unwrap();
+        let source = EnemySource::Preset {
+            waves: vec![
+                vec![PresetEnemySlot {
+                    enemy_id: "8013010".into(),
+                    name: Some("虚卒•践踏者".into()),
+                    level: 95,
+                    hp: Some(356_804),
+                    attack: Some(626),
+                    defense: Some(1150),
+                }],
+                vec![PresetEnemySlot {
+                    enemy_id: "8001010".into(),
+                    name: Some("炎华造物".into()),
+                    level: 95,
+                    hp: Some(123_456),
+                    attack: None,
+                    defense: None,
+                }],
+            ],
+        };
+        let waves = resolve_enemy_source(dir.path(), &source).unwrap();
+        assert_eq!(waves.len(), 2);
+        assert_eq!(waves[0][0].unit_id, "enemy.w1.slot1");
+        assert_eq!(waves[1][0].unit_id, "enemy.w2.slot1");
+        let readiness = check_encounter_waves(&archive, &saved.id, &waves).unwrap();
+        assert!(readiness.ready);
+        let mut store = SessionStore::default();
+        let view = start_encounter_waves(&mut store, &archive, &saved.id, &waves, 1).unwrap();
+        let wave1_enemy = view
+            .snapshot
+            .units
+            .iter()
+            .find(|u| u.unit_id == "enemy.w1.slot1")
+            .unwrap();
+        assert_eq!(wave1_enemy.max_hp, 356_804);
     }
 }

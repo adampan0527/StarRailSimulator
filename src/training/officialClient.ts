@@ -35,22 +35,35 @@ export type OfficialPlanResult = {
   replay: PlannedReplay | null;
 };
 
+export type PresetEnemySlot = {
+  enemy_id: string;
+  name?: string;
+  level: number;
+  hp?: number;
+  attack?: number;
+  defense?: number;
+};
+
+export type EnemySource =
+  | { kind: 'custom'; formation_id: number }
+  | { kind: 'preset'; waves: PresetEnemySlot[][] };
+
 export const officialBattle = {
-  check: (teamId: string, enemyFormationId: number) =>
+  check: (teamId: string, enemySource: EnemySource) =>
     invokeForAccount<EncounterReadiness>('official_battle_check', {
       teamId,
-      enemyFormationId,
+      enemySource,
     }),
-  plan: (teamId: string, enemyFormationId: number, seed: number) =>
+  plan: (teamId: string, enemySource: EnemySource, seed: number) =>
     invokeForAccount<OfficialPlanResult>('official_battle_plan', {
       teamId,
-      enemyFormationId,
+      enemySource,
       seed,
     }),
-  start: (teamId: string, enemyFormationId: number, seed: number) =>
+  start: (teamId: string, enemySource: EnemySource, seed: number) =>
     invokeForAccount<OfficialBattleView>('official_battle_start', {
       teamId,
-      enemyFormationId,
+      enemySource,
       seed,
     }),
   command: (sessionId: number, command: Command) =>
