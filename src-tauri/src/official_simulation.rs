@@ -418,7 +418,7 @@ mod tests {
             name: "未接入首领".into(),
             slots: [
                 Some(Slot {
-                    enemy_id: "3004021".into(),
+                    enemy_id: "9999999".into(),
                     level: 80,
                 }),
                 None,
@@ -429,7 +429,7 @@ mod tests {
         };
         let report = check_encounter(&archive, &team_id, &unsupported).unwrap();
         assert!(!report.ready);
-        assert_eq!(report.unsupported_enemies, vec!["心蕉如火的猴把戏"]);
+        assert_eq!(report.unsupported_enemies, vec!["敌人 9999999"]);
 
         let supported = EnemyFormation {
             id: 2,

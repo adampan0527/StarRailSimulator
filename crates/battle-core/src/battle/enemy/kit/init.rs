@@ -166,7 +166,46 @@ impl OfficialEnemyKit {
             }
             | EnemyPassiveKind::AsHoolayAlpha {
                 steadfast_dr_bp, ..
-            } => (false, 0, steadfast_dr_bp),
+            }
+            | EnemyPassiveKind::AsPenacony(
+                apocalyptic_shadow::penacony::Passive::BanacademicBoss {
+                    steadfast_dr_bp, ..
+                }
+                | apocalyptic_shadow::penacony::Passive::ArgentiBoss {
+                    steadfast_dr_bp, ..
+                }
+                | apocalyptic_shadow::penacony::Passive::SundayBoss {
+                    steadfast_dr_bp, ..
+                }
+                | apocalyptic_shadow::penacony::Passive::AventurineBoss {
+                    steadfast_dr_bp, ..
+                },
+            )
+            | EnemyPassiveKind::AsAmphoreus(
+                apocalyptic_shadow::amphoreus::Passive::NikadorBoss {
+                    steadfast_dr_bp, ..
+                }
+                | apocalyptic_shadow::amphoreus::Passive::PolluxBoss {
+                    steadfast_dr_bp, ..
+                }
+                | apocalyptic_shadow::amphoreus::Passive::FlameReaverBoss {
+                    steadfast_dr_bp, ..
+                }
+                | apocalyptic_shadow::amphoreus::Passive::JudgeBoss {
+                    steadfast_dr_bp, ..
+                },
+            )
+            | EnemyPassiveKind::AsErxiang(
+                apocalyptic_shadow::erxiang::Passive::SparkleConBoss {
+                    steadfast_dr_bp, ..
+                }
+                | apocalyptic_shadow::erxiang::Passive::PomPomKingBoss {
+                    steadfast_dr_bp, ..
+                },
+            ) => (false, 0, steadfast_dr_bp),
+            EnemyPassiveKind::AsPenacony(
+                apocalyptic_shadow::penacony::Passive::BanacademicStaff { .. },
+            ) => (true, 0, 0),
             _ => (false, 0, 0),
         }
     }
@@ -218,6 +257,13 @@ impl OfficialEnemyKit {
             EnemyPassiveKind::FlameReaverBoss {
                 initial_dr_stacks, ..
             } => state.flame_reaver_dr_stacks = initial_dr_stacks,
+            EnemyPassiveKind::AsPenacony(apocalyptic_shadow::penacony::Passive::SundayBoss {
+                stance_layers,
+                ..
+            }) => {
+                state.toughness_layers_remaining = stance_layers;
+                state.layer_max_toughness = self.max_toughness;
+            }
             _ => {}
         }
         state.toughness_locked = matches!(
@@ -225,6 +271,9 @@ impl OfficialEnemyKit {
             EnemyPassiveKind::AventurineDice
                 | EnemyPassiveKind::SamSecondaryCombustion { .. }
                 | EnemyPassiveKind::AsHoolayAlpha { .. }
+                | EnemyPassiveKind::AsPenacony(
+                    apocalyptic_shadow::penacony::Passive::AventurineBoss { .. }
+                )
         );
         state.action_suspended = matches!(
             self.passive,

@@ -38,5 +38,8 @@ mod batch31;
 mod batch32;
 mod batch33;
 mod batch34;
+mod batch35;
+mod batch36;
+mod batch37;
 mod core_a;
 mod core_b;

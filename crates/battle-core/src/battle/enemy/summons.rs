@@ -3,7 +3,9 @@
 
 mod amphoreus;
 mod as_a;
+mod as_amphoreus;
 mod as_b;
+mod as_penacony;
 mod classic_a;
 mod classic_b;
 mod erxiang;
@@ -32,6 +34,12 @@ pub(in crate::battle) fn build_official_enemy_summon(
         return Ok(built);
     }
     if let Some(built) = as_b::try_build(enemy)? {
+        return Ok(built);
+    }
+    if let Some(built) = as_penacony::try_build(enemy)? {
+        return Ok(built);
+    }
+    if let Some(built) = as_amphoreus::try_build(enemy)? {
         return Ok(built);
     }
     build_official_enemy(enemy)

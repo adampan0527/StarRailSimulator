@@ -81,6 +81,13 @@ impl Battle<'_> {
                     EnemyPassiveKind::SundayEchoSharedHp { .. }
                         | EnemyPassiveKind::PolluxArmSharedHp { .. }
                         | EnemyPassiveKind::AsFeixiaoPart { .. }
+                        | EnemyPassiveKind::AsPenacony(
+                            crate::battle::enemy::apocalyptic_shadow::penacony::Passive::BanacademicStaff { .. }
+                                | crate::battle::enemy::apocalyptic_shadow::penacony::Passive::SundayEcho { .. },
+                        )
+                        | EnemyPassiveKind::AsAmphoreus(
+                            crate::battle::enemy::apocalyptic_shadow::amphoreus::Passive::PolluxArm { .. },
+                        )
                 )
         ) && let Some(owner) = self.units[target].enemy_state.summon_owner
             && owner != target

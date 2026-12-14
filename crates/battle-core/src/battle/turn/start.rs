@@ -193,6 +193,9 @@ impl<'a> Battle<'a> {
             Passive::AsHoolayAlpha { .. } => self.as_hoolay_init_wave(enemy),
             Passive::AsFeixiaoShadowGeneral { .. } => self.init_as_feixiao_wave(enemy),
             Passive::AsInstigatorPhantylia { .. } => self.init_as_instigator_wave(enemy),
+            Passive::AsPenacony(p) => self.init_as_penacony_wave(enemy, *p),
+            Passive::AsAmphoreus(p) => self.init_as_amphoreus_wave(enemy, *p),
+            Passive::AsErxiang(p) => self.init_as_erxiang_wave(enemy, *p),
             _ => {}
         }
     }

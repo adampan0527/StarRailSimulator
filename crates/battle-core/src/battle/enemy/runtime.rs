@@ -299,6 +299,13 @@ pub(in crate::battle) struct EnemyRuntimeState {
     pub as_instigator_lotus_charge: bool,
     pub as_instigator_lotus_dr_bp: u32,
     pub as_instigator_lotus_broken_vuln_active: bool,
+    pub as_region_broken_vuln_active: bool,
+    pub as_argenti_stance: u8,
+    pub as_argenti_laurels: u8,
+    pub as_party_points: u16,
+    pub as_boss_points: u16,
+    pub as_dice_remaining: u8,
+    pub as_dice_activated: bool,
 }
 
 impl EnemyRuntimeState {

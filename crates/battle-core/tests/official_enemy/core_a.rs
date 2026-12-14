@@ -257,8 +257,8 @@ fn verifies_supported_and_unsupported_official_enemies_and_level_stats() {
         assert_eq!(battle.outcome(), Outcome::Ongoing);
     }
 
-    // Unsupported bosses/elites/gimmicks/passives must explicitly fail.
-    for unsupported in ["3004021", "3024013", "9999999"] {
+    // Unknown/unsupported enemy IDs must explicitly fail.
+    for unsupported in ["9999999"] {
         assert!(!supports_official_enemy(unsupported));
         let err = PreparedBattle::official_encounter(
             &[arlan("ally.arlan", 100_000_000, 10_000, 100)],

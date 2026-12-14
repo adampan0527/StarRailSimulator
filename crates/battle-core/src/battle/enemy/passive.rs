@@ -739,4 +739,7 @@ pub(in crate::battle) enum EnemyPassiveKind {
         death_boss_toughness: u16,
         death_team_heal_bp: u32,
     },
+    AsPenacony(super::apocalyptic_shadow::penacony::Passive),
+    AsAmphoreus(super::apocalyptic_shadow::amphoreus::Passive),
+    AsErxiang(super::apocalyptic_shadow::erxiang::Passive),
 }

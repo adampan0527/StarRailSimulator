@@ -136,7 +136,7 @@ pub(super) fn catalog() -> Result<&'static EnemyCatalog, BattleError> {
 /// Xianzhou regular units + Batch 10 of 5 Jarilo-VI / Xianzhou Elites & IPC Performance Point team)
 /// whose AI state machines, skill multipliers, hit splits, passive hooks, and secondary effects
 /// have been verified against `ConfigAI`, `ConfigCharacter`, and `ConfigAbility`.
-pub(super) const VERIFIED_OFFICIAL_ENEMIES: [&str; 149] = [
+pub(super) const VERIFIED_OFFICIAL_ENEMIES: [&str; 159] = [
     "8001010", // 炎华造物
     "8001020", // 霜晶造物
     "1002040", // 银鬃近卫
@@ -309,6 +309,19 @@ pub(super) const VERIFIED_OFFICIAL_ENEMIES: [&str; 149] = [
     // Batch 34: Xianzhou Luofu Apocalyptic Shadow Bosses (Part 2)
     "2035012", // 业火焚心的影将军
     "8015022", // 乘间抵隙的煽动者
+    // Batch 35: Penacony Apocalyptic Shadow Bosses
+    "3004021", // 心蕉如火的猴把戏
+    "3024013", // 芒寒色正的银骑士
+    "3025013", // 万籁齐响的指挥家
+    "8034012", // 孤注一掷的掷骰者
+    // Batch 36: Amphoreus Apocalyptic Shadow Bosses
+    "4014013", // 兵戈扰攘的常胜军
+    "4014036", // 枯茎朽骨的引路人
+    "4034013", // 末日歧途的盗火者
+    "4064012", // 迷惘之渊的裁定者
+    // Batch 37: Planarcadia Apocalyptic Shadow Bosses (159/159 complete!)
+    "5014014", // 万众瞩目的超偶像
+    "5014024", // 含辛茹苦的列车长
 ];
 
 pub fn supports_official_enemy(enemy_id: &str) -> bool {
