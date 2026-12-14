@@ -10,6 +10,7 @@ mod desktop_characters;
 mod desktop_relic_export;
 mod desktop_status;
 mod desktop_workbench;
+mod dpr_next_gold;
 mod enemy_formations;
 mod official_simulation;
 mod workbench;
@@ -38,6 +39,7 @@ fn main() -> ExitCode {
             desktop_characters::archiver_import,
             desktop_characters::character_index,
             desktop_characters::character_dpr_readiness,
+            desktop_characters::character_dpr_next_gold,
             desktop_characters::character_roster,
             desktop_characters::character_import_catalog,
             desktop_characters::character_profile,

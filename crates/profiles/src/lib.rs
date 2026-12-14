@@ -4,6 +4,7 @@ mod catalog;
 mod dpr;
 mod loadout;
 mod panel;
+mod signature_cones;
 mod store;
 mod training;
 
@@ -14,6 +15,7 @@ pub use catalog::{
 };
 pub use loadout::{FrozenCharacter, FrozenTeam, Loadout, RelicSubstatValues};
 pub use panel::{CharacterStats, ScaledStat};
+pub use signature_cones::signature_light_cone_id;
 pub use star_rail_battle_core::{Config, LightCone, Relic, Relics};
 pub use store::{
     AccountImportSummary, AccountInventory, Archive, ImportedLightCone, ImportedRelic,

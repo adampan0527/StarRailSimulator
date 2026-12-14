@@ -13,6 +13,7 @@ use crate::character_archive::{
     RelicOptions, TeamDprReadiness, next_dpr_seed,
 };
 use crate::desktop_relic_export::{ExportError, ExportOrigin};
+use crate::dpr_next_gold::TeamNextGoldDpr;
 
 #[derive(Default)]
 pub struct CharacterState(Mutex<Option<AccountArchives>>);
@@ -182,6 +183,19 @@ pub async fn character_dpr_readiness(
     let run_seed = seed.unwrap_or_else(next_dpr_seed);
     with_archive(app, scope, move |archive| {
         archive.dpr_readiness_with_seed(&team_id, run_seed)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn character_dpr_next_gold(
+    app: AppHandle,
+    scope: Option<String>,
+    team_id: String,
+    seed: u32,
+) -> Result<TeamNextGoldDpr, CommandError> {
+    with_archive(app, scope, move |archive| {
+        archive.dpr_next_gold_with_seed(&team_id, seed)
     })
     .await
 }

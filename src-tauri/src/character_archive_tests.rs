@@ -582,3 +582,38 @@ fn saved_permansor_uses_fractional_shields_and_keeps_bondmate_provenance() {
             .sum::<u64>()
     );
 }
+
+#[cfg(bundled_catalog)]
+#[test]
+fn next_gold_evaluates_eight_upgrades_across_1_3_5_targets() {
+    let dir = TestData::new();
+    let mut archive = CharacterArchive::installed(dir.path()).unwrap();
+    let slots = [
+        Some("character.1401".into()),
+        Some("character.1403".into()),
+        Some("character.1405".into()),
+        Some("character.1414".into()),
+    ];
+    let team = archive.save_team(None, "下一个金测试", &slots).unwrap();
+
+    let baseline = archive.dpr_readiness_with_seed(&team.id, 1337).unwrap();
+    assert_eq!(baseline.scenarios.len(), 3);
+
+    let next_gold = archive.dpr_next_gold_with_seed(&team.id, 1337).unwrap();
+    assert_eq!(next_gold.seed, 1337);
+    assert_eq!(next_gold.options.len(), 8);
+    for option in &next_gold.options {
+        assert!(
+            option.unavailable_reason.is_none(),
+            "expected option {} to be available",
+            option.id
+        );
+        assert_eq!(option.scenarios.len(), 3);
+        assert_eq!(option.scenarios[0].id, "single");
+        assert_eq!(option.scenarios[1].id, "three");
+        assert_eq!(option.scenarios[2].id, "five");
+        assert!(option.scenarios[1].result.total_damage > 0);
+    }
+    assert_eq!(next_gold.options[0].kind, "eidolon");
+    assert_eq!(next_gold.options[1].kind, "light_cone");
+}

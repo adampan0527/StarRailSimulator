@@ -151,6 +151,41 @@ pub struct TeamDprReadiness {
     pub scenarios: Vec<TeamDprScenarioResult>,
 }
 
+pub(crate) fn run_dpr_scenarios(
+    characters: &[star_rail_battle_core::OfficialCharacter],
+    equipment: &[star_rail_battle_core::OfficialEquipment],
+    seed: u32,
+) -> Result<Vec<TeamDprScenarioResult>, Error> {
+    let scenario = STANDARD_DPR_SCENARIO;
+    let plan = PreparedBattle::official_dpr_with_equipment(characters, equipment, seed, 3)?;
+    let single = calculate_dpr(&plan, &[120], scenario.cycles)?;
+    let three = calculate_dpr(&plan, &scenario.toughness, scenario.cycles)?;
+    let five = calculate_dpr(&plan, &[30, 30, 120, 30, 30], scenario.cycles)?;
+    Ok(vec![
+        TeamDprScenarioResult {
+            id: "single",
+            label: "单目标",
+            target_count: 1,
+            toughness: vec![120],
+            result: single,
+        },
+        TeamDprScenarioResult {
+            id: "three",
+            label: "3目标",
+            target_count: 3,
+            toughness: scenario.toughness.to_vec(),
+            result: three,
+        },
+        TeamDprScenarioResult {
+            id: "five",
+            label: "5目标",
+            target_count: 5,
+            toughness: vec![30, 30, 120, 30, 30],
+            result: five,
+        },
+    ])
+}
+
 pub(crate) fn next_dpr_seed() -> u32 {
     static COUNTER: AtomicU64 = AtomicU64::new(1);
     let nanos = SystemTime::now()
@@ -208,6 +243,11 @@ impl CharacterArchive {
         }
     }
 
+    pub(crate) fn archive(&self) -> &Archive {
+        &self.0
+    }
+
+    #[cfg(test)]
     pub fn dpr_readiness(&self, team_id: &str) -> Result<TeamDprReadiness, Error> {
         self.dpr_readiness_with_seed(team_id, 42)
     }
@@ -220,39 +260,12 @@ impl CharacterArchive {
         let resolved = self.official_team(team_id)?;
         let scenario = STANDARD_DPR_SCENARIO;
         let (result, scenarios) = if resolved.unsupported_characters.is_empty() {
-            let plan = PreparedBattle::official_dpr_with_equipment(
-                &resolved.characters,
-                &resolved.equipment,
-                seed,
-                3,
-            )?;
-            let single = calculate_dpr(&plan, &[120], scenario.cycles)?;
-            let three = calculate_dpr(&plan, &scenario.toughness, scenario.cycles)?;
-            let five = calculate_dpr(&plan, &[30, 30, 120, 30, 30], scenario.cycles)?;
-            let scenarios = vec![
-                TeamDprScenarioResult {
-                    id: "single",
-                    label: "单目标",
-                    target_count: 1,
-                    toughness: vec![120],
-                    result: single,
-                },
-                TeamDprScenarioResult {
-                    id: "three",
-                    label: "3目标",
-                    target_count: 3,
-                    toughness: scenario.toughness.to_vec(),
-                    result: three.clone(),
-                },
-                TeamDprScenarioResult {
-                    id: "five",
-                    label: "5目标",
-                    target_count: 5,
-                    toughness: vec![30, 30, 120, 30, 30],
-                    result: five,
-                },
-            ];
-            (Some(three), scenarios)
+            let scenarios = run_dpr_scenarios(&resolved.characters, &resolved.equipment, seed)?;
+            let three = scenarios
+                .iter()
+                .find(|entry| entry.id == "three")
+                .map(|entry| entry.result.clone());
+            (three, scenarios)
         } else {
             (None, Vec::new())
         };

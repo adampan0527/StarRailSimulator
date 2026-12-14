@@ -78,6 +78,22 @@ export type TeamDprReadiness = {
   result: DprResult | null;
   scenarios: TeamDprScenarioResult[];
 };
+export type NextGoldKind = 'eidolon' | 'light_cone';
+export type NextGoldOption = {
+  id: string;
+  slot_index: number;
+  character_id: string;
+  character_name: string;
+  kind: NextGoldKind;
+  tab_label: string;
+  detail: string;
+  unavailable_reason: string | null;
+  scenarios: TeamDprScenarioResult[];
+};
+export type TeamNextGoldDpr = {
+  seed: number;
+  options: NextGoldOption[];
+};
 export type Catalog = {
   game_version: string;
   teams: SavedTeam[];
@@ -139,6 +155,11 @@ export const characters = {
     invokeForAccount<SavedTeam>('character_save_team', { id, name, slots }),
   dprReadiness: (teamId: string) =>
     invokeForAccount<TeamDprReadiness>('character_dpr_readiness', { teamId }),
+  dprNextGold: (teamId: string, seed: number) =>
+    invokeForAccount<TeamNextGoldDpr>('character_dpr_next_gold', {
+      teamId,
+      seed,
+    }),
   inventory: () => invokeForAccount<InventoryItem[]>('relic_inventory'),
   async importRelics(file: File) {
     const scope = accountScope();

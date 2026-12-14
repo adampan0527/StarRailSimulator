@@ -253,3 +253,88 @@
 .dpr-scenario-total {
   font-size: 0.8rem;
 }
+
+.dpr-output {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.dpr-delta {
+  font-weight: 600;
+}
+
+.dpr-delta-positive {
+  color: var(--success);
+}
+
+.dpr-delta-negative {
+  color: var(--error);
+}
+
+.dpr-delta-neutral {
+  color: var(--muted);
+}
+
+.dpr-next-gold {
+  display: grid;
+  gap: 0.75rem;
+  margin-top: 0.5rem;
+  padding-top: 0.9rem;
+  border-top: 1px solid var(--line);
+}
+
+.dpr-next-gold-body {
+  display: grid;
+  gap: 0.65rem;
+}
+
+.dpr-next-gold-tabs {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 0.4rem;
+  overflow-x: auto;
+  padding-bottom: 0.25rem;
+}
+
+.dpr-next-gold-tab {
+  display: grid;
+  flex: 1 0 auto;
+  gap: 0.15rem;
+  justify-items: center;
+  min-width: 6.2rem;
+  padding: 0.5rem 0.65rem;
+  border: 1px solid var(--border);
+  border-radius: 0.65rem;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.85rem;
+  line-height: 1.25;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.dpr-next-gold-tab:hover {
+  border-color: var(--accent);
+}
+
+.dpr-next-gold-tab[aria-selected='true'] {
+  border-color: var(--accent);
+  background: var(--selected);
+  box-shadow: 0 0 0 1px var(--accent);
+  font-weight: 600;
+}
+
+.dpr-next-gold-tab-delta {
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.dpr-next-gold-panel {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.dpr-next-gold-detail {
+  margin: 0;
+  font-size: 0.85rem;
+}

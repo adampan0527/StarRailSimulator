@@ -8,13 +8,10 @@ import type {
   TeamDprScenarioId,
 } from '../characters/client';
 import { DprResults } from '../training/Dpr';
+import { NextGoldDpr } from './NextGoldDpr';
 import { TeamBoard } from './TeamBoard';
 
 type Draft = Pick<SavedTeam, 'name' | 'slots'>;
-type DprCheck =
-  | { kind: 'checking' }
-  | { kind: 'checked'; value: TeamDprReadiness }
-  | { kind: 'error'; message: string };
 
 const dprNumber = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 0 });
 const emptyTeam: Draft = { name: '', slots: [null, null, null, null] };
@@ -114,7 +111,9 @@ function NamedTeam({
   const [saving, setSaving] = useState(false);
   const [issue, setIssue] = useState('');
   const [status, setStatus] = useState('');
-  const [dpr, setDpr] = useState<DprCheck>();
+  const [dprChecking, setDprChecking] = useState(false);
+  const [dprValue, setDprValue] = useState<TeamDprReadiness>();
+  const [dprError, setDprError] = useState('');
   const [selectedScenario, setSelectedScenario] =
     useState<TeamDprScenarioId>('three');
   const nameInput = useRef<HTMLInputElement>(null);
@@ -124,31 +123,42 @@ function NamedTeam({
   const dirty =
     name !== (saved?.name ?? '') ||
     slots.some((id, position) => id !== (saved?.slots[position] ?? null));
-  const locked = saving || dpr?.kind === 'checking';
+  const locked = saving || dprChecking;
   const canCalculate = Boolean(saved && !dirty && slots.some(Boolean));
+
+  function clearDpr() {
+    setDprValue(undefined);
+    setDprError('');
+  }
 
   function selectTeam(id: string) {
     setSelected(id);
     setIssue('');
     setStatus('');
-    setDpr(undefined);
+    clearDpr();
   }
 
   function updateDraft(draft: Draft) {
     setDrafts((current) => new Map(current).set(teamId, draft));
     setIssue('');
     setStatus('');
-    setDpr(undefined);
+    clearDpr();
   }
 
   async function checkDpr() {
     if (!canCalculate || locked) return;
-    setDpr({ kind: 'checking' });
+    const scrollX = window.scrollX;
+    const scrollY = window.scrollY;
+    setDprChecking(true);
+    setDprError('');
     try {
       const value = await characters.dprReadiness(teamId);
-      setDpr({ kind: 'checked', value });
+      setDprValue(value);
     } catch (error) {
-      setDpr({ kind: 'error', message: catalogError(error) });
+      setDprError(catalogError(error));
+    } finally {
+      setDprChecking(false);
+      requestAnimationFrame(() => window.scrollTo(scrollX, scrollY));
     }
   }
 
@@ -244,24 +254,29 @@ function NamedTeam({
       <div className="form-actions">
         <button
           type="button"
-          disabled={!canCalculate || locked}
+          disabled={!canCalculate || saving}
+          aria-disabled={!canCalculate || locked}
+          aria-busy={dprChecking}
           onClick={() => void checkDpr()}
         >
-          {dpr?.kind === 'checking' ? '正在计算…' : '计算 DPR'}
+          {dprChecking ? '正在计算…' : '计算 DPR'}
         </button>
         <span className="muted">固定靶场</span>
       </div>
-      {dpr?.kind === 'checked' &&
-        (dpr.value.scenarios.length > 0 ? (
+      {dprValue &&
+        (dprValue.scenarios.length > 0 ? (
           (() => {
             const activeScenario =
-              dpr.value.scenarios.find(
+              dprValue.scenarios.find(
                 (entry) => entry.id === selectedScenario,
-              ) ?? dpr.value.scenarios[0];
+              ) ?? dprValue.scenarios[0];
+            const unitName = (id: string) =>
+              catalog.characters.find((character) => character.id === id)
+                ?.name ?? id;
             return (
-              <>
+              <div className="dpr-output" aria-busy={dprChecking}>
                 <p className="muted">
-                  固定靶场模拟（种子 #{dpr.value.seed}
+                  固定靶场模拟（种子 #{dprValue.seed}
                   ），已计入配装静态属性与光锥、遗器战斗触发效果；每次计算使用新的随机种子。
                 </p>
                 <div
@@ -269,7 +284,7 @@ function NamedTeam({
                   role="tablist"
                   aria-label="靶场目标数切换"
                 >
-                  {dpr.value.scenarios.map((entry) => {
+                  {dprValue.scenarios.map((entry) => {
                     const active = entry.id === activeScenario.id;
                     return (
                       <button
@@ -300,17 +315,23 @@ function NamedTeam({
                 </div>
                 <DprResults
                   result={activeScenario.result}
-                  unitName={(id) =>
-                    catalog.characters.find((character) => character.id === id)
-                      ?.name ?? id
-                  }
+                  unitName={unitName}
                 />
-              </>
+                <NextGoldDpr
+                  key={`${teamId}:${dprValue.seed}`}
+                  teamId={teamId}
+                  seed={dprValue.seed}
+                  selectedScenario={activeScenario.id}
+                  baselineScenarios={dprValue.scenarios}
+                  disabled={!canCalculate || locked}
+                  unitName={unitName}
+                />
+              </div>
             );
           })()
-        ) : dpr.value.result ? (
+        ) : dprValue.result ? (
           <DprResults
-            result={dpr.value.result}
+            result={dprValue.result}
             unitName={(id) =>
               catalog.characters.find((character) => character.id === id)
                 ?.name ?? id
@@ -319,10 +340,10 @@ function NamedTeam({
         ) : (
           <p role="status">
             以下角色的当前配置暂不支持固定靶场计算。
-            {dpr.value.unsupported_characters.join('、')}
+            {dprValue.unsupported_characters.join('、')}
           </p>
         ))}
-      {dpr?.kind === 'error' && <p role="alert">{dpr.message}</p>}
+      {dprError && <p role="alert">{dprError}</p>}
     </form>
   );
 }

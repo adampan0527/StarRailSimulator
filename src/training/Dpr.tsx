@@ -3,6 +3,29 @@ import type { DprResult } from './client';
 import './dpr.css';
 
 const format = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 0 });
+const deltaFormat = new Intl.NumberFormat('zh-CN', {
+  maximumFractionDigits: 1,
+});
+
+export function formatDprDelta(totalDamage: number, baselineDamage: number) {
+  const pct =
+    baselineDamage > 0
+      ? ((totalDamage - baselineDamage) / baselineDamage) * 100
+      : 0;
+  const rounded = Math.round(pct * 10) / 10;
+  const normalized = Object.is(rounded, -0) ? 0 : rounded;
+  const sign = normalized > 0 ? '+' : '';
+  const className =
+    normalized > 0
+      ? 'dpr-delta-positive'
+      : normalized < 0
+        ? 'dpr-delta-negative'
+        : 'dpr-delta-neutral';
+  return {
+    text: `${sign}${deltaFormat.format(normalized)}%`,
+    className,
+  };
+}
 
 const memospriteNames = new Map([
   ['trailblazer.remembrance:mem', '迷迷'],
@@ -16,9 +39,15 @@ const memospriteNames = new Map([
 export function DprResults({
   result,
   unitName,
+  baselineTotalDamage,
+  heading = 'DPR 结果',
+  headingId = 'dpr-result-title',
 }: {
   result: DprResult;
   unitName: (id: string) => string;
+  baselineTotalDamage?: number;
+  heading?: string;
+  headingId?: string;
 }) {
   const characters = [...result.characters].sort((a, b) => b.dpr - a.dpr);
   const maxContribution = Math.max(
@@ -27,14 +56,15 @@ export function DprResults({
       ({ own_damage, assist_damage }) => own_damage + assist_damage,
     ),
   );
+  const delta =
+    baselineTotalDamage !== undefined
+      ? formatDprDelta(result.total_damage, baselineTotalDamage)
+      : null;
 
   return (
-    <section
-      className="field-zone dpr-results"
-      aria-labelledby="dpr-result-title"
-    >
+    <section className="field-zone dpr-results" aria-labelledby={headingId}>
       <div className="dpr-overview">
-        <h3 id="dpr-result-title">DPR 结果</h3>
+        <h3 id={headingId}>{heading}</h3>
         <div className="dpr-overview-stats" role="status">
           <p className="dpr-team-rate">
             <strong>{format.format(result.dpr)}</strong>
@@ -43,6 +73,14 @@ export function DprResults({
           <p className="muted">
             前 {result.cycles} 轮总伤害{' '}
             <strong>{format.format(result.total_damage)}</strong>
+            {delta && (
+              <>
+                {' '}
+                <span className={`dpr-delta ${delta.className}`}>
+                  ({delta.text})
+                </span>
+              </>
+            )}
           </p>
         </div>
       </div>
