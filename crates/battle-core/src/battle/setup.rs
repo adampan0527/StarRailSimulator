@@ -94,6 +94,7 @@ pub struct PreparedBattle {
     pub(super) wave_ends: Vec<usize>,
     pub(super) seed: u32,
     pub(super) starting_skill_points: u8,
+    pub(super) enable_endgame_techniques: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -105,6 +106,26 @@ pub struct EnemyStatOverride {
 }
 
 impl PreparedBattle {
+    /// Enables opening combat techniques (e.g. Memory of Chaos / Apocalyptic Shadow).
+    pub fn enable_endgame_techniques(&mut self) {
+        self.enable_endgame_techniques = true;
+    }
+
+    /// Returns `(unit_id, catalog_enemy_id)` for every enemy unit across all waves,
+    /// including dormant summons.
+    pub fn enemy_unit_catalog_ids(&self) -> Vec<(&str, Option<&str>)> {
+        self.units[self.ally_count..]
+            .iter()
+            .map(|unit| {
+                let enemy_id = match &unit.kit {
+                    Kit::OfficialEnemy(kit) => Some(kit.enemy_id.as_str()),
+                    _ => None,
+                };
+                (unit.id.as_str(), enemy_id)
+            })
+            .collect()
+    }
+
     /// Applies endgame/stage-level stat overrides (e.g. Memory of Chaos or Apocalyptic Shadow HP scaling)
     /// to enemy units matched by `unit_id`.
     pub fn apply_enemy_stat_overrides(&mut self, overrides: &[EnemyStatOverride]) {
@@ -192,6 +213,7 @@ impl PreparedBattle {
             wave_ends: Vec::new(),
             seed,
             starting_skill_points,
+            enable_endgame_techniques: false,
         };
         plan.with_dummies(&super::STANDARD_DPR_SCENARIO.toughness)
     }
@@ -271,6 +293,7 @@ impl PreparedBattle {
             wave_ends,
             seed,
             starting_skill_points,
+            enable_endgame_techniques: false,
         })
     }
 
@@ -363,6 +386,7 @@ impl PreparedBattle {
             wave_ends,
             seed: input.seed,
             starting_skill_points: input.starting_skill_points as u8,
+            enable_endgame_techniques: false,
         })
     }
 
@@ -424,6 +448,7 @@ impl PreparedBattle {
             ally_count: self.ally_count,
             seed: self.seed,
             starting_skill_points: self.starting_skill_points,
+            enable_endgame_techniques: self.enable_endgame_techniques,
         })
     }
 }

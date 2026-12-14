@@ -219,7 +219,7 @@ fn check_encounter_waves(
 fn build_names(
     ally_names: Vec<Name>,
     waves: &[Vec<ResolvedEnemySlot>],
-    snapshot: &Snapshot,
+    plan: &PreparedBattle,
 ) -> Vec<Name> {
     let mut names = ally_names;
     let occupied: Vec<&ResolvedEnemySlot> = waves.iter().flat_map(|wave| wave.iter()).collect();
@@ -256,14 +256,22 @@ fn build_names(
             }
         }
     }
-    for unit in &snapshot.units {
-        if !names.iter().any(|entry| entry.id == unit.unit_id)
-            && let Some((owner_id, _)) = unit.unit_id.split_once(':')
-            && let Some(owner) = names.iter().find(|entry| entry.id == owner_id)
-        {
-            let label = format!("{}·召唤物", owner.name);
+    for (unit_id, catalog_enemy_id) in plan.enemy_unit_catalog_ids() {
+        if !names.iter().any(|entry| entry.id == unit_id) {
+            let resolved_label = catalog_enemy_id
+                .map(enemy_display_name)
+                .filter(|label| Some(label.as_str()) != catalog_enemy_id);
+            let label = resolved_label.unwrap_or_else(|| {
+                unit_id
+                    .split_once(':')
+                    .and_then(|(owner_id, _)| names.iter().find(|entry| entry.id == owner_id))
+                    .map_or_else(
+                        || unit_id.to_owned(),
+                        |owner| format!("{}·召唤物", owner.name),
+                    )
+            });
             names.push(Name {
-                id: unit.unit_id.clone(),
+                id: unit_id.to_owned(),
                 name: label,
                 character_id: None,
             });
@@ -298,6 +306,7 @@ pub(crate) fn prepare_encounter_waves(
     team_id: &str,
     waves: &[Vec<ResolvedEnemySlot>],
     seed: u32,
+    enable_techniques: bool,
 ) -> Result<(PreparedBattle, Vec<Name>), CommandError> {
     let resolved = archive.official_team(team_id).map_err(|_| CommandError {
         code: "invalid_team",
@@ -349,8 +358,10 @@ pub(crate) fn prepare_encounter_waves(
     if !overrides.is_empty() {
         plan.apply_enemy_stat_overrides(&overrides);
     }
-    let snapshot = Battle::start(&plan, LogMode::Off).snapshot();
-    let names = build_names(resolved.names, waves, &snapshot);
+    if enable_techniques {
+        plan.enable_endgame_techniques();
+    }
+    let names = build_names(resolved.names, waves, &plan);
     Ok((plan, names))
 }
 
@@ -368,6 +379,7 @@ fn start_encounter(
         team_id,
         &waves_from_formation(formation),
         seed,
+        false,
     )
 }
 
@@ -377,8 +389,9 @@ fn start_encounter_waves(
     team_id: &str,
     waves: &[Vec<ResolvedEnemySlot>],
     seed: u32,
+    enable_techniques: bool,
 ) -> Result<OfficialBattleView, CommandError> {
-    let (plan, names) = prepare_encounter_waves(archive, team_id, waves, seed)?;
+    let (plan, names) = prepare_encounter_waves(archive, team_id, waves, seed, enable_techniques)?;
     store.next_id = store.next_id.saturating_add(1).max(1);
     let session = ActiveSession {
         id: store.next_id,
@@ -476,6 +489,7 @@ pub(crate) async fn official_battle_start(
         let data_dir = app.path().app_local_data_dir().map_err(|_| CommandError {
             code: "storage_failed",
         })?;
+        let enable_techniques = matches!(enemy_source, EnemySource::Preset { .. });
         let waves = resolve_enemy_source(&data_dir, &enemy_source)?;
         let sim_state = app.state::<OfficialSimulationState>();
         let mut store = sim_state.0.lock().map_err(|_| CommandError {
@@ -485,7 +499,14 @@ pub(crate) async fn official_battle_start(
             code: "storage_failed",
         });
         with_active_archive_blocking(&app, scope.as_deref(), |archive| {
-            result = start_encounter_waves(&mut store, archive, &team_id, &waves, seed);
+            result = start_encounter_waves(
+                &mut store,
+                archive,
+                &team_id,
+                &waves,
+                seed,
+                enable_techniques,
+            );
             Ok(())
         })
         .map_err(|error| CommandError { code: error.code })?;
@@ -734,7 +755,7 @@ mod tests {
         let readiness = check_encounter_waves(&archive, &saved.id, &waves).unwrap();
         assert!(readiness.ready);
         let mut store = SessionStore::default();
-        let view = start_encounter_waves(&mut store, &archive, &saved.id, &waves, 1).unwrap();
+        let view = start_encounter_waves(&mut store, &archive, &saved.id, &waves, 1, true).unwrap();
         let wave1_enemy = view
             .snapshot
             .units

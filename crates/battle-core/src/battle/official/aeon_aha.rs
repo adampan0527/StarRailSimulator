@@ -303,6 +303,10 @@ impl Mechanics for AeonAha {
         set_wishpower(battle, actor, wishpower.max(8));
     }
 
+    fn on_endgame_technique(&self, battle: &mut Battle<'_>, actor: usize) {
+        battle.queue_aha_extra_turn(actor, 20);
+    }
+
     fn on_battle_start(&self, battle: &mut Battle<'_>, actor: usize) {
         if self.eidolon >= 1 {
             grant_wishpower(battle, actor, 5);

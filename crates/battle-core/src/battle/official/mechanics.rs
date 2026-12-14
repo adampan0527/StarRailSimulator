@@ -91,6 +91,8 @@ pub(in crate::battle) trait Mechanics: MechanicsStats + Send + Sync {
 
     fn on_aha_instant_finished(&self, _battle: &mut Battle<'_>, _actor: usize) {}
 
+    fn on_endgame_technique(&self, _battle: &mut Battle<'_>, _actor: usize) {}
+
     fn on_banger_gained(
         &self,
         _battle: &mut Battle<'_>,

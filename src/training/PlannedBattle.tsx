@@ -2,13 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { CharacterPortrait } from '../characters/CharacterCard';
 import { EnemyAvatar } from '../team/EnemyArt';
 import { Resource } from './Battle';
-import {
-  actionName,
-  av,
-  eventDetail,
-  eventTitle,
-  outcomeNames,
-} from './Timeline';
+import { av, eventDetail, eventTitle, outcomeNames } from './Timeline';
 import type {
   BattleEvent,
   CharacterSummary,
@@ -17,7 +11,8 @@ import type {
   PlannedReplay,
   Unit,
 } from './client';
-import { groupPlannedCommands } from './plannedSteps';
+import { PlannedOrderList } from './PlannedOrderList';
+import { buildPlannedOrderItems, groupPlannedCommands } from './plannedSteps';
 import './planned.css';
 
 const summaryEvents = new Set([
@@ -56,6 +51,10 @@ export function PlannedBattle({
   const groups = useMemo(
     () => groupPlannedCommands(commands, frames, byId),
     [commands, frames, byId],
+  );
+  const orderItems = useMemo(
+    () => buildPlannedOrderItems(groups, frames, events, byId),
+    [groups, frames, events, byId],
   );
   const frameIndex = step === 0 ? 0 : groups[step - 1].endIndex;
   const prevFrameIndex = step <= 1 ? 0 : groups[step - 2].endIndex;
@@ -171,7 +170,9 @@ export function PlannedBattle({
           <section className="planned-side planned-enemies" aria-label="敌方">
             <h3>敌方</h3>
             <ul>
-              {snapshot.units.filter((unit) => !unit.is_ally).map(portrait)}
+              {snapshot.units
+                .filter((unit) => !unit.is_ally && unit.hp > 0)
+                .map(portrait)}
             </ul>
           </section>
           <div className="planned-result" role="status">
@@ -187,53 +188,19 @@ export function PlannedBattle({
             </ul>
           </section>
         </div>
-        <aside className="planned-order" aria-label="行动轴顺序">
-          <h3>行动轴顺序</h3>
-          <ol ref={order}>
-            {groups.map((group, index) => (
-              <li
-                key={group.key}
-                ref={index === step ? pending : undefined}
-                aria-current={index === step ? 'step' : undefined}
-                data-complete={index < step || undefined}
-              >
-                <button
-                  type="button"
-                  className="planned-step-btn"
-                  onClick={() => {
-                    setContinuous(false);
-                    setStep(index);
-                  }}
-                >
-                  <span className="planned-step-avatar" aria-hidden="true">
-                    <CharacterPortrait character={profileFor(group.actor_id)} />
-                  </span>
-                  <div className="planned-step-body">
-                    <div className="planned-action-heading">
-                      <strong>
-                        <span className="muted numeric">#{index + 1}</span>{' '}
-                        {unitName(group.actor_id)}
-                      </strong>
-                      <span className="muted numeric">
-                        {av(group.av_micros)} AV
-                      </span>
-                    </div>
-                    <div>
-                      {actionName(group.action, group.actor_id)}
-                      {group.count > 1 && ` ×${group.count}`}
-                      {group.target_id && ` → ${unitName(group.target_id)}`}
-                    </div>
-                    {index <= step && (
-                      <div className="planned-action-state">
-                        {index === step ? '待执行' : '已执行'}
-                      </div>
-                    )}
-                  </div>
-                </button>
-              </li>
-            ))}
-          </ol>
-        </aside>
+        <PlannedOrderList
+          items={orderItems}
+          step={step}
+          orderRef={order}
+          pendingRef={pending}
+          unitName={unitName}
+          profileFor={profileFor}
+          enemyAvatars={enemyAvatars}
+          onSelectStep={(target) => {
+            setContinuous(false);
+            setStep(target);
+          }}
+        />
       </div>
       <div className="form-actions planned-controls">
         <button

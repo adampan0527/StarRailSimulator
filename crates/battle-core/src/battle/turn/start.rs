@@ -132,6 +132,15 @@ impl<'a> Battle<'a> {
         }
         battle.notify_wave_start();
         battle.refresh_bronya_weakness_lock();
+        if battle.plan.enable_endgame_techniques {
+            for actor in battle.allies() {
+                if let Some(mechanics) = battle.mechanics(actor) {
+                    mechanics.on_endgame_technique(&mut battle, actor);
+                }
+            }
+            battle.resolve_aha_extra_turn();
+            battle.resolve_wave_or_end();
+        }
         battle.advance_to_decision();
         battle
     }

@@ -509,6 +509,10 @@ impl Mechanics for Sparxie {
         }
     }
 
+    fn on_endgame_technique(&self, battle: &mut Battle<'_>, actor: usize) {
+        battle.restore_skill_points(actor, 2);
+    }
+
     fn after_battle_turn(&self, battle: &mut Battle<'_>, owner: usize, actor: usize, extra: bool) {
         if owner == actor && !extra {
             let unit = &mut battle.units[owner];

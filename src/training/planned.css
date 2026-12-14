@@ -193,11 +193,36 @@
   background: var(--surface);
 }
 
-.planned-step-avatar .character-portrait {
+.planned-step-avatar .character-portrait,
+.planned-step-avatar .enemy-avatar {
   width: 100%;
   height: 100%;
   border: 0;
   border-radius: 0;
+}
+
+.planned-step-aha-badge,
+.planned-step-fallback {
+  display: grid;
+  width: 100%;
+  height: 100%;
+  place-items: center;
+  font-weight: 700;
+}
+
+.planned-step-aha-badge {
+  background: var(--warm-surface);
+  color: var(--warm);
+}
+
+.planned-order-aha {
+  border-color: var(--warm);
+  background: var(--warm-surface);
+}
+
+.planned-order-enemy {
+  border-color: var(--line);
+  background: var(--surface);
 }
 
 .planned-step-body {

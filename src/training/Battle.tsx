@@ -171,7 +171,7 @@ export function BattlePanel({
       <section className="panel" aria-label="战场单位">
         <Roster
           title="敌方"
-          units={snapshot.units.filter((unit) => !unit.is_ally)}
+          units={snapshot.units.filter((unit) => !unit.is_ally && unit.hp > 0)}
           unitName={unitName}
         />
         <Roster
