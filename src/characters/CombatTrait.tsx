@@ -68,11 +68,13 @@ export function CombatTraitFilter({
   kind,
   options,
   value,
+  disabled = false,
   onChange,
 }: {
   kind: CombatTraitKind;
   options: string[];
   value: string;
+  disabled?: boolean;
   onChange: (id: string) => void;
 }) {
   const category = kind === 'element' ? '属性' : '命途';
@@ -81,7 +83,7 @@ export function CombatTraitFilter({
   ordered.push(...[...available].sort());
 
   return (
-    <fieldset className="combat-trait-filter">
+    <fieldset className="combat-trait-filter" disabled={disabled}>
       <legend>{category}</legend>
       <div className="combat-trait-options">
         <button

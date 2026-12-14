@@ -1,10 +1,13 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { LightConeRank } from './CharacterLightCone';
+import { CombatTraitFilter } from './CombatTrait';
 import { LightConeCard } from './LightConeCard';
 import { LightConeCatalogPicker } from './LightConeCatalogPicker';
 import { catalogError, characters } from './client';
 import type { Catalog, InventoryLightCone, LightCone } from './client';
 import { compareInventoryLightCones } from './releaseOrder';
+
+const pageSize = 24;
 
 export function LightConePage({ catalog }: { catalog: Catalog }) {
   const [items, setItems] = useState<InventoryLightCone[]>();
@@ -12,12 +15,39 @@ export function LightConePage({ catalog }: { catalog: Catalog }) {
   const [issue, setIssue] = useState('');
   const [status, setStatus] = useState('');
   const [attempt, setAttempt] = useState(0);
-  const definitions = new Map(
-    catalog.light_cones.map((cone) => [cone.default.data_id, cone]),
+  const [path, setPath] = useState('');
+  const [page, setPage] = useState(0);
+  const eligibleItems = useMemo(() => {
+    const definitions = new Map(
+      catalog.light_cones.map((cone) => [cone.default.data_id, cone]),
+    );
+    return (
+      items
+        ?.map((item) => ({ ...item, data: definitions.get(item.cone.data_id) }))
+        .filter((item) => (item.data?.rarity ?? 0) >= 4)
+        .sort(compareInventoryLightCones) ?? []
+    );
+  }, [catalog.light_cones, items]);
+  const pathOptions = useMemo(
+    () =>
+      catalog.light_cones
+        .filter((cone) => cone.rarity >= 4)
+        .map((cone) => cone.path),
+    [catalog.light_cones],
   );
-  const sortedItems = items
-    ?.map((item) => ({ ...item, data: definitions.get(item.cone.data_id) }))
-    .sort(compareInventoryLightCones);
+  const filteredItems = useMemo(
+    () =>
+      path
+        ? eligibleItems.filter((item) => item.data?.path === path)
+        : eligibleItems,
+    [eligibleItems, path],
+  );
+  const pageCount = Math.ceil(filteredItems.length / pageSize);
+  const currentPage = Math.min(page, Math.max(0, pageCount - 1));
+  const visibleItems = filteredItems.slice(
+    currentPage * pageSize,
+    (currentPage + 1) * pageSize,
+  );
 
   useEffect(() => {
     let canceled = false;
@@ -42,7 +72,14 @@ export function LightConePage({ catalog }: { catalog: Catalog }) {
   return (
     <section className="panel" aria-labelledby="light-cone-title">
       <div className="section-heading">
-        <h2 id="light-cone-title">我的光锥库</h2>
+        <div>
+          <h2 id="light-cone-title">我的光锥库</h2>
+          {items && (
+            <span className="relic-inventory-count muted">
+              {eligibleItems.length} 件光锥（已隐藏三星）
+            </span>
+          )}
+        </div>
         {items && !editing && (
           <button type="button" onClick={() => edit('new')}>
             录入光锥
@@ -65,6 +102,20 @@ export function LightConePage({ catalog }: { catalog: Catalog }) {
         </div>
       )}
       {!items && !issue && <p role="status">正在读取光锥库…</p>}
+      {eligibleItems.length > 0 && (
+        <div className="light-cone-filters">
+          <CombatTraitFilter
+            kind="path"
+            options={pathOptions}
+            value={path}
+            disabled={editing !== undefined}
+            onChange={(nextPath) => {
+              setPath(nextPath);
+              setPage(0);
+            }}
+          />
+        </div>
+      )}
       {editing && (
         <LightConeEditor
           catalog={catalog}
@@ -72,6 +123,7 @@ export function LightConePage({ catalog }: { catalog: Catalog }) {
           onCancel={() => setEditing(undefined)}
           onSaved={(inventory, message) => {
             setItems(inventory);
+            setPage(currentPage);
             setStatus(message);
             setEditing(undefined);
           }}
@@ -80,12 +132,57 @@ export function LightConePage({ catalog }: { catalog: Catalog }) {
       <p className="muted" role="status">
         {status}
       </p>
-      {items?.length === 0 && !editing && (
-        <p className="muted">录入你实际持有的光锥，即可在「角色」页装备。</p>
+      {items && eligibleItems.length === 0 && !editing && (
+        <p className="muted">
+          当前没有四星或五星光锥。录入你实际持有的光锥，即可在「角色」页装备。
+        </p>
       )}
-      {sortedItems && sortedItems.length > 0 && (
+      {eligibleItems.length > 0 && (
+        <div className="section-heading relic-results-heading">
+          <p className="muted" role="status">
+            {filteredItems.length
+              ? `筛选结果 ${filteredItems.length} 件`
+              : '没有符合筛选的光锥。'}
+          </p>
+          {pageCount > 1 && (
+            <nav className="relic-pages" aria-label="光锥分页">
+              <button
+                type="button"
+                className="secondary"
+                disabled={currentPage === 0 || editing !== undefined}
+                onClick={() => setPage(currentPage - 1)}
+              >
+                上一页
+              </button>
+              <select
+                aria-label="跳转到光锥页码"
+                value={currentPage}
+                disabled={editing !== undefined}
+                onChange={(event) => setPage(Number(event.target.value))}
+              >
+                {Array.from({ length: pageCount }, (_, index) => (
+                  <option key={index} value={index}>
+                    第 {index + 1} / {pageCount} 页
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                className="secondary"
+                disabled={
+                  currentPage + 1 === pageCount || editing !== undefined
+                }
+                onClick={() => setPage(currentPage + 1)}
+              >
+                下一页
+              </button>
+            </nav>
+          )}
+        </div>
+      )}
+      {visibleItems.length > 0 && (
         <ul className="light-cone-results">
-          {sortedItems.map((item) => {
+          {visibleItems.map((item) => {
             const owner = catalog.characters.find(
               ({ id }) => id === item.owner_id,
             )?.name;
