@@ -180,7 +180,9 @@
 }
 
 .ally-slots {
+  display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: clamp(0.3rem, 1.4vw, 0.85rem);
   margin: 0;
   padding: 0;
   list-style: none;

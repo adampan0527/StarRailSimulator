@@ -196,3 +196,60 @@
       'bar bar bar';
   }
 }
+
+.dpr-scenario-cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.65rem;
+}
+
+@media (max-width: 36rem) {
+  .dpr-scenario-cards {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.dpr-scenario-card {
+  display: grid;
+  gap: 0.35rem;
+  align-content: start;
+  padding: 0.75rem 0.9rem;
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  background: var(--surface);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.dpr-scenario-card:hover {
+  border-color: var(--accent);
+}
+
+.dpr-scenario-card[aria-selected='true'] {
+  border-color: var(--accent);
+  background: var(--selected);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.dpr-scenario-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+}
+
+.dpr-scenario-rate {
+  font-size: 1.25rem;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+}
+
+.dpr-scenario-rate .muted {
+  font-size: 0.8rem;
+  font-weight: 400;
+}
+
+.dpr-scenario-total {
+  font-size: 0.8rem;
+}

@@ -4,7 +4,7 @@ use super::Battle;
 
 #[derive(Clone, Copy)]
 pub(super) struct Shield {
-    source: usize,
+    pub(super) source: usize,
     origin: Option<Action>,
     pub(super) amount: u32,
     pub(super) expires_after_turn: u32,

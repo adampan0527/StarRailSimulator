@@ -589,6 +589,7 @@ impl Battle<'_> {
         let parent_debuff_targets = self.begin_debuff_action();
         self.begin_attack();
         self.emit(EventKind::FollowUp, Some(actor), Some(target));
+        self.equipment_on_follow_up(actor);
         let neighbors: Vec<_> = self.adjacent_enemies(target).collect();
         let mut hit = |target, multiplier_bp, toughness, defense_multiplier_bp| {
             self.strike(

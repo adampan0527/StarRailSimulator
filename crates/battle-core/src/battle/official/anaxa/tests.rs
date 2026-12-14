@@ -92,6 +92,7 @@ fn finite_plan(team: &[OfficialCharacter], enemies: &[(&'static EnemyKit, u32)])
             combat_type: None,
             has_control_resistance: false,
             elation_bp: 0,
+            equipment: crate::OfficialEquipment::default(),
             kit: Kit::Enemy(kit),
             stats: crate::fixture::Stats {
                 hp,

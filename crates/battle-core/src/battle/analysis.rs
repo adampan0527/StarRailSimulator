@@ -18,7 +18,7 @@ pub const STANDARD_DPR_SCENARIO: DprScenario = DprScenario {
     toughness: [30, 120, 30],
 };
 
-#[derive(Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct DprResult {
     pub cycles: u32,
     pub total_damage: u64,
@@ -27,7 +27,7 @@ pub struct DprResult {
     pub targets: Vec<DprTarget>,
 }
 
-#[derive(Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct DprCharacter {
     pub unit_id: String,
     pub own_damage: u64,
@@ -35,14 +35,14 @@ pub struct DprCharacter {
     pub dpr: f64,
 }
 
-#[derive(Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct DprTarget {
     pub max_toughness: u16,
     pub damage: u64,
     pub hits: Vec<DprHit>,
 }
 
-#[derive(Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct DprHit {
     pub av_micros: u64,
     pub source_id: String,
@@ -53,7 +53,7 @@ pub struct DprHit {
     pub credits: Vec<DprCredit>,
 }
 
-#[derive(Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct DprCredit {
     pub unit_id: String,
     pub amount: u32,

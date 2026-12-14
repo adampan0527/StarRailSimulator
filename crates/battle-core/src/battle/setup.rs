@@ -7,6 +7,7 @@ use crate::{
 
 use super::{
     enemy::{self, OfficialEnemy, OfficialEnemyKit},
+    equipment::OfficialEquipment,
     official::{self, CombatType, OfficialCharacter, OfficialKit},
 };
 
@@ -80,6 +81,7 @@ pub(super) struct UnitPlan {
     pub combat_type: Option<CombatType>,
     pub has_control_resistance: bool,
     pub elation_bp: u32,
+    pub equipment: OfficialEquipment,
     pub kit: Kit,
     pub stats: Stats,
     pub starting_energy_milli: u32,
@@ -101,6 +103,16 @@ impl PreparedBattle {
         seed: u32,
         starting_skill_points: u8,
     ) -> Result<Self, BattleError> {
+        Self::official_dpr_with_equipment(team, &[], seed, starting_skill_points)
+    }
+
+    /// Creates the fixed DPR scenario with equipped light cone and relic set triggers.
+    pub fn official_dpr_with_equipment(
+        team: &[OfficialCharacter],
+        equipment: &[OfficialEquipment],
+        seed: u32,
+        starting_skill_points: u8,
+    ) -> Result<Self, BattleError> {
         if !(1..=4).contains(&team.len()) {
             return Err(BattleError::InvalidInput(
                 "fixed DPR team size or skill points".into(),
@@ -109,7 +121,7 @@ impl PreparedBattle {
         let mut ids = BTreeSet::new();
         let mut forms = BTreeSet::new();
         let mut units = Vec::with_capacity(team.len());
-        for character in team {
+        for (index, character) in team.iter().enumerate() {
             if !valid_id(&character.unit_id)
                 || !ids.insert(&character.unit_id)
                 || !forms.insert(&character.form_id)
@@ -127,6 +139,7 @@ impl PreparedBattle {
                 combat_type: Some(character.combat_type),
                 has_control_resistance: false,
                 elation_bp: character.stats.elation_bp,
+                equipment: equipment.get(index).cloned().unwrap_or_default(),
                 kit: Kit::Official(Arc::new(kit)),
                 stats,
                 starting_energy_milli,
@@ -159,6 +172,17 @@ impl PreparedBattle {
         seed: u32,
         starting_skill_points: u8,
     ) -> Result<Self, BattleError> {
+        Self::official_encounter_with_equipment(team, &[], waves, seed, starting_skill_points)
+    }
+
+    /// Creates an official encounter with equipped light cone and relic set triggers.
+    pub fn official_encounter_with_equipment(
+        team: &[OfficialCharacter],
+        equipment: &[OfficialEquipment],
+        waves: &[Vec<OfficialEnemy>],
+        seed: u32,
+        starting_skill_points: u8,
+    ) -> Result<Self, BattleError> {
         if !(1..=4).contains(&team.len())
             || !(1..=8).contains(&waves.len())
             || waves.iter().any(|wave| !(1..=5).contains(&wave.len()))
@@ -170,7 +194,7 @@ impl PreparedBattle {
         let mut ids = BTreeSet::new();
         let mut forms = BTreeSet::new();
         let mut units = Vec::with_capacity(team.len() + waves.iter().map(Vec::len).sum::<usize>());
-        for character in team {
+        for (index, character) in team.iter().enumerate() {
             if !valid_id(&character.unit_id)
                 || !ids.insert(character.unit_id.clone())
                 || !forms.insert(character.form_id.clone())
@@ -188,6 +212,7 @@ impl PreparedBattle {
                 combat_type: Some(character.combat_type),
                 has_control_resistance: false,
                 elation_bp: character.stats.elation_bp,
+                equipment: equipment.get(index).cloned().unwrap_or_default(),
                 kit: Kit::Official(Arc::new(kit)),
                 stats,
                 starting_energy_milli,
@@ -275,6 +300,7 @@ impl PreparedBattle {
                 official_form: None,
                 has_control_resistance: false,
                 elation_bp: 0,
+                equipment: OfficialEquipment::default(),
                 id,
                 kit: Kit::Ally(kit),
                 stats,
@@ -291,6 +317,7 @@ impl PreparedBattle {
                     official_form: None,
                     has_control_resistance: false,
                     elation_bp: 0,
+                    equipment: OfficialEquipment::default(),
                     id,
                     kit: Kit::Enemy(kit),
                     stats: kit.stats,
@@ -331,6 +358,7 @@ impl PreparedBattle {
                     official_form: None,
                     has_control_resistance: false,
                     elation_bp: 0,
+                    equipment: OfficialEquipment::default(),
                     // The colon keeps internal analysis IDs distinct from input unit IDs.
                     id: format!("dpr:{}", position + 1),
                     kit: Kit::Dummy { max_toughness },
@@ -353,6 +381,7 @@ impl PreparedBattle {
                 combat_type: master.combat_type,
                 has_control_resistance: false,
                 elation_bp: master.elation_bp,
+                equipment: OfficialEquipment::default(),
                 kit: Kit::Memosprite { owner },
                 stats: profile.stats,
                 starting_energy_milli: 0,
@@ -407,6 +436,7 @@ fn append_official_wave_units(
             combat_type: None,
             has_control_resistance: false,
             elation_bp: 0,
+            equipment: OfficialEquipment::default(),
             kit: Kit::OfficialEnemy(Arc::new(kit)),
             stats,
             starting_energy_milli: 0,
@@ -456,6 +486,7 @@ fn append_official_wave_units(
             combat_type: None,
             has_control_resistance: false,
             elation_bp: 0,
+            equipment: OfficialEquipment::default(),
             kit: Kit::OfficialEnemy(Arc::new(kit)),
             stats,
             starting_energy_milli: 0,
@@ -479,6 +510,7 @@ fn append_memosprite_units(ally_count: usize, units: &mut Vec<UnitPlan>) {
             combat_type: master.combat_type,
             has_control_resistance: false,
             elation_bp: master.elation_bp,
+            equipment: OfficialEquipment::default(),
             kit: Kit::Memosprite { owner },
             stats: profile.stats,
             starting_energy_milli: 0,

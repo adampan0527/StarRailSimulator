@@ -465,6 +465,9 @@ impl Battle<'_> {
                 }
             }
         }
+        if amount > 0 && offense.enemy.is_some() && self.is_party_unit(actor) {
+            self.equipment_on_hit_dealt(actor, target, element, kind, origin);
+        }
         if amount > 0 && kind == DamageKind::DamageOverTime && offense.enemy.is_some() {
             if let Some(origin) = origin {
                 let dot = DotEvent {

@@ -157,6 +157,7 @@ fn finite_plan(team: &[OfficialCharacter], waves: &[&[u32]]) -> PreparedBattle {
                 combat_type: None,
                 has_control_resistance: false,
                 elation_bp: 0,
+                equipment: crate::OfficialEquipment::default(),
                 kit: Kit::Enemy(&FINITE),
                 stats: crate::fixture::Stats {
                     hp,

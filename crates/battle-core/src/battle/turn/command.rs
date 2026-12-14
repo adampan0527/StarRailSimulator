@@ -80,6 +80,7 @@ impl Battle<'_> {
         if let Some(mechanics) = &mechanics {
             mechanics.before_action(self, actor, command.action, target);
         }
+        self.equipment_before_action(actor, command.action, target, ability.target);
         let consumes_performance_points = attacking
             && matches!(
                 command.action,
@@ -106,6 +107,7 @@ impl Battle<'_> {
         if let Some(mechanics) = &mechanics {
             mechanics.after_action(self, actor, command.action, target);
         }
+        self.equipment_after_action(actor, command.action, target, ability.target);
         self.finish_command_action(
             actor,
             command.action,

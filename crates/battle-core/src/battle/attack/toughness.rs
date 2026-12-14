@@ -268,6 +268,7 @@ impl Battle<'_> {
                 }
             }
         }
+        self.equipment_on_weakness_break(actor, target);
     }
 
     pub(in crate::battle) fn record_half_hp_crossing(&mut self, target: usize, hp_before: u32) {

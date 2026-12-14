@@ -23,6 +23,9 @@ impl Battle<'_> {
             return;
         };
         let hp_loss = self.deal_damage_apply_hp_loss(actor, target, kind, amount, incoming);
+        if target < self.plan.ally_count && (amount > 0 || hp_loss > 0) {
+            self.equipment_on_ally_hit_or_hp_loss(target);
+        }
         self.deal_damage_post_hit_a(
             actor,
             target,

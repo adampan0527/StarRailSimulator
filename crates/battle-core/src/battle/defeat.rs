@@ -81,6 +81,7 @@ impl Battle<'_> {
             self.as_hoolay_on_ally_defeated(target);
         }
         if self.enemies().contains(&target) {
+            self.equipment_on_enemy_defeated(actor, target);
             self.on_enemy_unit_defeated_a(actor, attack_owner, target);
             self.on_enemy_unit_defeated_b(actor, target);
             self.on_enemy_unit_defeated_c(actor, target);

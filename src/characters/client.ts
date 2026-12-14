@@ -63,10 +63,20 @@ export type InventoryLightCone = {
   owner_id: string | null;
 };
 export type SavedTeam = { id: string; name: string; slots: TeamSlots };
+export type TeamDprScenarioId = 'single' | 'three' | 'five';
+export type TeamDprScenarioResult = {
+  id: TeamDprScenarioId;
+  label: string;
+  target_count: number;
+  toughness: number[];
+  result: DprResult;
+};
 export type TeamDprReadiness = {
+  seed: number;
   scenario: { cycles: number; toughness: number[] };
   unsupported_characters: string[];
   result: DprResult | null;
+  scenarios: TeamDprScenarioResult[];
 };
 export type Catalog = {
   game_version: string;

@@ -1,6 +1,6 @@
 use star_rail_battle_core::{
-    CombatPath, CombatType, Element, OfficialCharacter, OfficialStats,
-    supports_official_dpr_variant,
+    CombatPath, CombatType, Element, OfficialCharacter, OfficialEquipment, OfficialLightCone,
+    OfficialStats, supports_official_dpr_variant,
 };
 
 use crate::{Catalog, Error, FrozenCharacter, ScaledStat};
@@ -120,5 +120,52 @@ impl Catalog {
             eidolon: config.eidolon,
             enabled_trace_ids,
         }))
+    }
+
+    /// Resolves equipped light cone (if path matches) and active relic sets (>= 2pc) for battle.
+    pub fn dpr_equipment(&self, member: &FrozenCharacter) -> Result<OfficialEquipment, Error> {
+        let id = &member.character_form_id;
+        let config = &member.loadout.config;
+        let character = self.character(id)?;
+        let light_cone = if let Some(cone) = &config.light_cone {
+            let data = self.light_cone(&cone.data_id)?;
+            if data.path == character.path {
+                let rank = data.rank(cone.superimposition)?;
+                Some(OfficialLightCone {
+                    cone_id: cone.data_id.clone(),
+                    superimposition: cone.superimposition,
+                    parameters: rank.parameters.clone(),
+                })
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let relics = &config.relics;
+        let mut counts = std::collections::BTreeMap::<String, u8>::new();
+        for relic in [
+            &relics.head,
+            &relics.hands,
+            &relics.body,
+            &relics.feet,
+            &relics.planar_sphere,
+            &relics.link_rope,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if let Some(entry) = self.relics.get(&relic.data_id) {
+                *counts.entry(entry.set_id.clone()).or_default() += 1;
+            }
+        }
+        let relic_sets = counts
+            .into_iter()
+            .filter(|&(_, count)| count >= 2)
+            .collect();
+        Ok(OfficialEquipment {
+            light_cone,
+            relic_sets,
+        })
     }
 }

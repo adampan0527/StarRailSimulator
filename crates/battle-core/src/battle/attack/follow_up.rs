@@ -378,6 +378,7 @@ impl Battle<'_> {
         let parent_debuff_targets = self.begin_debuff_action();
         self.begin_attack();
         self.emit(EventKind::FollowUp, Some(actor), single);
+        self.equipment_on_follow_up(actor);
         if !special && let Some(mechanics) = &mechanics {
             mechanics.before_follow_up(self, actor);
         }
@@ -580,6 +581,7 @@ impl Battle<'_> {
             let parent_debuff_targets = self.begin_debuff_action();
             self.begin_attack();
             self.emit(EventKind::FollowUp, Some(actor), None);
+            self.equipment_on_follow_up(actor);
             for target in self.enemies() {
                 self.follow_up_hit_with_multiplier(
                     actor,

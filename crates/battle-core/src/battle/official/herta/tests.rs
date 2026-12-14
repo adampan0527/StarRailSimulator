@@ -72,6 +72,7 @@ fn finite_plan(input: OfficialCharacter, hit_points: &[u32]) -> PreparedBattle {
             combat_type: None,
             has_control_resistance: false,
             elation_bp: 0,
+            equipment: crate::OfficialEquipment::default(),
             id: format!("enemy.{i}"),
             kit: Kit::Enemy(&ICE_WEAK_ENEMY),
             stats,

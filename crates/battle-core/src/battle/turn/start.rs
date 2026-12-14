@@ -128,6 +128,7 @@ impl<'a> Battle<'a> {
             if let Some(mechanics) = battle.mechanics(actor) {
                 mechanics.on_battle_start(&mut battle, actor);
             }
+            battle.equipment_on_battle_start(actor);
         }
         battle.notify_wave_start();
         battle.refresh_bronya_weakness_lock();

@@ -77,6 +77,7 @@ impl Battle<'_> {
         {
             self.add_mechanics_offense_buffs(&mut bonuses, source, context, &*mechanics);
         }
+        self.add_equipment_offense_buffs(&mut bonuses, source, context);
         bonuses
     }
 

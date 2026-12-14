@@ -10,7 +10,7 @@ use tauri::{AppHandle, Manager};
 use crate::account_archives::{AccountArchives, AccountList, ImportedAccount};
 use crate::character_archive::{
     CharacterArchive, CharacterEdit, CharacterProfile, CharacterSummary, Error, Index,
-    RelicOptions, TeamDprReadiness,
+    RelicOptions, TeamDprReadiness, next_dpr_seed,
 };
 use crate::desktop_relic_export::{ExportError, ExportOrigin};
 
@@ -177,8 +177,13 @@ pub async fn character_dpr_readiness(
     app: AppHandle,
     scope: Option<String>,
     team_id: String,
+    seed: Option<u32>,
 ) -> Result<TeamDprReadiness, CommandError> {
-    with_archive(app, scope, move |archive| archive.dpr_readiness(&team_id)).await
+    let run_seed = seed.unwrap_or_else(next_dpr_seed);
+    with_archive(app, scope, move |archive| {
+        archive.dpr_readiness_with_seed(&team_id, run_seed)
+    })
+    .await
 }
 
 #[tauri::command]

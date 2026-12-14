@@ -460,6 +460,9 @@ impl Battle<'_> {
         {
             rules.after_healing(self, target, restored);
         }
+        if amount > 0 {
+            self.equipment_on_heal(actor, target);
+        }
         if amount > 0 && self.is_targetable(target) && self.is_party_unit(target) {
             if self.units[target].manta_virus_turns > 0
                 && self.units[target].hp >= self.effective_max_hp(target)

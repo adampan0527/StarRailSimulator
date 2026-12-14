@@ -115,6 +115,27 @@ fn official_saved_team_runs_fixed_dpr_with_resolved_loadouts() {
     );
     assert_eq!(run(), first);
 
+    let full = archive.dpr_readiness_with_seed(&saved.id, 42).unwrap();
+    assert_eq!(full.seed, 42);
+    assert_eq!(full.scenarios.len(), 3);
+    assert_eq!(full.scenarios[0].id, "single");
+    assert_eq!(full.scenarios[0].result.targets.len(), 1);
+    assert_eq!(full.scenarios[1].id, "three");
+    assert_eq!(full.scenarios[1].result.targets.len(), 3);
+    assert_eq!(full.scenarios[2].id, "five");
+    assert_eq!(full.scenarios[2].result.targets.len(), 5);
+    assert_eq!(full.scenarios[1].result, first);
+
+    let mut distinct_totals = std::collections::BTreeSet::new();
+    for seed in 1..=20 {
+        let run = archive.dpr_readiness_with_seed(&saved.id, seed).unwrap();
+        distinct_totals.insert(run.result.unwrap().total_damage);
+    }
+    assert!(
+        distinct_totals.len() > 1,
+        "expected different RNG seeds to produce varying DPR totals"
+    );
+
     let acheron = "character.1308";
     let mut edit = archive.profile(acheron).unwrap().edit;
     edit.affinitive_eidolon = true;

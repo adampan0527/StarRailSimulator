@@ -1,4 +1,10 @@
-use std::{collections::BTreeMap, fs, io, path::Path};
+use std::{
+    collections::BTreeMap,
+    fs, io,
+    path::Path,
+    sync::atomic::{AtomicU64, Ordering},
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 use serde::{Deserialize, Serialize};
 use star_rail_battle_core::{
@@ -122,15 +128,40 @@ pub struct CharacterArchive(Archive);
 
 pub struct ResolvedOfficialTeam {
     pub characters: Vec<star_rail_battle_core::OfficialCharacter>,
+    pub equipment: Vec<star_rail_battle_core::OfficialEquipment>,
     pub unsupported_characters: Vec<String>,
     pub names: Vec<crate::workbench::Name>,
 }
 
 #[derive(Serialize)]
+pub struct TeamDprScenarioResult {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub target_count: usize,
+    pub toughness: Vec<u16>,
+    pub result: DprResult,
+}
+
+#[derive(Serialize)]
 pub struct TeamDprReadiness {
+    pub seed: u32,
     pub scenario: DprScenario,
     pub unsupported_characters: Vec<String>,
     pub result: Option<DprResult>,
+    pub scenarios: Vec<TeamDprScenarioResult>,
+}
+
+pub(crate) fn next_dpr_seed() -> u32 {
+    static COUNTER: AtomicU64 = AtomicU64::new(1);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos() as u64)
+        .unwrap_or(0);
+    let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let mut mixed = nanos ^ seq.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    ((mixed ^ (mixed >> 31)) as u32).max(1)
 }
 
 impl CharacterArchive {
@@ -178,18 +209,59 @@ impl CharacterArchive {
     }
 
     pub fn dpr_readiness(&self, team_id: &str) -> Result<TeamDprReadiness, Error> {
+        self.dpr_readiness_with_seed(team_id, 42)
+    }
+
+    pub fn dpr_readiness_with_seed(
+        &self,
+        team_id: &str,
+        seed: u32,
+    ) -> Result<TeamDprReadiness, Error> {
         let resolved = self.official_team(team_id)?;
         let scenario = STANDARD_DPR_SCENARIO;
-        let result = if resolved.unsupported_characters.is_empty() {
-            let plan = PreparedBattle::official_dpr(&resolved.characters, 42, 3)?;
-            Some(calculate_dpr(&plan, &scenario.toughness, scenario.cycles)?)
+        let (result, scenarios) = if resolved.unsupported_characters.is_empty() {
+            let plan = PreparedBattle::official_dpr_with_equipment(
+                &resolved.characters,
+                &resolved.equipment,
+                seed,
+                3,
+            )?;
+            let single = calculate_dpr(&plan, &[120], scenario.cycles)?;
+            let three = calculate_dpr(&plan, &scenario.toughness, scenario.cycles)?;
+            let five = calculate_dpr(&plan, &[30, 30, 120, 30, 30], scenario.cycles)?;
+            let scenarios = vec![
+                TeamDprScenarioResult {
+                    id: "single",
+                    label: "单目标",
+                    target_count: 1,
+                    toughness: vec![120],
+                    result: single,
+                },
+                TeamDprScenarioResult {
+                    id: "three",
+                    label: "3目标",
+                    target_count: 3,
+                    toughness: scenario.toughness.to_vec(),
+                    result: three.clone(),
+                },
+                TeamDprScenarioResult {
+                    id: "five",
+                    label: "5目标",
+                    target_count: 5,
+                    toughness: vec![30, 30, 120, 30, 30],
+                    result: five,
+                },
+            ];
+            (Some(three), scenarios)
         } else {
-            None
+            (None, Vec::new())
         };
         Ok(TeamDprReadiness {
+            seed,
             scenario,
             unsupported_characters: resolved.unsupported_characters,
             result,
+            scenarios,
         })
     }
 
@@ -197,6 +269,7 @@ impl CharacterArchive {
         let team = self.0.freeze_team(team_id)?;
         let catalog = self.0.catalog();
         let mut characters = Vec::with_capacity(team.members.len());
+        let mut equipment = Vec::with_capacity(team.members.len());
         let mut unsupported_characters = Vec::new();
         let mut names = Vec::with_capacity(team.members.len());
         for member in &team.members {
@@ -209,12 +282,14 @@ impl CharacterArchive {
                         character_id: Some(member.character_form_id.clone()),
                     });
                     characters.push(character);
+                    equipment.push(catalog.dpr_equipment(member)?);
                 }
                 None => unsupported_characters.push(entry.name.clone()),
             }
         }
         Ok(ResolvedOfficialTeam {
             characters,
+            equipment,
             unsupported_characters,
             names,
         })

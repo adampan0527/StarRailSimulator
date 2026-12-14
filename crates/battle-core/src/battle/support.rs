@@ -359,7 +359,8 @@ impl Battle<'_> {
         let buff_speed = (
             u64::from(self.ally_buff_total(actor, AllyBuffKind::SpeedFlat)),
             u64::from(self.ally_buff_total(actor, AllyBuffKind::SpeedPercent))
-                .saturating_add(u64::from(self.units[actor].deadlock_speed_bp)),
+                .saturating_add(u64::from(self.units[actor].deadlock_speed_bp))
+                .saturating_add(u64::from(self.equipment_speed_bonus_bp(actor))),
         );
         self.allies()
             .filter(|&owner| self.units[owner].hp > 0)

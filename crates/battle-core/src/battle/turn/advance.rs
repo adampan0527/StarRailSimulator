@@ -313,6 +313,7 @@ impl Battle<'_> {
                 mechanics.on_turn_start(self, owner, actor);
             }
         }
+        self.equipment_on_turn_start(actor);
         self.units[actor].outrage_target = if self.has_outrage(actor) {
             let living_enemies: Vec<_> = self
                 .enemies()

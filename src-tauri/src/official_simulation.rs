@@ -217,10 +217,16 @@ fn start_encounter(
             code: "invalid_enemy_formation",
         });
     }
-    let plan = PreparedBattle::official_encounter(&resolved.characters, &[enemies], seed, 3)
-        .map_err(|error| CommandError {
-            code: map_battle_error(&error),
-        })?;
+    let plan = PreparedBattle::official_encounter_with_equipment(
+        &resolved.characters,
+        &resolved.equipment,
+        &[enemies],
+        seed,
+        3,
+    )
+    .map_err(|error| CommandError {
+        code: map_battle_error(&error),
+    })?;
     store.next_id = store.next_id.saturating_add(1).max(1);
     let mut session = ActiveSession {
         id: store.next_id,

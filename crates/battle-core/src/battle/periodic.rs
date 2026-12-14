@@ -59,7 +59,7 @@ pub(super) struct SkillDot {
 
 #[derive(Clone, Copy)]
 pub(super) struct ActiveSkillDot {
-    source: usize,
+    pub(super) source: usize,
     rule: SkillDot,
     stacks: u8,
     shares_vulnerability: bool,

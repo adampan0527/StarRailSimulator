@@ -5,6 +5,7 @@ mod combat_status;
 mod defeat;
 mod elation;
 mod enemy;
+mod equipment;
 mod extra_turn;
 mod official;
 mod periodic;
@@ -30,6 +31,7 @@ pub use analysis::{
 use combat_status::{BreakDot, Debuff, DebuffKind, Entanglement, HealOverTime};
 use elation::{AHA_ACTION_ORDER_ID, AhaState};
 pub use enemy::{OfficialEnemy, OfficialEnemyStats, official_enemy_stats, supports_official_enemy};
+pub use equipment::{OfficialEquipment, OfficialLightCone};
 use extra_turn::ExtraTurns;
 use official::{
     AcheronState, AventurineState, BailuState, BlackSwanTarget, DrRatioState, FeixiaoState,
@@ -329,6 +331,7 @@ struct UnitState {
     as_hoolay_duel_atk_bonus: u32,
     as_feixiao_cursed_turns: u8,
     as_feixiao_wolf_bloodlust: u8,
+    equipment_state: equipment::EquipmentState,
     enemy_state: enemy::EnemyRuntimeState,
 }
 

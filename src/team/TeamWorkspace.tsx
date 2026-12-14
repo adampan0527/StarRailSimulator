@@ -5,6 +5,7 @@ import type {
   Catalog,
   SavedTeam,
   TeamDprReadiness,
+  TeamDprScenarioId,
 } from '../characters/client';
 import { DprResults } from '../training/Dpr';
 import { TeamBoard } from './TeamBoard';
@@ -15,6 +16,7 @@ type DprCheck =
   | { kind: 'checked'; value: TeamDprReadiness }
   | { kind: 'error'; message: string };
 
+const dprNumber = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 0 });
 const emptyTeam: Draft = { name: '', slots: [null, null, null, null] };
 
 export type FormationSide = 'ally' | 'enemy';
@@ -113,6 +115,8 @@ function NamedTeam({
   const [issue, setIssue] = useState('');
   const [status, setStatus] = useState('');
   const [dpr, setDpr] = useState<DprCheck>();
+  const [selectedScenario, setSelectedScenario] =
+    useState<TeamDprScenarioId>('three');
   const nameInput = useRef<HTMLInputElement>(null);
   const teamId = selected ?? catalog.teams[0]?.id ?? '';
   const saved = catalog.teams.find(({ id }) => id === teamId);
@@ -248,19 +252,70 @@ function NamedTeam({
         <span className="muted">固定靶场</span>
       </div>
       {dpr?.kind === 'checked' &&
-        (dpr.value.result ? (
-          <>
-            <p className="muted">
-              固定靶场估算，计入配装静态属性。光锥与遗器的战斗触发效果暂未计入。
-            </p>
-            <DprResults
-              result={dpr.value.result}
-              unitName={(id) =>
-                catalog.characters.find((character) => character.id === id)
-                  ?.name ?? id
-              }
-            />
-          </>
+        (dpr.value.scenarios.length > 0 ? (
+          (() => {
+            const activeScenario =
+              dpr.value.scenarios.find(
+                (entry) => entry.id === selectedScenario,
+              ) ?? dpr.value.scenarios[0];
+            return (
+              <>
+                <p className="muted">
+                  固定靶场模拟（种子 #{dpr.value.seed}
+                  ），已计入配装静态属性与光锥、遗器战斗触发效果；每次计算使用新的随机种子。
+                </p>
+                <div
+                  className="dpr-scenario-cards"
+                  role="tablist"
+                  aria-label="靶场目标数切换"
+                >
+                  {dpr.value.scenarios.map((entry) => {
+                    const active = entry.id === activeScenario.id;
+                    return (
+                      <button
+                        key={entry.id}
+                        type="button"
+                        role="tab"
+                        className="dpr-scenario-card"
+                        aria-selected={active}
+                        onClick={() => setSelectedScenario(entry.id)}
+                      >
+                        <span className="dpr-scenario-header">
+                          <strong>{entry.label}</strong>
+                          <span className="tag numeric">
+                            {entry.target_count} 靶机
+                          </span>
+                        </span>
+                        <strong className="dpr-scenario-rate numeric">
+                          {dprNumber.format(entry.result.dpr)}
+                          <span className="muted"> / 轮</span>
+                        </strong>
+                        <span className="dpr-scenario-total muted numeric">
+                          前 {entry.result.cycles} 轮总计{' '}
+                          {dprNumber.format(entry.result.total_damage)}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <DprResults
+                  result={activeScenario.result}
+                  unitName={(id) =>
+                    catalog.characters.find((character) => character.id === id)
+                      ?.name ?? id
+                  }
+                />
+              </>
+            );
+          })()
+        ) : dpr.value.result ? (
+          <DprResults
+            result={dpr.value.result}
+            unitName={(id) =>
+              catalog.characters.find((character) => character.id === id)
+                ?.name ?? id
+            }
+          />
         ) : (
           <p role="status">
             以下角色的当前配置暂不支持固定靶场计算。

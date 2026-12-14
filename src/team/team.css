@@ -224,8 +224,7 @@
   color: var(--warm);
 }
 
-.enemy-slots,
-.ally-slots {
+.enemy-slots {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: clamp(0.3rem, 1.4vw, 0.85rem);
