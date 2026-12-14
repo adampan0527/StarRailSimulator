@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { CharacterPortrait } from '../characters/CharacterCard';
+import { EnemyAvatar } from '../team/EnemyArt';
 import { Resource } from './Battle';
 import {
   actionName,
@@ -25,19 +26,25 @@ const summaryEvents = new Set([
   'battle_ended',
 ]);
 
+const playbackSpeeds = [0.5, 1, 2, 4] as const;
+type PlaybackSpeed = (typeof playbackSpeeds)[number];
+
 export function PlannedBattle({
   commands,
   replay,
   names,
   profiles,
+  enemyAvatars,
 }: {
   commands: Command[];
   replay: PlannedReplay;
   names: Name[];
   profiles: CharacterSummary[];
+  enemyAvatars?: Record<string, string | null>;
 }) {
   const [step, setStep] = useState(0);
   const [continuous, setContinuous] = useState(false);
+  const [speed, setSpeed] = useState<PlaybackSpeed>(1);
   const order = useRef<HTMLOListElement>(null);
   const pending = useRef<HTMLLIElement>(null);
   const { frames, events } = replay;
@@ -47,11 +54,14 @@ export function PlannedBattle({
 
   useEffect(() => {
     if (!playing) return;
-    const timer = window.setInterval(() => {
-      setStep((current) => Math.min(current + 1, commands.length));
-    }, 1000);
+    const timer = window.setInterval(
+      () => {
+        setStep((current) => Math.min(current + 1, commands.length));
+      },
+      Math.round(1000 / speed),
+    );
     return () => window.clearInterval(timer);
-  }, [playing, commands.length]);
+  }, [playing, commands.length, speed]);
 
   useEffect(() => {
     const list = order.current;
@@ -89,24 +99,27 @@ export function PlannedBattle({
     const character = profiles.find(
       (profile) => profile.id === byId.get(unit.unit_id)?.character_id,
     );
+    const enemyAvatar = !unit.is_ally
+      ? (enemyAvatars?.[unit.unit_id] ?? null)
+      : null;
+    const displayName = unitName(unit.unit_id);
     return (
       <li
         key={unit.unit_id}
         data-active={next?.actor_id === unit.unit_id || undefined}
         data-defeated={unit.hp === 0 || undefined}
       >
-        <div
-          role="img"
-          aria-label={unitName(unit.unit_id)}
-          title={unitName(unit.unit_id)}
-        >
+        <div className="planned-unit-head" title={displayName}>
           {unit.is_ally ? (
             <CharacterPortrait character={character} />
+          ) : enemyAvatar ? (
+            <EnemyAvatar file={enemyAvatar} />
           ) : (
             <span className="planned-target" aria-hidden="true">
-              {unitName(unit.unit_id).slice(0, 1)}
+              {displayName.slice(0, 1)}
             </span>
           )}
+          <span className="planned-unit-name">{displayName}</span>
         </div>
         <Resource name="生命" value={unit.hp} max={unit.max_hp} />
         {unit.max_energy_milli > 0 && (
@@ -159,8 +172,8 @@ export function PlannedBattle({
             </ul>
           </section>
         </div>
-        <aside className="planned-order" aria-label="行动顺序">
-          <h3>行动顺序</h3>
+        <aside className="planned-order" aria-label="行动轴顺序">
+          <h3>行动轴顺序</h3>
           <ol ref={order}>
             {commands.map((command, index) => (
               <li
@@ -169,27 +182,39 @@ export function PlannedBattle({
                 aria-current={index === step ? 'step' : undefined}
                 data-complete={index < step || undefined}
               >
-                <div className="planned-action-heading">
-                  <strong>{unitName(command.actor_id)}</strong>
-                  <span className="muted numeric">
-                    {av(frames[index].snapshot.av_micros)} AV
-                  </span>
-                </div>
-                <div>
-                  {actionName(command.action, command.actor_id)}
-                  {command.target_id && ` → ${unitName(command.target_id)}`}
-                </div>
-                {index <= step && (
-                  <div className="planned-action-state">
-                    {index === step ? '待执行' : '已执行'}
+                <button
+                  type="button"
+                  className="planned-step-btn"
+                  onClick={() => {
+                    setContinuous(false);
+                    setStep(index);
+                  }}
+                >
+                  <div className="planned-action-heading">
+                    <strong>
+                      <span className="muted numeric">#{index + 1}</span>{' '}
+                      {unitName(command.actor_id)}
+                    </strong>
+                    <span className="muted numeric">
+                      {av(frames[index].snapshot.av_micros)} AV
+                    </span>
                   </div>
-                )}
+                  <div>
+                    {actionName(command.action, command.actor_id)}
+                    {command.target_id && ` → ${unitName(command.target_id)}`}
+                  </div>
+                  {index <= step && (
+                    <div className="planned-action-state">
+                      {index === step ? '待执行' : '已执行'}
+                    </div>
+                  )}
+                </button>
               </li>
             ))}
           </ol>
         </aside>
       </div>
-      <div className="form-actions">
+      <div className="form-actions planned-controls">
         <button
           type="button"
           className="secondary"
@@ -205,7 +230,7 @@ export function PlannedBattle({
             setContinuous(!playing);
           }}
         >
-          {playing ? '暂停回放' : '播放回放'}
+          {playing ? '暂停播放' : '自动播放'}
         </button>
         <button
           type="button"
@@ -215,6 +240,20 @@ export function PlannedBattle({
         >
           下一步
         </button>
+        <div className="planned-speed" role="group" aria-label="播放速度">
+          <span className="muted">速度</span>
+          {playbackSpeeds.map((rate) => (
+            <button
+              key={rate}
+              type="button"
+              className="choice"
+              aria-pressed={speed === rate}
+              onClick={() => setSpeed(rate)}
+            >
+              {rate}x
+            </button>
+          ))}
+        </div>
         <span className="muted numeric">
           已执行 {step} / {commands.length} 步
         </span>

@@ -95,7 +95,7 @@ pub struct ProfileView {
     pub presets: Vec<PresetView>,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub struct Name {
     pub id: String,
     pub name: String,
@@ -146,14 +146,12 @@ pub enum TrainingAnalysis {
     },
 }
 
-#[cfg(test)]
 #[derive(Serialize)]
 pub struct PlannedReplay {
     pub frames: Vec<PlannedFrame>,
     pub events: Vec<Event>,
 }
 
-#[cfg(test)]
 #[derive(Serialize)]
 pub struct PlannedFrame {
     pub snapshot: Snapshot,

@@ -24,7 +24,7 @@ import type { SimulationTab } from './SimulationWorkspace';
 
 const pages = [
   { id: 'setup', name: '编队' },
-  { id: 'simulation', name: '战斗模拟' },
+  { id: 'simulation', name: '智能排轴' },
   { id: 'characters', name: '角色' },
   { id: 'relics', name: '遗器' },
   { id: 'light-cones', name: '光锥库' },
@@ -253,7 +253,7 @@ export function Workbench() {
           />
         </div>
         <div hidden={page !== 'simulation'}>
-          <Suspense fallback={<p role="status">正在打开战斗模拟…</p>}>
+          <Suspense fallback={<p role="status">正在打开智能排轴…</p>}>
             <SimulationWorkspace
               catalog={catalog}
               catalogLoading={catalogBusy}

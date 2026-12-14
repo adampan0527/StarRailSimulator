@@ -26,7 +26,7 @@ use crate::{
 use analysis::DummyDamage;
 pub use analysis::{
     DprCharacter, DprCredit, DprHit, DprResult, DprScenario, DprTarget, STANDARD_DPR_SCENARIO,
-    VictorySearch, VictorySolution, calculate_dpr, search_fastest_victory,
+    VictorySearch, VictorySolution, calculate_dpr, plan_smart_rotation, search_fastest_victory,
 };
 use combat_status::{BreakDot, Debuff, DebuffKind, Entanglement, HealOverTime};
 use elation::{AHA_ACTION_ORDER_ID, AhaState};

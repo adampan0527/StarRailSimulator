@@ -6,9 +6,15 @@
 
 .planned-layout {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(8rem, 31%);
+  grid-template-columns: minmax(0, 1fr) minmax(14rem, 34%);
   gap: clamp(0.35rem, 1.5vw, 0.75rem);
   align-items: start;
+}
+
+@media (max-width: 768px) {
+  .planned-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .planned-field,
@@ -59,17 +65,35 @@
   box-shadow: inset 0 0 0 1px var(--accent);
 }
 
-.planned-side li[data-defeated] :is(.character-portrait, .planned-target) {
+.planned-side
+  li[data-defeated]
+  :is(.character-portrait, .enemy-avatar, .planned-target) {
   opacity: 0.6;
   filter: grayscale(1);
 }
 
-.planned-side :is(.character-portrait, .planned-target) {
+.planned-unit-head {
+  display: grid;
+  justify-items: center;
+  gap: 0.2rem;
+  margin-block-end: 0.3rem;
+}
+
+.planned-unit-name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.planned-side :is(.character-portrait, .enemy-avatar, .planned-target) {
   display: grid;
   width: 3.25rem;
   max-width: 100%;
   height: 3.25rem;
-  margin: 0 auto 0.3rem;
+  margin: 0 auto;
   place-items: center;
   overflow: clip;
   border: 1px solid var(--line);
@@ -112,10 +136,43 @@
 }
 
 .planned-order li {
-  padding: 0.25rem 0.35rem;
   overflow-wrap: anywhere;
   border: 1px solid transparent;
   border-radius: 0.45rem;
+  font-size: 0.8rem;
+}
+
+.planned-step-btn {
+  display: block;
+  width: 100%;
+  padding: 0.3rem 0.4rem;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.planned-step-btn:hover {
+  background: var(--selected);
+}
+
+.planned-controls {
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.planned-speed {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.planned-speed .choice {
+  min-width: 2.5rem;
+  padding: 0.25rem 0.5rem;
   font-size: 0.8rem;
 }
 

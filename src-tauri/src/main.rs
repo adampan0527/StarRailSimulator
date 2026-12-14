@@ -12,6 +12,7 @@ mod desktop_status;
 mod desktop_workbench;
 mod dpr_next_gold;
 mod enemy_formations;
+mod official_planner;
 mod official_simulation;
 mod workbench;
 #[cfg(test)]
@@ -56,6 +57,7 @@ fn main() -> ExitCode {
             desktop_workbench::battle_history,
             desktop_workbench::battle_replay,
             official_simulation::official_battle_check,
+            official_planner::official_battle_plan,
             official_simulation::official_battle_start,
             official_simulation::official_battle_command,
             official_simulation::official_battle_undo,

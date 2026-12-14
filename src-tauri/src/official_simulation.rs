@@ -55,7 +55,7 @@ pub(crate) struct CommandError {
     pub code: &'static str,
 }
 
-fn map_battle_error(error: &BattleError) -> &'static str {
+pub(crate) fn map_battle_error(error: &BattleError) -> &'static str {
     match error {
         BattleError::StaleDecision => "stale_decision",
         BattleError::BattleEnded => "battle_ended",
@@ -185,13 +185,12 @@ fn view_from_battle(session: &ActiveSession, battle: &Battle<'_>) -> OfficialBat
     }
 }
 
-fn start_encounter(
-    store: &mut SessionStore,
+pub(crate) fn prepare_encounter(
     archive: &CharacterArchive,
     team_id: &str,
     formation: &EnemyFormation,
     seed: u32,
-) -> Result<OfficialBattleView, CommandError> {
+) -> Result<(PreparedBattle, Vec<Name>), CommandError> {
     let resolved = archive.official_team(team_id).map_err(|_| CommandError {
         code: "invalid_team",
     })?;
@@ -227,18 +226,29 @@ fn start_encounter(
     .map_err(|error| CommandError {
         code: map_battle_error(&error),
     })?;
+    let snapshot = Battle::start(&plan, LogMode::Off).snapshot();
+    let names = build_names(resolved.names, formation, &snapshot);
+    Ok((plan, names))
+}
+
+fn start_encounter(
+    store: &mut SessionStore,
+    archive: &CharacterArchive,
+    team_id: &str,
+    formation: &EnemyFormation,
+    seed: u32,
+) -> Result<OfficialBattleView, CommandError> {
+    let (plan, names) = prepare_encounter(archive, team_id, formation, seed)?;
     store.next_id = store.next_id.saturating_add(1).max(1);
-    let mut session = ActiveSession {
+    let session = ActiveSession {
         id: store.next_id,
         seed,
         plan,
         commands: Vec::new(),
-        names: Vec::new(),
+        names,
     };
     let view = {
         let battle = Battle::start(&session.plan, LogMode::Detailed);
-        let snapshot = battle.snapshot();
-        session.names = build_names(resolved.names, formation, &snapshot);
         view_from_battle(&session, &battle)
     };
     store.active = Some(session);

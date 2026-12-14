@@ -1,4 +1,8 @@
+mod planner;
+
 use std::{cmp::Reverse, collections::BinaryHeap, num::NonZeroU32};
+
+pub use planner::plan_smart_rotation;
 
 use serde::Serialize;
 
