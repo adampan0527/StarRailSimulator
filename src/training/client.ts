@@ -57,6 +57,8 @@ export type Unit = {
   toughness: number;
   max_toughness: number;
   speed_micros: number;
+  boss_phase?: number;
+  max_boss_phases?: number;
 };
 
 type Status =

@@ -499,6 +499,15 @@ impl<'a> Battle<'a> {
                 )
                 .map(|unit| {
                     let state = &self.units[unit];
+                    let max_boss_phases = match &self.plan.units[unit].kit {
+                        Kit::OfficialEnemy(kit) => kit.max_boss_phases(),
+                        _ => 1,
+                    };
+                    let boss_phase = if max_boss_phases > 1 {
+                        state.enemy_state.boss_phase.max(1)
+                    } else {
+                        0
+                    };
                     UnitSnapshot {
                         unit_id: self.plan.units[unit].id.clone(),
                         is_ally: self.is_party_unit(unit),
@@ -531,6 +540,8 @@ impl<'a> Battle<'a> {
                         speed_micros: self.speed_micros(unit),
                         gauge_quanta: self.gauge_quanta(unit),
                         normal_turns: state.normal_turns,
+                        boss_phase,
+                        max_boss_phases,
                     }
                 })
                 .collect(),

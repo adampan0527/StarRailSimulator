@@ -65,6 +65,9 @@ export function EnemySelectionDialog({
   const [asDifficulty, setAsDifficulty] = useState(() =>
     parseInitialAsDifficulty(selectedKey),
   );
+  const [selectedAsBuffs, setSelectedAsBuffs] = useState<
+    Record<string, number>
+  >({});
 
   useEffect(() => {
     dialog.current?.showModal();
@@ -226,15 +229,64 @@ export function EnemySelectionDialog({
             <div className="endgame-nodes-stack">
               {activeAsDiff.nodes.map((node) => {
                 const key = `as:${activeAs.groupId}:${activeAsDiff.difficulty}:${node.node}`;
+                const choices =
+                  node.node === 1
+                    ? (activeAs.buffChoices?.node1 ?? [])
+                    : (activeAs.buffChoices?.node2 ?? []);
+                const buffKey = `${activeAs.groupId}:${node.node}`;
+                const chosenId = selectedAsBuffs[buffKey] ?? choices[0]?.id;
+                const chosenBuff =
+                  choices.find((item) => item.id === chosenId) ??
+                  choices[0] ??
+                  null;
                 return (
-                  <EndgameNodeCard
-                    key={key}
-                    node={node}
-                    selected={selectedKey === key}
-                    onClick={() =>
-                      pick(buildAsEncounter(activeAs, activeAsDiff, node))
-                    }
-                  />
+                  <div key={key} className="endgame-as-node-group">
+                    <EndgameNodeCard
+                      node={node}
+                      selected={selectedKey === key}
+                      onClick={() =>
+                        pick(
+                          buildAsEncounter(
+                            activeAs,
+                            activeAsDiff,
+                            node,
+                            chosenBuff,
+                          ),
+                        )
+                      }
+                    />
+                    {choices.length > 0 && (
+                      <div
+                        className="endgame-buff-picker"
+                        role="radiogroup"
+                        aria-label={`${node.label}终焉公理`}
+                      >
+                        <span className="endgame-wave-tag">
+                          场地增益（终焉公理）
+                        </span>
+                        <div className="endgame-buff-grid">
+                          {choices.map((buff) => (
+                            <button
+                              key={buff.id}
+                              type="button"
+                              role="radio"
+                              className="endgame-buff-option"
+                              aria-checked={chosenBuff?.id === buff.id}
+                              onClick={() =>
+                                setSelectedAsBuffs((current) => ({
+                                  ...current,
+                                  [buffKey]: buff.id,
+                                }))
+                              }
+                            >
+                              <strong>{buff.name}</strong>
+                              <span className="muted">{buff.desc}</span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
                 );
               })}
             </div>

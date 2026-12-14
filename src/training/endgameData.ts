@@ -38,6 +38,8 @@ export type EndgameNode = {
   waves: EndgameWave[];
 };
 
+export type EndgameBuff = { id: number; name: string; desc: string };
+
 export type MocPeriod = {
   groupId: number;
   mazeId: number;
@@ -45,14 +47,14 @@ export type MocPeriod = {
   floor: number;
   beginTime: string | null;
   endTime: string | null;
-  turbulenceBuff: { id: number; name: string; desc: string } | null;
+  turbulenceBuff: EndgameBuff | null;
   nodes: EndgameNode[];
 };
 
 export type AsDifficulty = {
   mazeId: number;
   difficulty: number;
-  mazeBuff: { id: number; name: string; desc: string } | null;
+  mazeBuff: EndgameBuff | null;
   nodes: EndgameNode[];
 };
 
@@ -61,6 +63,7 @@ export type AsPeriod = {
   name: string;
   beginTime: string | null;
   endTime: string | null;
+  buffChoices: { node1: EndgameBuff[]; node2: EndgameBuff[] } | null;
   difficulties: AsDifficulty[];
 };
 
@@ -80,6 +83,7 @@ export type SelectedEnemyEncounter = {
   modeLabel: string;
   title: string;
   subtitle: string;
+  stageBuff?: EndgameBuff | null;
   source: EnemySource;
   members: SelectedEnemyMember[];
   avatars: Record<string, string | null>;
@@ -284,16 +288,21 @@ export function buildAsEncounter(
   period: AsPeriod,
   difficulty: AsDifficulty,
   node: EndgameNode,
+  stageBuff?: EndgameBuff | null,
 ): SelectedEnemyEncounter {
   const version = resolvePeriodVersion(period.groupId, period.beginTime);
-  return buildPresetEncounter({
-    key: `as:${period.groupId}:${difficulty.difficulty}:${node.node}`,
-    mode: 'as',
-    modeLabel: `末日幻影 ${version} · 难度 ${difficulty.difficulty}`,
-    title: `${period.name} · ${node.label}`,
-    subtitle: `${version} 版本 · ${formatDateRange(period.beginTime, period.endTime)} · Lv.${node.level}`,
-    node,
-  });
+  const buffSuffix = stageBuff ? ` · ${stageBuff.name}` : '';
+  return {
+    ...buildPresetEncounter({
+      key: `as:${period.groupId}:${difficulty.difficulty}:${node.node}`,
+      mode: 'as',
+      modeLabel: `末日幻影 ${version} · 难度 ${difficulty.difficulty}`,
+      title: `${period.name} · ${node.label}`,
+      subtitle: `${version} 版本 · ${formatDateRange(period.beginTime, period.endTime)} · Lv.${node.level}${buffSuffix}`,
+      node,
+    }),
+    stageBuff: stageBuff ?? null,
+  };
 }
 
 export function buildCustomEncounter(

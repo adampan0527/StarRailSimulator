@@ -248,13 +248,26 @@ fn encore_respects_e6_cap_and_carries_toughness_thirds() {
 }
 
 #[test]
-fn yao_extra_turn_plays_both_skills_and_preserves_interrupted_livestream() {
+fn livestream_requires_enhanced_basic_before_other_allies_can_act() {
     let prepared = plan(&[character(2, &[]), yao(180_000_000)], &[1_000; 3]);
     let mut battle = Battle::start(&prepared, LogMode::Detailed);
     act(&mut battle, FORM, Action::Skill, None);
+    battle.fill_energy(1);
+    assert_eq!(battle.units[0].sparxie_state.live_interactions, [1, 0]);
+    assert!(
+        battle
+            .apply(&Command {
+                decision_index: battle.snapshot().decision_index,
+                actor_id: YAO.into(),
+                action: Action::Ultimate,
+                target_id: None,
+            })
+            .is_err()
+    );
+    act(&mut battle, FORM, Action::Basic, Some(MIDDLE));
+    assert_eq!(battle.units[0].sparxie_state.live_interactions, [0, 0]);
     let natural_gauge = battle.aha.as_ref().unwrap().gauge_quanta;
     let punchline = battle.current_punchline();
-    battle.fill_energy(1);
     act(&mut battle, YAO, Action::Ultimate, None);
     let participants: Vec<_> = battle
         .events()
@@ -265,20 +278,12 @@ fn yao_extra_turn_plays_both_skills_and_preserves_interrupted_livestream() {
     assert_eq!(participants, [YAO, FORM]);
     assert_eq!(battle.aha.as_ref().unwrap().gauge_quanta, natural_gauge);
     assert_eq!(battle.current_punchline(), punchline + 12);
-    assert_eq!(battle.certified_banger(0), Some(20));
-    assert_eq!(battle.certified_banger(1), Some(20));
     assert!(battle.in_extra_turn(0));
-    assert_eq!(battle.units[0].sparxie_state.live_interactions, [1, 0]);
     act(&mut battle, FORM, Action::Skill, None);
-    assert_eq!(battle.units[0].sparxie_state.live_interactions, [1, 1]);
+    assert_eq!(battle.units[0].sparxie_state.live_interactions, [0, 1]);
     act(&mut battle, FORM, Action::Basic, Some(MIDDLE));
     assert!(!battle.in_extra_turn(0));
-    assert_eq!(battle.units[0].sparxie_state.live_interactions, [1, 0]);
-    let elation_hits = battle.dummy_damage.iter().filter(|hit| {
-        hit.actor == 0 && hit.action == Action::Basic && hit.kind == DamageKind::Elation
-    });
-    // Three talent targets, one talent bounce, and two Yao Boons from the paid attack.
-    assert_eq!(elation_hits.count(), 6);
+    assert_eq!(battle.units[0].sparxie_state.live_interactions, [0, 0]);
 }
 
 #[test]

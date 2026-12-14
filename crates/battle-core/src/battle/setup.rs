@@ -473,6 +473,13 @@ fn append_official_wave_units(
             starting_energy_milli: 0,
         });
     }
+    let boss_insert_index = (wave.len() == 1
+        && matches!(
+            units.last().map(|unit| &unit.kit),
+            Some(Kit::OfficialEnemy(kit)) if kit.rank_tier >= 3
+        ))
+    .then_some(units.len() - 1);
+    let mut left_summons = 0_usize;
     let remaining_slots = 5_usize.saturating_sub(wave.len());
     let mut normal_slots_used = 0_usize;
     for (slot, (owner_id, summon_enemy_id, level)) in pending_summons.into_iter().enumerate() {
@@ -511,7 +518,7 @@ fn append_official_wave_units(
         };
         let (mut kit, stats) = enemy::build_official_enemy_summon(&summon_input)?;
         kit.starts_dormant = true;
-        units.push(UnitPlan {
+        let plan = UnitPlan {
             id: summon_input.unit_id,
             official_form: None,
             combat_type: None,
@@ -521,7 +528,15 @@ fn append_official_wave_units(
             kit: Kit::OfficialEnemy(Arc::new(kit)),
             stats,
             starting_energy_milli: 0,
-        });
+        };
+        if let Some(boss_index) = boss_insert_index
+            && slot % 2 == 0
+        {
+            units.insert(boss_index + left_summons, plan);
+            left_summons += 1;
+        } else {
+            units.push(plan);
+        }
     }
     Ok(())
 }

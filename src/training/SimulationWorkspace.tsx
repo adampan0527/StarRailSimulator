@@ -311,6 +311,12 @@ function MatchSelection({
           {activeEnemy && (
             <>
               <p className="muted">{activeEnemy.subtitle}</p>
+              {activeEnemy.stageBuff && (
+                <p className="endgame-selected-buff">
+                  <strong>场地增益 · {activeEnemy.stageBuff.name}：</strong>
+                  {activeEnemy.stageBuff.desc}
+                </p>
+              )}
               <div className="simulation-enemy-strip" aria-label="敌方成员">
                 {activeEnemy.members.map(
                   ({

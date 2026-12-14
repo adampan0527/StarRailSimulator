@@ -21,6 +21,14 @@ impl<'a> Battle<'a> {
         if self.units[actor].hp == 0 {
             return Err(BattleError::InvalidActor);
         }
+        if let Some(current) = self.ordinary_actor
+            && actor != current
+            && self.units[current]
+                .sparxie_state
+                .in_livestream(self.in_extra_turn(current))
+        {
+            return Err(BattleError::IllegalTiming);
+        }
         let suspended = self.turn_is_suspended(actor)
             && !(action.is_ultimate()
                 && self

@@ -43,6 +43,12 @@ pub(in crate::battle) struct SparxieState {
     ult_elation_expires: u32,
 }
 
+impl SparxieState {
+    pub(in crate::battle) fn in_livestream(&self, extra_turn: bool) -> bool {
+        self.live_interactions[usize::from(extra_turn)] > 0
+    }
+}
+
 struct Sparxie {
     eidolon: u8,
     sweet: bool,

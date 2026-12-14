@@ -483,6 +483,14 @@ pub struct Event {
     pub kind: EventKind,
 }
 
+fn is_zero_u8(value: &u8) -> bool {
+    *value == 0
+}
+
+fn is_single_phase(value: &u8) -> bool {
+    *value <= 1
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct UnitSnapshot {
     pub unit_id: String,
@@ -499,6 +507,10 @@ pub struct UnitSnapshot {
     /// Remaining gauge in trillionths of one gauge point.
     pub gauge_quanta: u64,
     pub normal_turns: u32,
+    #[serde(default, skip_serializing_if = "is_zero_u8")]
+    pub boss_phase: u8,
+    #[serde(default, skip_serializing_if = "is_single_phase")]
+    pub max_boss_phases: u8,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]

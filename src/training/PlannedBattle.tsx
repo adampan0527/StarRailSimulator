@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { CharacterPortrait } from '../characters/CharacterCard';
 import { EnemyAvatar } from '../team/EnemyArt';
 import { Resource } from './Battle';
@@ -17,6 +17,7 @@ import type {
   PlannedReplay,
   Unit,
 } from './client';
+import { groupPlannedCommands } from './plannedSteps';
 import './planned.css';
 
 const summaryEvents = new Set([
@@ -48,20 +49,30 @@ export function PlannedBattle({
   const order = useRef<HTMLOListElement>(null);
   const pending = useRef<HTMLLIElement>(null);
   const { frames, events } = replay;
-  const frame = frames[step];
-  const next = commands[step];
-  const playing = continuous && step < commands.length;
+  const byId = useMemo(
+    () => new Map(names.map((entry) => [entry.id, entry])),
+    [names],
+  );
+  const groups = useMemo(
+    () => groupPlannedCommands(commands, frames, byId),
+    [commands, frames, byId],
+  );
+  const frameIndex = step === 0 ? 0 : groups[step - 1].endIndex;
+  const prevFrameIndex = step <= 1 ? 0 : groups[step - 2].endIndex;
+  const frame = frames[frameIndex];
+  const next = groups[step];
+  const playing = continuous && step < groups.length;
 
   useEffect(() => {
     if (!playing) return;
     const timer = window.setInterval(
       () => {
-        setStep((current) => Math.min(current + 1, commands.length));
+        setStep((current) => Math.min(current + 1, groups.length));
       },
       Math.round(1000 / speed),
     );
     return () => window.clearInterval(timer);
-  }, [playing, commands.length, speed]);
+  }, [playing, groups.length, speed]);
 
   useEffect(() => {
     const list = order.current;
@@ -75,13 +86,14 @@ export function PlannedBattle({
       list.scrollTop += position.bottom - viewport.bottom;
   }, [step]);
 
-  const byId = new Map(names.map((entry) => [entry.id, entry]));
   const unitName = (id: string) => byId.get(id)?.name ?? id;
+  const profileFor = (id: string) =>
+    profiles.find((profile) => profile.id === byId.get(id)?.character_id);
   const allSettled = events.slice(frames[0].event_count, frame.event_count);
   const lastSettled =
     step === 0
       ? []
-      : events.slice(frames[step - 1].event_count, frame.event_count);
+      : events.slice(frames[prevFrameIndex].event_count, frame.event_count);
   const highlights = lastSettled.filter((event) =>
     summaryEvents.has(event.kind.event),
   );
@@ -91,14 +103,12 @@ export function PlannedBattle({
   function go(offset: number) {
     setContinuous(false);
     setStep((current) =>
-      Math.max(0, Math.min(current + offset, commands.length)),
+      Math.max(0, Math.min(current + offset, groups.length)),
     );
   }
 
   const portrait = (unit: Unit) => {
-    const character = profiles.find(
-      (profile) => profile.id === byId.get(unit.unit_id)?.character_id,
-    );
+    const character = profileFor(unit.unit_id);
     const enemyAvatar = !unit.is_ally
       ? (enemyAvatars?.[unit.unit_id] ?? null)
       : null;
@@ -120,6 +130,11 @@ export function PlannedBattle({
             </span>
           )}
           <span className="planned-unit-name">{displayName}</span>
+          {unit.max_boss_phases && unit.max_boss_phases > 1 && (
+            <span className="planned-phase-badge">
+              阶段 {unit.boss_phase ?? 1}/{unit.max_boss_phases}
+            </span>
+          )}
         </div>
         <Resource name="生命" value={unit.hp} max={unit.max_hp} />
         {unit.max_energy_milli > 0 && (
@@ -175,9 +190,9 @@ export function PlannedBattle({
         <aside className="planned-order" aria-label="行动轴顺序">
           <h3>行动轴顺序</h3>
           <ol ref={order}>
-            {commands.map((command, index) => (
+            {groups.map((group, index) => (
               <li
-                key={command.decision_index}
+                key={group.key}
                 ref={index === step ? pending : undefined}
                 aria-current={index === step ? 'step' : undefined}
                 data-complete={index < step || undefined}
@@ -190,24 +205,30 @@ export function PlannedBattle({
                     setStep(index);
                   }}
                 >
-                  <div className="planned-action-heading">
-                    <strong>
-                      <span className="muted numeric">#{index + 1}</span>{' '}
-                      {unitName(command.actor_id)}
-                    </strong>
-                    <span className="muted numeric">
-                      {av(frames[index].snapshot.av_micros)} AV
-                    </span>
-                  </div>
-                  <div>
-                    {actionName(command.action, command.actor_id)}
-                    {command.target_id && ` → ${unitName(command.target_id)}`}
-                  </div>
-                  {index <= step && (
-                    <div className="planned-action-state">
-                      {index === step ? '待执行' : '已执行'}
+                  <span className="planned-step-avatar" aria-hidden="true">
+                    <CharacterPortrait character={profileFor(group.actor_id)} />
+                  </span>
+                  <div className="planned-step-body">
+                    <div className="planned-action-heading">
+                      <strong>
+                        <span className="muted numeric">#{index + 1}</span>{' '}
+                        {unitName(group.actor_id)}
+                      </strong>
+                      <span className="muted numeric">
+                        {av(group.av_micros)} AV
+                      </span>
                     </div>
-                  )}
+                    <div>
+                      {actionName(group.action, group.actor_id)}
+                      {group.count > 1 && ` ×${group.count}`}
+                      {group.target_id && ` → ${unitName(group.target_id)}`}
+                    </div>
+                    {index <= step && (
+                      <div className="planned-action-state">
+                        {index === step ? '待执行' : '已执行'}
+                      </div>
+                    )}
+                  </div>
                 </button>
               </li>
             ))}
@@ -226,7 +247,7 @@ export function PlannedBattle({
         <button
           type="button"
           onClick={() => {
-            if (step === commands.length) setStep(0);
+            if (step === groups.length) setStep(0);
             setContinuous(!playing);
           }}
         >
@@ -235,7 +256,7 @@ export function PlannedBattle({
         <button
           type="button"
           className="secondary"
-          disabled={step === commands.length}
+          disabled={step === groups.length}
           onClick={() => go(1)}
         >
           下一步
@@ -255,7 +276,7 @@ export function PlannedBattle({
           ))}
         </div>
         <span className="muted numeric">
-          已执行 {step} / {commands.length} 步
+          已执行 {step} / {groups.length} 步
         </span>
       </div>
       <details className="planned-log">
