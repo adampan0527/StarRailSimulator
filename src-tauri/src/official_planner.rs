@@ -18,7 +18,7 @@ use crate::official_simulation::{
 };
 use crate::workbench::{Name, PlannedFrame, PlannedReplay};
 
-const SMART_PLAN_BUDGET: NonZeroU32 = NonZeroU32::new(30_000).unwrap();
+const SMART_PLAN_BUDGET: NonZeroU32 = NonZeroU32::new(60_000).unwrap();
 
 #[derive(Serialize)]
 pub(crate) struct OfficialPlanResult {

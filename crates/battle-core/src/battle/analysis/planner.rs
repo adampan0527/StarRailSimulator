@@ -1,59 +1,55 @@
-//! Rotation planner using Single-Player MCTS with action pruning and AV-bounded rollouts.
+//! Rotation planner using multi-policy baselines, rolling-horizon pilot search, and LNS refinement.
 
 use std::{cmp::Reverse, num::NonZeroU32};
 
 use super::{VictorySearch, VictorySolution, offensive_priority};
 use crate::{Action, Battle, BattleError, Command, LogMode, Outcome, PreparedBattle};
 
-const DEFAULT_SCALE_AV_MICROS: u64 = 400_000_000;
-const MIN_SCALE_AV_MICROS: u64 = 100_000_000;
-const EXPLORATION_C: f64 = 0.7;
-const BEST_WEIGHT: f64 = 0.5;
-const ROLLOUT_EXPLORE_PCT: u64 = 15;
-const MAX_ROLLOUT_STEPS: usize = 200;
+const MAX_ROLLOUT_STEPS: usize = 240;
 
-struct MctsNode<'a> {
-    battle: Option<Battle<'a>>,
-    parent: Option<usize>,
-    command: Option<Command>,
-    untried: Vec<Command>,
-    children: Vec<usize>,
-    visits: u32,
-    reward_sum: f64,
-    best_av: u64,
-    exhausted: bool,
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum RolloutPolicy {
+    GreedyLowHp,
+    GreedyBoss,
+    HoldUltUnbroken,
+    BreakFocus,
 }
 
-struct RolloutOutcome {
-    reward: f64,
+const ALL_POLICIES: [RolloutPolicy; 4] = [
+    RolloutPolicy::GreedyLowHp,
+    RolloutPolicy::GreedyBoss,
+    RolloutPolicy::HoldUltUnbroken,
+    RolloutPolicy::BreakFocus,
+];
+
+struct EvalScore {
     victory_av: u64,
+    remaining_hp: u64,
 }
 
-struct FastRng(u64);
-
-impl FastRng {
-    fn next_u64(&mut self) -> u64 {
-        let mut x = self.0;
-        x ^= x << 13;
-        x ^= x >> 7;
-        x ^= x << 17;
-        self.0 = x;
-        x
+impl EvalScore {
+    fn worst() -> Self {
+        Self {
+            victory_av: u64::MAX,
+            remaining_hp: u64::MAX,
+        }
     }
 
-    fn next_usize(&mut self, upper: usize) -> usize {
-        (self.next_u64() as usize) % upper
+    fn key(&self) -> (u64, u64) {
+        (self.victory_av, self.remaining_hp)
     }
 }
 
-/// Searches for a minimum-AV winning command sequence using a greedy rollout baseline
-/// followed by Single-Player MCTS with strategic target pruning and AV upper-bound cutoffs.
+/// Searches for a minimum-AV winning command sequence across the entire battle horizon:
+/// 1. Evaluates 4 diverse fast rollout policies (including boss-focus and hold-ult-until-break).
+/// 2. Runs rolling-horizon pilot search across every decision step `t = 0..T`.
+/// 3. Refines the best trajectory with 1-step multi-policy LNS and 2-step lookahead LNS.
 pub fn plan_smart_rotation(
     plan: &PreparedBattle,
     budget: NonZeroU32,
 ) -> Result<VictorySearch, BattleError> {
     let mut result = VictorySearch {
-        exact: true,
+        exact: false,
         evaluated: 0,
         budget: budget.get(),
         victory: None,
@@ -61,6 +57,7 @@ pub fn plan_smart_rotation(
 
     let start = Battle::start(plan, LogMode::Off);
     if start.outcome == Outcome::Victory {
+        result.exact = true;
         result.victory = Some(VictorySolution {
             av_micros: start.av_micros,
             commands: Vec::new(),
@@ -68,209 +65,42 @@ pub fn plan_smart_rotation(
         return Ok(result);
     }
     if start.outcome != Outcome::Ongoing {
+        result.exact = true;
         return Ok(result);
     }
 
-    run_greedy_baseline(start.clone(), &mut result)?;
-    let scale_av = result
-        .victory
-        .as_ref()
-        .map_or(DEFAULT_SCALE_AV_MICROS, |best| {
-            best.av_micros.max(MIN_SCALE_AV_MICROS)
-        });
+    let best_policy = run_baseline_policies(&start, &mut result)?;
+    run_pilot_pass(start.clone(), best_policy, &mut result)?;
+    run_lns_refinement(&start, best_policy, &mut result)?;
 
-    let (root_actions, pruned) = pruned_actions(&start);
-    if pruned {
-        result.exact = false;
-    }
-    let mut nodes = vec![MctsNode {
-        battle: Some(start),
-        parent: None,
-        command: None,
-        untried: root_actions,
-        children: Vec::new(),
-        visits: 0,
-        reward_sum: 0.0,
-        best_av: u64::MAX,
-        exhausted: false,
-    }];
-    let mut rng = FastRng(0x9E37_79B9_7F4A_7C15 ^ u64::from(budget.get()));
-
-    while result.evaluated < result.budget && !nodes[0].exhausted {
-        let selected = select_node(&nodes, scale_av);
-        if nodes[selected].exhausted {
-            mark_exhausted_upward(&mut nodes, selected);
-            continue;
-        }
-        let Some((child, rollout_battle)) = expand_node(&mut nodes, selected, &mut result)? else {
-            mark_exhausted_upward(&mut nodes, selected);
-            continue;
-        };
-        let outcome = if let Some(battle) = rollout_battle {
-            run_rollout(battle, &nodes, child, scale_av, &mut rng, &mut result)?
-        } else {
-            let av = nodes[child].best_av;
-            RolloutOutcome {
-                reward: av_to_reward(av, scale_av),
-                victory_av: av,
-            }
-        };
-        backpropagate(&mut nodes, child, outcome);
-    }
-
-    if !nodes[0].exhausted {
-        result.exact = false;
-    }
     Ok(result)
 }
 
-fn select_node(nodes: &[MctsNode<'_>], scale_av: u64) -> usize {
-    let mut current = 0_usize;
-    loop {
-        let node = &nodes[current];
-        if !node.untried.is_empty() || node.children.is_empty() {
-            return current;
-        }
-        let parent_ln = f64::from(node.visits.max(1)).ln();
-        let next = node
-            .children
-            .iter()
-            .copied()
-            .filter(|&child| !nodes[child].exhausted)
-            .max_by(|&a, &b| {
-                ucb_score(&nodes[a], parent_ln, scale_av)
-                    .total_cmp(&ucb_score(&nodes[b], parent_ln, scale_av))
-            });
-        match next {
-            Some(child) => current = child,
-            None => return current,
-        }
-    }
-}
-
-fn ucb_score(node: &MctsNode<'_>, parent_ln: f64, scale_av: u64) -> f64 {
-    if node.visits == 0 {
-        return f64::INFINITY;
-    }
-    let visits = f64::from(node.visits);
-    let mean = node.reward_sum / visits;
-    let best = if node.best_av < u64::MAX {
-        av_to_reward(node.best_av, scale_av)
-    } else {
-        mean
-    };
-    let exploit = (1.0 - BEST_WEIGHT) * mean + BEST_WEIGHT * best;
-    let explore = EXPLORATION_C * (parent_ln / visits).sqrt();
-    exploit + explore
-}
-
-fn expand_node<'a>(
-    nodes: &mut Vec<MctsNode<'a>>,
-    parent: usize,
+fn run_baseline_policies(
+    start: &Battle<'_>,
     result: &mut VictorySearch,
-) -> Result<Option<(usize, Option<Battle<'a>>)>, BattleError> {
-    let Some(command) = nodes[parent].untried.pop() else {
-        return Ok(None);
-    };
-    let Some(parent_battle) = nodes[parent].battle.as_ref() else {
-        return Ok(None);
-    };
-    if result
-        .victory
-        .as_ref()
-        .is_some_and(|best| parent_battle.av_micros >= best.av_micros)
-    {
-        nodes[parent].untried.clear();
-        nodes[parent].battle = None;
-        return Ok(None);
-    }
-    if result.evaluated >= result.budget {
-        nodes[parent].untried.push(command);
-        return Ok(None);
-    }
-
-    let mut next = parent_battle.clone();
-    if nodes[parent].untried.is_empty() {
-        nodes[parent].battle = None;
-    }
-    result.evaluated += 1;
-    next.apply(&command)?;
-
-    if result
-        .victory
-        .as_ref()
-        .is_some_and(|best| next.av_micros >= best.av_micros)
-    {
-        return Ok(None);
-    }
-
-    let child_index = nodes.len();
-    match next.outcome {
-        Outcome::Victory => {
-            let commands = reconstruct_commands(nodes, parent, Some(command.clone()), &[]);
-            record_victory(result, next.av_micros, commands);
-            nodes.push(MctsNode {
-                battle: None,
-                parent: Some(parent),
-                command: Some(command),
-                untried: Vec::new(),
-                children: Vec::new(),
-                visits: 0,
-                reward_sum: 0.0,
-                best_av: next.av_micros,
-                exhausted: true,
-            });
-            nodes[parent].children.push(child_index);
-            Ok(Some((child_index, None)))
+) -> Result<RolloutPolicy, BattleError> {
+    let mut best_policy = RolloutPolicy::GreedyLowHp;
+    let mut best_score = EvalScore::worst();
+    for policy in ALL_POLICIES {
+        if result.evaluated >= result.budget {
+            break;
         }
-        Outcome::Defeat | Outcome::TurnLimit => {
-            nodes.push(MctsNode {
-                battle: None,
-                parent: Some(parent),
-                command: Some(command),
-                untried: Vec::new(),
-                children: Vec::new(),
-                visits: 0,
-                reward_sum: 0.0,
-                best_av: u64::MAX,
-                exhausted: true,
-            });
-            nodes[parent].children.push(child_index);
-            Ok(Some((child_index, None)))
-        }
-        Outcome::Ongoing => {
-            let (untried, pruned) = pruned_actions(&next);
-            if pruned {
-                result.exact = false;
-            }
-            let rollout_battle = next.clone();
-            let exhausted = untried.is_empty();
-            nodes.push(MctsNode {
-                battle: (!exhausted).then_some(next),
-                parent: Some(parent),
-                command: Some(command),
-                untried,
-                children: Vec::new(),
-                visits: 0,
-                reward_sum: 0.0,
-                best_av: u64::MAX,
-                exhausted,
-            });
-            nodes[parent].children.push(child_index);
-            Ok(Some((child_index, Some(rollout_battle))))
+        let score = rollout_with_policy(start.clone(), &[], policy, result, false)?;
+        if score.key() < best_score.key() {
+            best_score = score;
+            best_policy = policy;
         }
     }
+    Ok(best_policy)
 }
 
-fn run_rollout(
+fn run_pilot_pass(
     mut battle: Battle<'_>,
-    nodes: &[MctsNode<'_>],
-    leaf: usize,
-    scale_av: u64,
-    rng: &mut FastRng,
+    policy: RolloutPolicy,
     result: &mut VictorySearch,
-) -> Result<RolloutOutcome, BattleError> {
-    let mut suffix = Vec::new();
+) -> Result<(), BattleError> {
+    let mut prefix = Vec::new();
     for _ in 0..MAX_ROLLOUT_STEPS {
         if battle.outcome != Outcome::Ongoing || result.evaluated >= result.budget {
             break;
@@ -282,7 +112,292 @@ fn run_rollout(
         {
             break;
         }
-        let Some(command) = pick_rollout_action(&battle, rng) else {
+        let (actions, _) = pruned_actions(&battle);
+        if actions.is_empty() {
+            break;
+        }
+        if actions.len() == 1 {
+            let only = actions.into_iter().next().unwrap();
+            result.evaluated += 1;
+            battle.apply(&only)?;
+            prefix.push(only);
+            if battle.outcome == Outcome::Victory {
+                record_victory(result, battle.av_micros, prefix);
+                break;
+            }
+            continue;
+        }
+
+        let Some(chosen) = choose_pilot_action(&battle, &prefix, &actions, policy, result)? else {
+            break;
+        };
+        if result.evaluated >= result.budget {
+            break;
+        }
+        result.evaluated += 1;
+        battle.apply(&chosen)?;
+        prefix.push(chosen);
+        if battle.outcome == Outcome::Victory {
+            record_victory(result, battle.av_micros, prefix);
+            break;
+        }
+    }
+    Ok(())
+}
+
+fn choose_pilot_action(
+    battle: &Battle<'_>,
+    prefix: &[Command],
+    actions: &[Command],
+    policy: RolloutPolicy,
+    result: &mut VictorySearch,
+) -> Result<Option<Command>, BattleError> {
+    let has_ult = actions.iter().any(|cmd| is_ultimate(cmd.action));
+    let mut best_action: Option<Command> = None;
+    let mut best_score = EvalScore::worst();
+    let mut branch_prefix = Vec::with_capacity(prefix.len() + 1);
+    branch_prefix.extend_from_slice(prefix);
+
+    for action in actions {
+        if result.evaluated >= result.budget {
+            break;
+        }
+        let mut next = battle.clone();
+        result.evaluated += 1;
+        next.apply(action)?;
+
+        if next.outcome == Outcome::Victory {
+            branch_prefix.push(action.clone());
+            record_victory(result, next.av_micros, branch_prefix.clone());
+            branch_prefix.pop();
+            let score = EvalScore {
+                victory_av: next.av_micros,
+                remaining_hp: 0,
+            };
+            if score.key() < best_score.key() {
+                best_score = score;
+                best_action = Some(action.clone());
+            }
+            continue;
+        }
+        if next.outcome != Outcome::Ongoing
+            || result
+                .victory
+                .as_ref()
+                .is_some_and(|best| next.av_micros >= best.av_micros)
+        {
+            continue;
+        }
+
+        branch_prefix.push(action.clone());
+        let mut score = rollout_with_policy(next.clone(), &branch_prefix, policy, result, true)?;
+        if has_ult
+            && !is_ultimate(action.action)
+            && policy != RolloutPolicy::HoldUltUnbroken
+            && result.evaluated < result.budget
+        {
+            let hold_score = rollout_with_policy(
+                next,
+                &branch_prefix,
+                RolloutPolicy::HoldUltUnbroken,
+                result,
+                true,
+            )?;
+            if hold_score.key() < score.key() {
+                score = hold_score;
+            }
+        }
+        branch_prefix.pop();
+
+        if score.key() < best_score.key() {
+            best_score = score;
+            best_action = Some(action.clone());
+        }
+    }
+
+    Ok(best_action)
+}
+
+fn run_lns_refinement(
+    start: &Battle<'_>,
+    policy: RolloutPolicy,
+    result: &mut VictorySearch,
+) -> Result<(), BattleError> {
+    while result.evaluated < result.budget {
+        let Some(current_best) = result
+            .victory
+            .as_ref()
+            .map(|v| (v.av_micros, v.commands.clone()))
+        else {
+            break;
+        };
+        let improved = lns_one_step_pass(start, &current_best.1, result)?;
+        if improved {
+            continue;
+        }
+        if result.evaluated >= result.budget {
+            break;
+        }
+        let improved_two = lns_two_step_pass(start, &current_best.1, policy, result)?;
+        if !improved_two {
+            break;
+        }
+    }
+    Ok(())
+}
+
+fn lns_one_step_pass(
+    start: &Battle<'_>,
+    base_commands: &[Command],
+    result: &mut VictorySearch,
+) -> Result<bool, BattleError> {
+    let start_best_av = result.victory.as_ref().map_or(u64::MAX, |v| v.av_micros);
+    let mut battle = start.clone();
+    let mut prefix = Vec::with_capacity(base_commands.len());
+
+    for base_cmd in base_commands {
+        if battle.outcome != Outcome::Ongoing || result.evaluated >= result.budget {
+            break;
+        }
+        let (actions, _) = pruned_actions(&battle);
+        for alt in actions {
+            if same_choice(&alt, base_cmd) || result.evaluated >= result.budget {
+                continue;
+            }
+            let mut next = battle.clone();
+            result.evaluated += 1;
+            next.apply(&alt)?;
+            prefix.push(alt);
+            if next.outcome == Outcome::Victory {
+                record_victory(result, next.av_micros, prefix.clone());
+            } else if next.outcome == Outcome::Ongoing
+                && result
+                    .victory
+                    .as_ref()
+                    .is_none_or(|best| next.av_micros < best.av_micros)
+            {
+                for policy in ALL_POLICIES {
+                    if result.evaluated >= result.budget {
+                        break;
+                    }
+                    rollout_with_policy(next.clone(), &prefix, policy, result, true)?;
+                }
+            }
+            prefix.pop();
+            if result
+                .victory
+                .as_ref()
+                .is_some_and(|best| best.av_micros < start_best_av)
+            {
+                return Ok(true);
+            }
+        }
+        if result.evaluated >= result.budget {
+            break;
+        }
+        result.evaluated += 1;
+        battle.apply(base_cmd)?;
+        prefix.push(base_cmd.clone());
+    }
+    Ok(false)
+}
+
+fn lns_two_step_pass(
+    start: &Battle<'_>,
+    base_commands: &[Command],
+    policy: RolloutPolicy,
+    result: &mut VictorySearch,
+) -> Result<bool, BattleError> {
+    let start_best_av = result.victory.as_ref().map_or(u64::MAX, |v| v.av_micros);
+    let mut battle = start.clone();
+    let mut prefix = Vec::with_capacity(base_commands.len());
+
+    for base_cmd in base_commands {
+        if battle.outcome != Outcome::Ongoing || result.evaluated >= result.budget {
+            break;
+        }
+        let (first_actions, _) = pruned_actions(&battle);
+        for a1 in first_actions {
+            if same_choice(&a1, base_cmd) || result.evaluated >= result.budget {
+                continue;
+            }
+            let mut b1 = battle.clone();
+            result.evaluated += 1;
+            b1.apply(&a1)?;
+            if b1.outcome != Outcome::Ongoing
+                || result
+                    .victory
+                    .as_ref()
+                    .is_some_and(|best| b1.av_micros >= best.av_micros)
+            {
+                continue;
+            }
+            prefix.push(a1);
+            let (second_actions, _) = pruned_actions(&b1);
+            for a2 in second_actions {
+                if result.evaluated >= result.budget {
+                    break;
+                }
+                let mut b2 = b1.clone();
+                result.evaluated += 1;
+                b2.apply(&a2)?;
+                prefix.push(a2);
+                if b2.outcome == Outcome::Victory {
+                    record_victory(result, b2.av_micros, prefix.clone());
+                } else if b2.outcome == Outcome::Ongoing
+                    && result
+                        .victory
+                        .as_ref()
+                        .is_none_or(|best| b2.av_micros < best.av_micros)
+                {
+                    rollout_with_policy(b2, &prefix, policy, result, true)?;
+                }
+                prefix.pop();
+                if result
+                    .victory
+                    .as_ref()
+                    .is_some_and(|best| best.av_micros < start_best_av)
+                {
+                    return Ok(true);
+                }
+            }
+            prefix.pop();
+        }
+        if result.evaluated >= result.budget {
+            break;
+        }
+        result.evaluated += 1;
+        battle.apply(base_cmd)?;
+        prefix.push(base_cmd.clone());
+    }
+    Ok(false)
+}
+
+fn rollout_with_policy(
+    mut battle: Battle<'_>,
+    prefix: &[Command],
+    policy: RolloutPolicy,
+    result: &mut VictorySearch,
+    prune_by_best: bool,
+) -> Result<EvalScore, BattleError> {
+    let mut suffix = Vec::new();
+    for _ in 0..MAX_ROLLOUT_STEPS {
+        if battle.outcome != Outcome::Ongoing || result.evaluated >= result.budget {
+            break;
+        }
+        if prune_by_best
+            && result
+                .victory
+                .as_ref()
+                .is_some_and(|best| battle.av_micros >= best.av_micros)
+        {
+            break;
+        }
+        let actions = battle.legal_actions();
+        let Some(command) = actions
+            .into_iter()
+            .min_by_key(|cmd| policy_action_key(&battle, cmd, policy))
+        else {
             break;
         };
         result.evaluated += 1;
@@ -297,77 +412,93 @@ fn run_rollout(
             .as_ref()
             .is_none_or(|best| av < best.av_micros)
         {
-            let commands = reconstruct_commands(nodes, leaf, None, &suffix);
-            record_victory(result, av, commands);
+            let mut full = Vec::with_capacity(prefix.len() + suffix.len());
+            full.extend_from_slice(prefix);
+            full.extend(suffix);
+            record_victory(result, av, full);
         }
-        return Ok(RolloutOutcome {
-            reward: av_to_reward(av, scale_av),
+        return Ok(EvalScore {
             victory_av: av,
+            remaining_hp: 0,
         });
     }
 
-    Ok(RolloutOutcome {
-        reward: partial_progress_reward(&battle),
+    Ok(EvalScore {
         victory_av: u64::MAX,
+        remaining_hp: remaining_enemy_hp(&battle),
     })
 }
 
-fn pick_rollout_action(battle: &Battle<'_>, rng: &mut FastRng) -> Option<Command> {
-    let (actions, _) = pruned_actions(battle);
-    if actions.is_empty() {
-        return None;
+fn policy_action_key(battle: &Battle<'_>, command: &Command, policy: RolloutPolicy) -> (u8, u64) {
+    let base_prio = offensive_priority(battle, command);
+    let target = enemy_index(battle, command);
+    match policy {
+        RolloutPolicy::GreedyLowHp => {
+            let hp = target.map_or(u64::MAX, |u| u64::from(battle.units[u].hp));
+            (base_prio, hp)
+        }
+        RolloutPolicy::GreedyBoss => {
+            let inv_max_hp = target.map_or(u64::MAX, |u| {
+                u64::MAX - u64::from(battle.effective_max_hp(u))
+            });
+            (base_prio, inv_max_hp)
+        }
+        RolloutPolicy::HoldUltUnbroken => {
+            let boss_unbroken = primary_boss_unbroken(battle);
+            let prio = if boss_unbroken && is_ultimate(command.action) && base_prio == 0 {
+                10
+            } else {
+                base_prio
+            };
+            let target_key = target.map_or(u64::MAX, |u| {
+                let t = battle.units[u].toughness;
+                if t > 0 {
+                    u64::from(t)
+                } else {
+                    1_000_000_u64.saturating_sub(u64::from(battle.units[u].hp).min(999_999))
+                }
+            });
+            (prio, target_key)
+        }
+        RolloutPolicy::BreakFocus => {
+            let target_key = target.map_or(u64::MAX, |u| {
+                let t = battle.units[u].toughness;
+                if t > 0 {
+                    u64::from(t)
+                } else {
+                    1_000_000_u64.saturating_sub(u64::from(battle.effective_max_hp(u)).min(999_999))
+                }
+            });
+            (base_prio, target_key)
+        }
     }
-    if actions.len() > 1 && rng.next_u64() % 100 < ROLLOUT_EXPLORE_PCT {
-        let idx = rng.next_usize(actions.len());
-        return Some(actions[idx].clone());
-    }
-    actions
-        .into_iter()
-        .min_by_key(|command| greedy_action_key(battle, command))
 }
 
-fn backpropagate(nodes: &mut [MctsNode<'_>], start: usize, outcome: RolloutOutcome) {
-    let mut current = Some(start);
-    while let Some(index) = current {
-        let all_done = nodes[index].untried.is_empty()
-            && nodes[index]
-                .children
-                .iter()
-                .all(|&child| nodes[child].exhausted);
-        let node = &mut nodes[index];
-        node.visits += 1;
-        node.reward_sum += outcome.reward;
-        if outcome.victory_av < node.best_av {
-            node.best_av = outcome.victory_av;
-        }
-        if all_done {
-            node.exhausted = true;
-            node.battle = None;
-        }
-        current = node.parent;
-    }
+fn primary_boss_unbroken(battle: &Battle<'_>) -> bool {
+    battle
+        .enemies()
+        .filter(|&u| battle.units[u].hp > 0 && battle.is_targetable(u))
+        .max_by_key(|&u| battle.effective_max_hp(u))
+        .is_some_and(|boss| battle.units[boss].toughness > 0)
 }
 
-fn mark_exhausted_upward(nodes: &mut [MctsNode<'_>], start: usize) {
-    let mut current = Some(start);
-    while let Some(index) = current {
-        let all_done = nodes[index].untried.is_empty()
-            && nodes[index]
-                .children
-                .iter()
-                .all(|&child| nodes[child].exhausted);
-        if !all_done {
-            break;
-        }
-        nodes[index].exhausted = true;
-        nodes[index].battle = None;
-        current = nodes[index].parent;
-    }
+fn enemy_index(battle: &Battle<'_>, command: &Command) -> Option<usize> {
+    let id = command.target_id.as_deref()?;
+    battle
+        .enemies()
+        .find(|&unit| battle.plan.units[unit].id == id)
+}
+
+fn is_ultimate(action: Action) -> bool {
+    matches!(action, Action::Ultimate | Action::EnhancedUltimate)
+}
+
+fn same_choice(a: &Command, b: &Command) -> bool {
+    a.actor_id == b.actor_id && a.action == b.action && a.target_id == b.target_id
 }
 
 /// Keeps all ally-targeted / untargeted actions and prunes enemy targets to strategically
-/// distinct candidates (boss/highest max HP, lowest HP, lowest non-zero toughness, broken
-/// highest-HP target, and center living enemy) when more than 3 enemies are alive.
+/// distinct candidates when more than 3 enemies are alive.
 fn pruned_actions(battle: &Battle<'_>) -> (Vec<Command>, bool) {
     let actions = battle.legal_actions();
     let living: Vec<usize> = battle
@@ -395,8 +526,11 @@ fn pruned_actions(battle: &Battle<'_>) -> (Vec<Command>, bool) {
         (filtered, did_prune)
     };
 
-    // Sort descending so Vec::pop() expands promising actions (and diverse action types) first.
-    kept.sort_by_key(|command| Reverse(expansion_order_key(battle, command)));
+    kept.sort_by_key(|command| {
+        let prio = offensive_priority(battle, command);
+        let target_hp = enemy_index(battle, command).map_or(u32::MAX, |u| battle.units[u].hp);
+        (prio, Reverse(is_ultimate(command.action)), target_hp)
+    });
     (kept, did_prune)
 }
 
@@ -434,38 +568,15 @@ fn strategic_enemy_ids<'a>(battle: &'a Battle<'_>, living: &[usize]) -> Vec<&'a 
         .collect()
 }
 
-fn expansion_order_key(battle: &Battle<'_>, command: &Command) -> (u8, u8, u32) {
-    let (priority, target_hp) = greedy_action_key(battle, command);
-    let kind_bucket = match command.action {
-        Action::Ultimate | Action::EnhancedUltimate => 0,
-        Action::Skill | Action::EnhancedSkill | Action::AssistSkill | Action::ElationSkill => 1,
-        Action::Basic => 2,
-    };
-    (priority, kind_bucket, target_hp)
-}
-
-fn run_greedy_baseline(
-    mut battle: Battle<'_>,
-    result: &mut VictorySearch,
-) -> Result<(), BattleError> {
-    let mut commands = Vec::new();
-    while battle.outcome == Outcome::Ongoing && result.evaluated < result.budget {
-        let actions = battle.legal_actions();
-        let Some(command) = actions
-            .iter()
-            .min_by_key(|command| greedy_action_key(&battle, command))
-            .cloned()
-        else {
-            break;
-        };
-        result.evaluated += 1;
-        battle.apply(&command)?;
-        commands.push(command);
-    }
-    if battle.outcome == Outcome::Victory {
-        record_victory(result, battle.av_micros, commands);
-    }
-    Ok(())
+fn remaining_enemy_hp(battle: &Battle<'_>) -> u64 {
+    let current: u64 = battle
+        .enemies()
+        .map(|unit| u64::from(battle.units[unit].hp))
+        .sum();
+    let future: u64 = (battle.enemies().end..battle.plan.units.len())
+        .map(|unit| u64::from(battle.plan.units[unit].stats.hp))
+        .sum();
+    current + future
 }
 
 fn record_victory(result: &mut VictorySearch, av_micros: u64, commands: Vec<Command>) {
@@ -481,68 +592,11 @@ fn record_victory(result: &mut VictorySearch, av_micros: u64, commands: Vec<Comm
     }
 }
 
-fn greedy_action_key(battle: &Battle<'_>, command: &Command) -> (u8, u32) {
-    let target_hp = command
-        .target_id
-        .as_deref()
-        .and_then(|id| {
-            battle
-                .enemies()
-                .find(|&unit| battle.plan.units[unit].id == id)
-        })
-        .map_or(u32::MAX, |unit| battle.units[unit].hp);
-    (offensive_priority(battle, command), target_hp)
-}
-
-fn av_to_reward(av_micros: u64, scale_av: u64) -> f64 {
-    if av_micros == u64::MAX {
-        return 0.0;
-    }
-    0.25 + 0.75 / (1.0 + (av_micros as f64) / (scale_av.max(1) as f64))
-}
-
-fn partial_progress_reward(battle: &Battle<'_>) -> f64 {
-    let remaining: u64 = battle
-        .enemies()
-        .map(|unit| u64::from(battle.units[unit].hp))
-        .sum::<u64>()
-        + (battle.enemies().end..battle.plan.units.len())
-            .map(|unit| u64::from(battle.plan.units[unit].stats.hp))
-            .sum::<u64>();
-    let lost = u64::from(battle.enemy_hp_lost);
-    let total = remaining.saturating_add(lost).max(1);
-    0.20 * (lost as f64 / total as f64)
-}
-
-fn reconstruct_commands(
-    nodes: &[MctsNode<'_>],
-    mut ancestor: usize,
-    extra: Option<Command>,
-    suffix: &[Command],
-) -> Vec<Command> {
-    let mut prefix = Vec::new();
-    if let Some(command) = extra {
-        prefix.push(command);
-    }
-    loop {
-        if let Some(command) = &nodes[ancestor].command {
-            prefix.push(command.clone());
-        }
-        let Some(parent) = nodes[ancestor].parent else {
-            break;
-        };
-        ancestor = parent;
-    }
-    prefix.reverse();
-    prefix.extend_from_slice(suffix);
-    prefix
-}
-
 #[cfg(test)]
 mod tests {
     use std::num::NonZeroU32;
 
-    use super::plan_smart_rotation;
+    use super::{RolloutPolicy, plan_smart_rotation};
     use crate::{Battle, LogMode, Outcome, PreparedBattle, Session};
 
     const EXAMPLE_SESSION: &str =
@@ -563,7 +617,7 @@ mod tests {
     }
 
     #[test]
-    fn mcts_matches_or_beats_greedy_baseline_within_budget() {
+    fn planner_matches_or_beats_greedy_baseline_within_budget() {
         let session = Session::from_json(EXAMPLE_SESSION).unwrap();
         let plan = PreparedBattle::new(&session.input).unwrap();
         let mut greedy = super::VictorySearch {
@@ -572,14 +626,21 @@ mod tests {
             budget: 600,
             victory: None,
         };
-        super::run_greedy_baseline(Battle::start(&plan, LogMode::Off), &mut greedy).unwrap();
+        super::rollout_with_policy(
+            Battle::start(&plan, LogMode::Off),
+            &[],
+            RolloutPolicy::GreedyLowHp,
+            &mut greedy,
+            false,
+        )
+        .unwrap();
         let greedy_av = greedy
             .victory
             .expect("greedy baseline should win")
             .av_micros;
 
         let search = plan_smart_rotation(&plan, NonZeroU32::new(600).unwrap()).unwrap();
-        let best_av = search.victory.expect("mcts should win").av_micros;
+        let best_av = search.victory.expect("planner should win").av_micros;
         assert!(best_av <= greedy_av);
         assert!(search.evaluated <= search.budget);
     }
