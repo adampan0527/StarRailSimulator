@@ -1,5 +1,7 @@
 //! Rotation planner using multi-policy baselines, rolling-horizon pilot search, and LNS refinement.
 
+mod nrpa;
+
 use std::{cmp::Reverse, num::NonZeroU32};
 
 use super::{VictorySearch, VictorySolution, offensive_priority};
@@ -70,8 +72,25 @@ pub fn plan_smart_rotation(
     }
 
     let best_policy = run_baseline_policies(&start, &mut result)?;
-    run_pilot_pass(start.clone(), best_policy, &mut result)?;
-    run_lns_refinement(&start, best_policy, &mut result)?;
+    let remaining = result.budget.saturating_sub(result.evaluated);
+    let nrpa_budget = remaining.saturating_mul(3) / 4;
+    let mut learned_policy = nrpa::PolicyMap::new();
+    if nrpa_budget > 0 {
+        let initial_bound = result.victory.as_ref().map_or(u64::MAX, |v| v.av_micros);
+        let nrpa_best = nrpa::run_parallel_nrpa(&start, nrpa_budget, initial_bound)?;
+        result.evaluated = result
+            .evaluated
+            .saturating_add(nrpa_best.evaluated)
+            .min(result.budget);
+        if nrpa_best.victory_av < u64::MAX {
+            record_victory(&mut result, nrpa_best.victory_av, nrpa_best.commands);
+            learned_policy = nrpa_best.policy;
+        }
+    }
+    if result.victory.is_none() {
+        run_pilot_pass(start.clone(), best_policy, &mut result)?;
+    }
+    run_lns_refinement(&start, best_policy, &learned_policy, &mut result)?;
 
     Ok(result)
 }
@@ -221,6 +240,7 @@ fn choose_pilot_action(
 fn run_lns_refinement(
     start: &Battle<'_>,
     policy: RolloutPolicy,
+    learned: &nrpa::PolicyMap,
     result: &mut VictorySearch,
 ) -> Result<(), BattleError> {
     while result.evaluated < result.budget {
@@ -231,14 +251,14 @@ fn run_lns_refinement(
         else {
             break;
         };
-        let improved = lns_one_step_pass(start, &current_best.1, result)?;
+        let improved = lns_one_step_pass(start, &current_best.1, learned, result)?;
         if improved {
             continue;
         }
         if result.evaluated >= result.budget {
             break;
         }
-        let improved_two = lns_two_step_pass(start, &current_best.1, policy, result)?;
+        let improved_two = lns_two_step_pass(start, &current_best.1, policy, learned, result)?;
         if !improved_two {
             break;
         }
@@ -249,6 +269,7 @@ fn run_lns_refinement(
 fn lns_one_step_pass(
     start: &Battle<'_>,
     base_commands: &[Command],
+    learned: &nrpa::PolicyMap,
     result: &mut VictorySearch,
 ) -> Result<bool, BattleError> {
     let start_best_av = result.victory.as_ref().map_or(u64::MAX, |v| v.av_micros);
@@ -276,6 +297,9 @@ fn lns_one_step_pass(
                     .as_ref()
                     .is_none_or(|best| next.av_micros < best.av_micros)
             {
+                if !learned.is_empty() && result.evaluated < result.budget {
+                    rollout_with_learned(next.clone(), &prefix, learned, result)?;
+                }
                 for policy in ALL_POLICIES {
                     if result.evaluated >= result.budget {
                         break;
@@ -306,6 +330,7 @@ fn lns_two_step_pass(
     start: &Battle<'_>,
     base_commands: &[Command],
     policy: RolloutPolicy,
+    learned: &nrpa::PolicyMap,
     result: &mut VictorySearch,
 ) -> Result<bool, BattleError> {
     let start_best_av = result.victory.as_ref().map_or(u64::MAX, |v| v.av_micros);
@@ -350,7 +375,11 @@ fn lns_two_step_pass(
                         .as_ref()
                         .is_none_or(|best| b2.av_micros < best.av_micros)
                 {
-                    rollout_with_policy(b2, &prefix, policy, result, true)?;
+                    if !learned.is_empty() {
+                        rollout_with_learned(b2, &prefix, learned, result)?;
+                    } else {
+                        rollout_with_policy(b2, &prefix, policy, result, true)?;
+                    }
                 }
                 prefix.pop();
                 if result
@@ -371,6 +400,47 @@ fn lns_two_step_pass(
         prefix.push(base_cmd.clone());
     }
     Ok(false)
+}
+
+fn rollout_with_learned(
+    mut battle: Battle<'_>,
+    prefix: &[Command],
+    learned: &nrpa::PolicyMap,
+    result: &mut VictorySearch,
+) -> Result<(), BattleError> {
+    let mut suffix = Vec::new();
+    for _ in 0..MAX_ROLLOUT_STEPS {
+        if battle.outcome != Outcome::Ongoing || result.evaluated >= result.budget {
+            break;
+        }
+        if result
+            .victory
+            .as_ref()
+            .is_some_and(|best| battle.av_micros >= best.av_micros)
+        {
+            break;
+        }
+        let Some(command) = nrpa::pick_policy_action(&battle, learned) else {
+            break;
+        };
+        result.evaluated += 1;
+        battle.apply(&command)?;
+        suffix.push(command);
+    }
+    if battle.outcome == Outcome::Victory {
+        let av = battle.av_micros;
+        if result
+            .victory
+            .as_ref()
+            .is_none_or(|best| av < best.av_micros)
+        {
+            let mut full = Vec::with_capacity(prefix.len() + suffix.len());
+            full.extend_from_slice(prefix);
+            full.extend(suffix);
+            record_victory(result, av, full);
+        }
+    }
+    Ok(())
 }
 
 fn rollout_with_policy(
