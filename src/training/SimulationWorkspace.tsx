@@ -6,9 +6,10 @@ import type { FormationSide } from '../team/TeamWorkspace';
 import { BattlePanel } from './Battle';
 import { describeError } from './client';
 import type { Command } from './client';
-import { buildCustomEncounter, formatCompactHp } from './endgameData';
+import { buildCustomEncounter } from './endgameData';
 import type { SelectedEnemyEncounter } from './endgameData';
 import { EnemySelectionDialog } from './EnemySelectionDialog';
+import { EnemyUnitChip } from './EnemyUnitStrip';
 import { MatchLaunch } from './MatchLaunch';
 import { officialBattle } from './officialClient';
 import type {
@@ -310,27 +311,33 @@ function MatchSelection({
           {activeEnemy && (
             <>
               <p className="muted">{activeEnemy.subtitle}</p>
-              <ul className="simulation-members" aria-label="敌方成员">
+              <div className="simulation-enemy-strip" aria-label="敌方成员">
                 {activeEnemy.members.map(
-                  ({ key, wave, name, level, singleBarHp, phaseCount }) => (
-                    <li key={key}>
-                      {activeEnemy.members.some((m) => m.wave > 1) && (
-                        <span className="muted">W{wave} </span>
-                      )}
-                      {name} <span className="muted">{level} 级</span>
-                      {singleBarHp !== undefined && (
-                        <span className="muted">
-                          {' '}
-                          · {formatCompactHp(singleBarHp)}
-                          {phaseCount && phaseCount > 1
-                            ? ` ×${phaseCount}`
-                            : ''}
-                        </span>
-                      )}
-                    </li>
+                  ({
+                    key,
+                    wave,
+                    name,
+                    level,
+                    avatar,
+                    singleBarHp,
+                    phaseCount,
+                  }) => (
+                    <EnemyUnitChip
+                      key={key}
+                      avatar={avatar}
+                      name={name}
+                      level={level}
+                      hp={singleBarHp}
+                      phaseCount={phaseCount}
+                      waveLabel={
+                        activeEnemy.members.some((m) => m.wave > 1)
+                          ? `W${wave}`
+                          : undefined
+                      }
+                    />
                   ),
                 )}
-              </ul>
+              </div>
             </>
           )}
           {formationIssue && !activeEnemy && (

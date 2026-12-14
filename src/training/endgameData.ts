@@ -69,6 +69,7 @@ export type SelectedEnemyMember = {
   wave: number;
   name: string;
   level: number;
+  avatar: string | null;
   singleBarHp?: number;
   phaseCount?: number;
 };
@@ -82,6 +83,43 @@ export type SelectedEnemyEncounter = {
   source: EnemySource;
   members: SelectedEnemyMember[];
   avatars: Record<string, string | null>;
+};
+
+// Asia server patch launch dates, newest first (mirrors src/characters/releaseOrder.ts).
+const VERSION_BOUNDARIES: [string, string][] = [
+  ['2026-11-11', '4.7'],
+  ['2026-09-28', '4.6'],
+  ['2026-08-26', '4.5'],
+  ['2026-07-15', '4.4'],
+  ['2026-06-01', '4.3'],
+  ['2026-04-22', '4.2'],
+  ['2026-03-25', '4.1'],
+  ['2026-02-13', '4.0'],
+  ['2025-12-17', '3.8'],
+  ['2025-11-05', '3.7'],
+  ['2025-09-24', '3.6'],
+  ['2025-08-13', '3.5'],
+  ['2025-07-02', '3.4'],
+  ['2025-05-21', '3.3'],
+  ['2025-04-09', '3.2'],
+  ['2025-02-26', '3.1'],
+  ['2025-01-15', '3.0'],
+  ['2024-12-04', '2.7'],
+  ['2024-10-23', '2.6'],
+  ['2024-09-10', '2.5'],
+  ['2024-07-31', '2.4'],
+  ['2024-06-19', '2.3'],
+  ['2024-05-08', '2.2'],
+  ['2024-03-27', '2.1'],
+  ['2024-02-06', '2.0'],
+  ['2023-12-27', '1.6'],
+  ['2023-11-15', '1.5'],
+];
+
+const FALLBACK_VERSIONS: Record<number, string> = {
+  1014: '2.2',
+  1034: '4.5',
+  1035: '4.6',
 };
 
 const sourceIdToCatalog = new Map<
@@ -128,10 +166,41 @@ export function formatDateRange(
   return start || end || '日期未收录';
 }
 
+export function resolvePeriodVersion(
+  groupId: number,
+  beginTime: string | null,
+): string {
+  if (beginTime) {
+    // Endgame cycles launch on Mondays, up to 2 days before a Wednesday patch day.
+    const date = new Date(`${beginTime.slice(0, 10)}T00:00:00Z`);
+    date.setUTCDate(date.getUTCDate() + 2);
+    const shifted = date.toISOString().slice(0, 10);
+    for (const [start, version] of VERSION_BOUNDARIES) {
+      if (shifted >= start) return version;
+    }
+  }
+  return FALLBACK_VERSIONS[groupId] ?? '未知版本';
+}
+
+export function formatPeriodOptionLabel(
+  groupId: number,
+  name: string,
+  beginTime: string | null,
+  endTime: string | null,
+): string {
+  const version = resolvePeriodVersion(groupId, beginTime);
+  const range = formatDateRange(beginTime, endTime);
+  return `${version} 版本 · ${name}（${range}）`;
+}
+
 export function formatCompactHp(hp: number): string {
   if (hp >= 100_000_000) return `${(hp / 100_000_000).toFixed(2)}亿`;
   if (hp >= 10_000) return `${(hp / 10_000).toFixed(1)}万`;
   return hp.toLocaleString('zh-CN');
+}
+
+export function resolveEnemyAvatar(monsterId: number): string | null {
+  return sourceIdToCatalog.get(String(monsterId))?.avatar ?? null;
 }
 
 function resolveCatalogEntry(monsterId: number) {
@@ -169,6 +238,7 @@ function buildPresetEncounter({
         wave: wave.wave,
         name: enemy.name,
         level: node.level,
+        avatar: resolved.avatar,
         singleBarHp: enemy.stats.singleBarHp,
         phaseCount: enemy.phaseCount,
       });
@@ -199,12 +269,13 @@ export function buildMocEncounter(
   period: MocPeriod,
   node: EndgameNode,
 ): SelectedEnemyEncounter {
+  const version = resolvePeriodVersion(period.groupId, period.beginTime);
   return buildPresetEncounter({
     key: `moc:${period.groupId}:${node.node}`,
     mode: 'moc',
-    modeLabel: '混沌回忆 12 层',
+    modeLabel: `混沌回忆 ${version}`,
     title: `${period.name} · ${node.label}`,
-    subtitle: `${formatDateRange(period.beginTime, period.endTime)} · Lv.${node.level}`,
+    subtitle: `${version} 版本 · ${formatDateRange(period.beginTime, period.endTime)} · Lv.${node.level}`,
     node,
   });
 }
@@ -214,12 +285,13 @@ export function buildAsEncounter(
   difficulty: AsDifficulty,
   node: EndgameNode,
 ): SelectedEnemyEncounter {
+  const version = resolvePeriodVersion(period.groupId, period.beginTime);
   return buildPresetEncounter({
     key: `as:${period.groupId}:${difficulty.difficulty}:${node.node}`,
     mode: 'as',
-    modeLabel: `末日幻影 难度 ${difficulty.difficulty}`,
+    modeLabel: `末日幻影 ${version} · 难度 ${difficulty.difficulty}`,
     title: `${period.name} · ${node.label}`,
-    subtitle: `${formatDateRange(period.beginTime, period.endTime)} · Lv.${node.level}`,
+    subtitle: `${version} 版本 · ${formatDateRange(period.beginTime, period.endTime)} · Lv.${node.level}`,
     node,
   });
 }
@@ -233,12 +305,14 @@ export function buildCustomEncounter(
     if (!slot) return;
     const unitId = `enemy.slot${position + 1}`;
     const info = enemies.get(slot.enemy_id);
-    avatars[unitId] = info?.avatar ?? null;
+    const avatar = info?.avatar ?? null;
+    avatars[unitId] = avatar;
     members.push({
       key: unitId,
       wave: 1,
       name: info?.name ?? `敌人 ${slot.enemy_id}`,
       level: slot.level,
+      avatar,
     });
   });
 
