@@ -1,10 +1,6 @@
 //! Nested Rollout Policy Adaptation (NRPA) with shared AV bounds and policy export.
 
-use std::{
-    collections::HashMap,
-    sync::atomic::{AtomicU64, Ordering},
-    thread,
-};
+use std::{collections::HashMap, thread};
 
 use super::{
     MAX_ROLLOUT_STEPS, offensive_priority, primary_boss_unbroken, pruned_actions,
@@ -78,7 +74,7 @@ impl FastRng {
     }
 }
 
-/// Runs parallel multi-seed NRPA workers sharing a live atomic AV upper bound.
+/// Runs deterministic parallel multi-seed NRPA workers and merges their best results.
 pub(super) fn run_parallel_nrpa(
     start: &Battle<'_>,
     total_budget: u32,
@@ -95,16 +91,14 @@ pub(super) fn run_parallel_nrpa(
         1
     };
     let per_worker = (total_budget / workers as u32).max(1);
-    let global_best_av = AtomicU64::new(initial_best_av);
 
     let results: Vec<Result<NrpaBest, BattleError>> = if workers == 1 {
-        vec![run_worker(start, per_worker, 0, &global_best_av)]
+        vec![run_worker(start, per_worker, 0, initial_best_av)]
     } else {
         thread::scope(|scope| {
             let handles: Vec<_> = (0..workers)
                 .map(|worker_id| {
-                    let bound = &global_best_av;
-                    scope.spawn(move || run_worker(start, per_worker, worker_id, bound))
+                    scope.spawn(move || run_worker(start, per_worker, worker_id, initial_best_av))
                 })
                 .collect();
             handles
@@ -153,7 +147,7 @@ fn run_worker(
     start: &Battle<'_>,
     budget: u32,
     worker_id: usize,
-    global_best_av: &AtomicU64,
+    initial_best_av: u64,
 ) -> Result<NrpaBest, BattleError> {
     let seed = 0x9E37_79B9_7F4A_7C15_u64
         ^ ((worker_id as u64)
@@ -162,6 +156,7 @@ fn run_worker(
     let mut rng = FastRng(seed);
     let mut evaluated = 0_u32;
     let mut best = NrpaBest::worst();
+    let mut local_best_av = initial_best_av;
     let temp = 0.55 + 0.18 * (worker_id % 6) as f64;
     let mut scratch = Vec::with_capacity(32);
     let mut restart = 0_usize;
@@ -185,7 +180,7 @@ fn run_worker(
             budget,
             &mut evaluated,
             &mut rng,
-            global_best_av,
+            &mut local_best_av,
             &mut scratch,
         )?;
         if candidate.key() < best.key() {
@@ -206,7 +201,7 @@ fn nrpa_search(
     budget: u32,
     evaluated: &mut u32,
     rng: &mut FastRng,
-    global_best_av: &AtomicU64,
+    local_best_av: &mut u64,
     scratch: &mut Vec<f64>,
 ) -> Result<(NrpaBest, Vec<TraceStep>, PolicyMap), BattleError> {
     if level == 0 {
@@ -217,7 +212,7 @@ fn nrpa_search(
             budget,
             evaluated,
             rng,
-            global_best_av,
+            local_best_av,
             scratch,
         )?;
         return Ok((best, trace, policy));
@@ -239,7 +234,7 @@ fn nrpa_search(
             budget,
             evaluated,
             rng,
-            global_best_av,
+            local_best_av,
             scratch,
         )?;
         if candidate.key() <= best.key() && !trace.is_empty() {
@@ -266,7 +261,7 @@ fn playout(
     budget: u32,
     evaluated: &mut u32,
     rng: &mut FastRng,
-    global_best_av: &AtomicU64,
+    local_best_av: &mut u64,
     scratch: &mut Vec<f64>,
 ) -> Result<(NrpaBest, Vec<TraceStep>), BattleError> {
     let mut battle = start.clone();
@@ -277,8 +272,7 @@ fn playout(
         if battle.outcome != Outcome::Ongoing || *evaluated >= budget {
             break;
         }
-        let bound = global_best_av.load(Ordering::Relaxed);
-        if battle.av_micros >= bound {
+        if battle.av_micros >= *local_best_av {
             break;
         }
         let (actions, _) = pruned_actions(&battle);
@@ -302,7 +296,9 @@ fn playout(
 
     if battle.outcome == Outcome::Victory {
         let av = battle.av_micros;
-        global_best_av.fetch_min(av, Ordering::Relaxed);
+        if av < *local_best_av {
+            *local_best_av = av;
+        }
         return Ok((
             NrpaBest {
                 victory_av: av,

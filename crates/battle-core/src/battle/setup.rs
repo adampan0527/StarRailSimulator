@@ -95,6 +95,7 @@ pub struct PreparedBattle {
     pub(super) seed: u32,
     pub(super) starting_skill_points: u8,
     pub(super) enable_endgame_techniques: bool,
+    pub(super) stage_buff_ids: Vec<u32>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -109,6 +110,11 @@ impl PreparedBattle {
     /// Enables opening combat techniques (e.g. Memory of Chaos / Apocalyptic Shadow).
     pub fn enable_endgame_techniques(&mut self) {
         self.enable_endgame_techniques = true;
+    }
+
+    /// Attaches endgame stage buff IDs (e.g. Apocalyptic Shadow axiom and selectable node buffs).
+    pub fn set_stage_buffs(&mut self, buff_ids: Vec<u32>) {
+        self.stage_buff_ids = buff_ids;
     }
 
     /// Returns `(unit_id, catalog_enemy_id)` for every enemy unit across all waves,
@@ -214,6 +220,7 @@ impl PreparedBattle {
             seed,
             starting_skill_points,
             enable_endgame_techniques: false,
+            stage_buff_ids: Vec::new(),
         };
         plan.with_dummies(&super::STANDARD_DPR_SCENARIO.toughness)
     }
@@ -294,6 +301,7 @@ impl PreparedBattle {
             seed,
             starting_skill_points,
             enable_endgame_techniques: false,
+            stage_buff_ids: Vec::new(),
         })
     }
 
@@ -387,6 +395,7 @@ impl PreparedBattle {
             seed: input.seed,
             starting_skill_points: input.starting_skill_points as u8,
             enable_endgame_techniques: false,
+            stage_buff_ids: Vec::new(),
         })
     }
 
@@ -449,6 +458,7 @@ impl PreparedBattle {
             seed: self.seed,
             starting_skill_points: self.starting_skill_points,
             enable_endgame_techniques: self.enable_endgame_techniques,
+            stage_buff_ids: self.stage_buff_ids.clone(),
         })
     }
 }

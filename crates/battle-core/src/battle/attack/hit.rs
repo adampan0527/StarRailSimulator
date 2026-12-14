@@ -391,6 +391,8 @@ impl Battle<'_> {
                     vulnerability.saturating_add(rules.own_break_vulnerability_bp(self, actor));
             }
         }
+        vulnerability =
+            vulnerability.saturating_add(self.stage_target_vulnerability_bp(target, event));
         vulnerability
     }
     pub(in crate::battle) fn epiphany_applies(&self, kind: DebuffKind, target: usize) -> bool {

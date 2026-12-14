@@ -46,7 +46,7 @@ export type PresetEnemySlot = {
 
 export type EnemySource =
   | { kind: 'custom'; formation_id: number }
-  | { kind: 'preset'; waves: PresetEnemySlot[][] };
+  | { kind: 'preset'; waves: PresetEnemySlot[][]; buff_ids?: number[] };
 
 export const officialBattle = {
   check: (teamId: string, enemySource: EnemySource) =>

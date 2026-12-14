@@ -66,6 +66,7 @@ fn plan_encounter(
         &waves_from_formation(formation),
         seed,
         false,
+        &[],
     )
 }
 
@@ -75,8 +76,16 @@ fn plan_encounter_waves(
     waves: &[Vec<ResolvedEnemySlot>],
     seed: u32,
     enable_techniques: bool,
+    stage_buff_ids: &[u32],
 ) -> Result<OfficialPlanResult, CommandError> {
-    let (plan, names) = prepare_encounter_waves(archive, team_id, waves, seed, enable_techniques)?;
+    let (plan, names) = prepare_encounter_waves(
+        archive,
+        team_id,
+        waves,
+        seed,
+        enable_techniques,
+        stage_buff_ids,
+    )?;
     let result = plan_smart_rotation(&plan, SMART_PLAN_BUDGET).map_err(|error| CommandError {
         code: map_battle_error(&error),
     })?;
@@ -106,12 +115,20 @@ pub(crate) async fn official_battle_plan(
             code: "storage_failed",
         })?;
         let enable_techniques = matches!(enemy_source, EnemySource::Preset { .. });
+        let stage_buff_ids = enemy_source.stage_buff_ids().to_vec();
         let waves = resolve_enemy_source(&data_dir, &enemy_source)?;
         let mut planned = Err(CommandError {
             code: "storage_failed",
         });
         with_active_archive_blocking(&app, scope.as_deref(), |archive| {
-            planned = plan_encounter_waves(archive, &team_id, &waves, seed, enable_techniques);
+            planned = plan_encounter_waves(
+                archive,
+                &team_id,
+                &waves,
+                seed,
+                enable_techniques,
+                &stage_buff_ids,
+            );
             Ok(())
         })
         .map_err(|error| CommandError { code: error.code })?;

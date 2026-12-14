@@ -219,6 +219,7 @@ function buildPresetEncounter({
   title,
   subtitle,
   node,
+  buffIds,
 }: {
   key: string;
   mode: 'moc' | 'as';
@@ -226,6 +227,7 @@ function buildPresetEncounter({
   title: string;
   subtitle: string;
   node: EndgameNode;
+  buffIds?: number[];
 }): SelectedEnemyEncounter {
   const singleWave = node.waves.length <= 1;
   const avatars: Record<string, string | null> = {};
@@ -263,7 +265,10 @@ function buildPresetEncounter({
     modeLabel,
     title,
     subtitle,
-    source: { kind: 'preset', waves },
+    source:
+      buffIds && buffIds.length > 0
+        ? { kind: 'preset', waves, buff_ids: buffIds }
+        : { kind: 'preset', waves },
     members,
     avatars,
   };
@@ -292,6 +297,9 @@ export function buildAsEncounter(
 ): SelectedEnemyEncounter {
   const version = resolvePeriodVersion(period.groupId, period.beginTime);
   const buffSuffix = stageBuff ? ` · ${stageBuff.name}` : '';
+  const buffIds: number[] = [];
+  if (difficulty.mazeBuff?.id) buffIds.push(difficulty.mazeBuff.id);
+  if (stageBuff?.id) buffIds.push(stageBuff.id);
   return {
     ...buildPresetEncounter({
       key: `as:${period.groupId}:${difficulty.difficulty}:${node.node}`,
@@ -300,6 +308,7 @@ export function buildAsEncounter(
       title: `${period.name} · ${node.label}`,
       subtitle: `${version} 版本 · ${formatDateRange(period.beginTime, period.endTime)} · Lv.${node.level}${buffSuffix}`,
       node,
+      buffIds,
     }),
     stageBuff: stageBuff ?? null,
   };

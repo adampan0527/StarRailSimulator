@@ -242,6 +242,7 @@ impl Battle<'_> {
         for source in self.allies().filter(|&source| allow(source)) {
             total.add(self.offense_buffs_from(source, context));
         }
+        self.add_stage_offense_buffs(&mut total, context);
         total
     }
 
@@ -478,6 +479,9 @@ impl Battle<'_> {
         target: Option<usize>,
         ability: Ability<'_>,
     ) {
+        if let Some(action) = self.action {
+            self.on_stage_buff_ally_action(actor, action);
+        }
         for owner in self.allies() {
             if self.units[owner].hp > 0
                 && let Some(rules) = self.mechanics(owner)

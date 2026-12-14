@@ -546,6 +546,7 @@ impl Battle<'_> {
         let parent_debuff_targets = self.begin_debuff_action();
         self.begin_attack();
         self.emit(EventKind::Action(Action::ElationSkill), Some(actor), None);
+        self.on_stage_buff_ally_action(actor, Action::ElationSkill);
         self.notify_enemies_elation_skill_used();
         rules.on_elation_skill_from(self, actor, instant, source);
         self.notify_attack(actor, Action::ElationSkill, None);
