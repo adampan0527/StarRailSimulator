@@ -641,12 +641,34 @@ fn strategic_enemy_ids<'a>(battle: &'a Battle<'_>, living: &[usize]) -> Vec<&'a 
 fn remaining_enemy_hp(battle: &Battle<'_>) -> u64 {
     let current: u64 = battle
         .enemies()
-        .map(|unit| u64::from(battle.units[unit].hp))
+        .filter(|&unit| battle.units[unit].hp > 0)
+        .map(|unit| {
+            let state = &battle.units[unit];
+            let max_phases = match &battle.plan.units[unit].kit {
+                crate::battle::Kit::OfficialEnemy(kit) => kit.max_boss_phases(),
+                _ => 1,
+            };
+            let current_phase = if max_phases > 1 {
+                state.enemy_state.boss_phase.max(1)
+            } else {
+                1
+            };
+            let extra_phases = u64::from(max_phases.saturating_sub(current_phase));
+            u64::from(state.hp).saturating_add(
+                extra_phases.saturating_mul(u64::from(battle.effective_max_hp(unit))),
+            )
+        })
         .sum();
     let future: u64 = (battle.enemies().end..battle.plan.units.len())
-        .map(|unit| u64::from(battle.plan.units[unit].stats.hp))
+        .map(|unit| {
+            let max_phases = match &battle.plan.units[unit].kit {
+                crate::battle::Kit::OfficialEnemy(kit) => kit.max_boss_phases(),
+                _ => 1,
+            };
+            u64::from(max_phases).saturating_mul(u64::from(battle.plan.units[unit].stats.hp))
+        })
         .sum();
-    current + future
+    current.saturating_add(future)
 }
 
 fn record_victory(result: &mut VictorySearch, av_micros: u64, commands: Vec<Command>) {

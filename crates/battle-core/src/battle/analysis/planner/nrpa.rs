@@ -162,7 +162,7 @@ fn run_worker(
     let mut rng = FastRng(seed);
     let mut evaluated = 0_u32;
     let mut best = NrpaBest::worst();
-    let temp = 0.80 + 0.15 * (worker_id % 4) as f64;
+    let temp = 0.55 + 0.18 * (worker_id % 6) as f64;
     let mut scratch = Vec::with_capacity(32);
     let mut restart = 0_usize;
 
